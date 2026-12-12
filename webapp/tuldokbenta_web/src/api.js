@@ -40,7 +40,7 @@ const CONNECTION_MESSAGE = "Could not reach the server. Check your connection.";
  * The two endpoints that carry a credential in the body instead of a header.
  *
  * These are the ONLY paths that go out without an Authorization header. The
- * other three under /auth mount requireRealAuth on the server and are refused
+ * other three under /auth mount requireAuth on the server and are refused
  * outright without one — /auth/change-password and /auth/logout both need the
  * token of the very session they are acting on.
  *

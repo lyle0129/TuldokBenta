@@ -51,6 +51,21 @@ const optionalDays = (name) => {
   return days;
 };
 
+const DEFAULT_CORS_ORIGINS = [
+  "http://localhost:5173",
+  "https://pos-spincredible.vercel.app",
+  "https://multipos-orpin.vercel.app",
+];
+
+const parseCorsOrigins = (raw) => {
+  if (!raw) return Object.freeze([...DEFAULT_CORS_ORIGINS]);
+  const parsed = raw
+    .split(",")
+    .map((origin) => origin.trim())
+    .filter(Boolean);
+  return Object.freeze(parsed.length > 0 ? parsed : [...DEFAULT_CORS_ORIGINS]);
+};
+
 const accessSecret = secret("JWT_ACCESS_SECRET");
 const refreshSecret = secret("JWT_REFRESH_SECRET");
 
@@ -71,12 +86,7 @@ export const env = Object.freeze({
   accessTokenTtl: process.env.ACCESS_TOKEN_TTL ?? "60m",
   refreshTokenTtl: process.env.REFRESH_TOKEN_TTL ?? "30d",
 
-  // Exact-string comparison on purpose. Every non-empty string is truthy in
-  // JavaScript, so a truthiness check would read LEGACY_UNAUTH=false as *on* and
-  // leave the authentication bypass running. Unset, "false", "0" and "TRUE" are
-  // all false; only the exact string "true" enables it.
-  legacyUnauth: process.env.LEGACY_UNAUTH === "true",
-  legacyShopId: Number(process.env.LEGACY_SHOP_ID) || 1,
+  corsOrigins: parseCorsOrigins(process.env.CORS_ORIGIN),
 
   // How long an audit event is kept. Null — the default — means the retention
   // sweep is off and the table grows forever, which is the right default for a

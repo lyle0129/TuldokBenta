@@ -1,12 +1,9 @@
 import test, { describe } from "node:test";
 import assert from "node:assert/strict";
 
-// Legacy flag off here; its one interaction with resolveShop is covered in
-// shopScope.legacy.test.js, for the same frozen-env reason as auth.test.js.
 process.env.DATABASE_URL = "postgresql://user:pass@host.neon.tech/db";
 process.env.JWT_ACCESS_SECRET = "a".repeat(40);
 process.env.JWT_REFRESH_SECRET = "b".repeat(40);
-delete process.env.LEGACY_UNAUTH;
 
 const { makeResolveShop } = await import("./shopScope.js");
 const { fakeReq, run } = await import("./httpDoubles.js");

@@ -9,7 +9,7 @@
 // across shops is the entire point of the surface.
 //
 // That is safe only because of the guard above it — routes/admin.js applies
-// requireRealAuth and requireRole("super_admin") at the ROUTER level, and a super
+// requireAuth and requireRole("super_admin") at the ROUTER level, and a super
 // admin already reaches every shop. The parameter selects among things the caller
 // may already touch; it widens nobody's access.
 //

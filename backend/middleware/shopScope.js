@@ -7,7 +7,6 @@
 // request to read another shop's sales.
 
 import { sql } from "../config/db.js";
-import { env } from "../config/env.js";
 
 /**
  * Builds the middleware around a `sql` tag.
@@ -19,18 +18,6 @@ import { env } from "../config/env.js";
  */
 export const makeResolveShop = (sql) => async (req, res, next) => {
   const raw = req.header("x-shop-id");
-
-  // ── Removed in ticket 12, together with the LEGACY_UNAUTH flag itself. ──
-  //
-  // Narrower than requireAuth's bypass on purpose: it fires only for the
-  // synthetic legacy actor, so a genuinely authenticated request that simply
-  // forgot its X-Shop-Id header still gets the 400 below rather than silently
-  // acting on shop 1.
-  if (!raw && env.legacyUnauth && req.user?.legacy) {
-    req.shopId = env.legacyShopId;
-    return next();
-  }
-  // ── End of the block removed in ticket 12. ──
 
   const shopId = Number(raw);
   if (!Number.isInteger(shopId) || shopId <= 0) {

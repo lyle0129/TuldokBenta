@@ -14,6 +14,8 @@ import "dotenv/config";
 import { env } from "./config/env.js";
 
 import express from "express";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
 import job, { auditRetentionJob } from "./config/cron.js";
 import { applyMiddleware } from "./middleware/index.js";
 import { requireAuth } from "./middleware/auth.js";
@@ -28,7 +30,7 @@ import shopProfileRouter from "./routes/shopProfile.js";
 import authRouter from "./routes/auth.js";
 import adminRouter from "./routes/admin.js";
 
-const app = express();
+export const app = express();
 const PORT = env.port;
 
 // One proxy hop, because the login rate limiter buckets by req.ip and a hosted
@@ -39,35 +41,7 @@ const PORT = env.port;
 // which is worse than not rate limiting at all.
 app.set("trust proxy", 1);
 
-if (env.nodeEnv === "production") {
-  job.start(); // keep-alive cron job
-
-  // Null unless AUDIT_RETENTION_DAYS is set. Announced on start because a job
-  // that silently deletes rows is one nobody remembers configuring.
-  if (auditRetentionJob) {
-    auditRetentionJob.start();
-    console.log(
-      `🧹 Audit retention sweep enabled: events older than ${env.auditRetentionDays} days ` +
-        "are removed daily at 03:00."
-    );
-  }
-}
-
 applyMiddleware(app);
-
-if (env.legacyUnauth) {
-  // Loud on purpose. This flag means an unauthenticated request is served as a
-  // manager, which is correct exactly once — during the deploy window in which
-  // the new backend is live and the old frontend still is too. Left on
-  // afterwards it is a wide-open API, and the only place anyone would notice is
-  // this line in the deploy log.
-  console.warn(
-    "\n⚠️  LEGACY_UNAUTH=true — requests with no token are served as a manager " +
-      `on shop ${env.legacyShopId}.\n` +
-      "    This is the ticket-12 cutover window only. Turn it off once the " +
-      "authenticated frontend is deployed.\n"
-  );
-}
 
 // Public on purpose: config/cron.js pings this every 14 minutes to keep the host
 // awake, and it has no token to send. Registered before everything below so it is
@@ -75,10 +49,10 @@ if (env.legacyUnauth) {
 app.get("/api/health", (_req, res) => res.status(200).json({ status: "ok" }));
 
 // The auth routes are their own gate — login and refresh cannot require a token,
-// and the rest mount requireRealAuth themselves, with no legacy bypass.
+// and the rest mount requireAuth themselves.
 app.use("/api/auth", authRouter);
 
-// Also its own gate, and for the same reason: it carries requireRealAuth and
+// Also its own gate, and for the same reason: it carries requireAuth and
 // requireRole("super_admin") at the router level, and deliberately no
 // resolveShop — a super admin acts across shops here rather than within one.
 // Ticket 06 extends this same router; there is never a second /api/admin mount.
@@ -109,8 +83,28 @@ app.use("/api/shop-profile", requireAuth, resolveShop, shopProfileRouter);
 // silently reaching nothing.
 app.use("/api", requireAuth, resolveShop, openSalesRouter);
 
-initDB().then(() => {
-  app.listen(PORT, () => {
-    console.log("🚀 Server running on port:", PORT);
+const isMain =
+  Boolean(process.argv[1]) &&
+  path.resolve(process.argv[1]) === fileURLToPath(import.meta.url);
+
+if (isMain) {
+  if (env.nodeEnv === "production") {
+    job.start(); // keep-alive cron job
+
+    // Null unless AUDIT_RETENTION_DAYS is set. Announced on start because a job
+    // that silently deletes rows is one nobody remembers configuring.
+    if (auditRetentionJob) {
+      auditRetentionJob.start();
+      console.log(
+        `🧹 Audit retention sweep enabled: events older than ${env.auditRetentionDays} days ` +
+          "are removed daily at 03:00."
+      );
+    }
+  }
+
+  initDB().then(() => {
+    app.listen(PORT, () => {
+      console.log("🚀 Server running on port:", PORT);
+    });
   });
-});
+}

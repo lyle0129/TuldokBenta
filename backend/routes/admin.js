@@ -23,7 +23,7 @@ import {
   deleteShopLogo,
 } from "../controllers/shopProfileController.js";
 import { rawImage } from "../utils/shopLogo.js";
-import { requireRealAuth, requireRole } from "../middleware/auth.js";
+import { requireAuth, requireRole } from "../middleware/auth.js";
 
 const router = Router();
 
@@ -39,10 +39,7 @@ const router = Router();
  * direction to fail in: forgetting a guard here means a route is over-protected
  * rather than open.
  *
- * requireRealAuth, not requireAuth. The legacy bypass hands out the *manager*
- * role, so it could never satisfy requireRole("super_admin") anyway — but a
- * super-admin surface must never be reachable through a compatibility flag, and
- * pinning the strict guard removes the question instead of answering it.
+ * Every route here requires a verified JWT and the `super_admin` role.
  *
  * Note there is no resolveShop. A super admin acts across shops here, and every
  * route below takes its subject as an ordinary path or body parameter — a shop
@@ -52,7 +49,7 @@ const router = Router();
  * nobody's access. Adding a manager-reachable route here would break that
  * reasoning; put such a route on a shop-scoped path with resolveShop instead.
  */
-router.use(requireRealAuth, requireRole("super_admin"));
+router.use(requireAuth, requireRole("super_admin"));
 
 router.get("/audit", getAuditLog);
 

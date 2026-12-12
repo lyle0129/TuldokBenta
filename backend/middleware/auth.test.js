@@ -1,26 +1,22 @@
 import test, { describe } from "node:test";
 import assert from "node:assert/strict";
+import fc from "fast-check";
 
-// LEGACY_UNAUTH is deliberately absent here: `env` is frozen from process.env
-// at import time, so one process can only ever observe one value of it. The
-// flag-on cases live in auth.legacy.test.js, which node --test runs in its own
-// child process. See the note in utils/tokens.test.js for why the import is
-// dynamic.
+// See the note in utils/tokens.test.js for why the import is dynamic.
 const ACCESS = "a".repeat(40);
 const REFRESH = "b".repeat(40);
 
 process.env.DATABASE_URL = "postgresql://user:pass@host.neon.tech/db";
 process.env.JWT_ACCESS_SECRET = ACCESS;
 process.env.JWT_REFRESH_SECRET = REFRESH;
-delete process.env.LEGACY_UNAUTH;
 
-const { requireAuth, requireRealAuth, requireRole } = await import("./auth.js");
+const { requireAuth, requireRole } = await import("./auth.js");
 const { signAccessToken, signRefreshToken } = await import("../utils/tokens.js");
 const { fakeReq, run } = await import("./httpDoubles.js");
 
 const MARIA = { id: 12, username: "maria", role: "manager" };
 
-describe("requireAuth with the legacy flag off", () => {
+describe("requireAuth", () => {
   test("populates req.user from a valid token", async () => {
     const req = fakeReq({ authorization: `Bearer ${signAccessToken(MARIA, [1, 3])}` });
     const { nexted } = await run(requireAuth, req);
@@ -66,15 +62,57 @@ describe("requireAuth with the legacy flag off", () => {
   });
 });
 
-describe("requireRealAuth with the legacy flag off", () => {
-  test("behaves exactly like requireAuth", async () => {
-    const req = fakeReq({ authorization: `Bearer ${signAccessToken(MARIA, [2])}` });
-    assert.equal((await run(requireRealAuth, req)).nexted, true);
-    assert.equal(req.user.id, 12);
+describe("P6 — arbitrary malformed/present Authorization headers always 401 under requireAuth", () => {
+  test("holds for arbitrary header values", () => {
+    fc.assert(
+      fc.property(fc.string({ minLength: 1 }), (header) => {
+        const req = fakeReq({ authorization: header });
+        const { nexted, res } = runSync(requireAuth, req);
 
-    assert.equal((await run(requireRealAuth, fakeReq())).res.statusCode, 401);
+        assert.equal(nexted, false);
+        assert.equal(res.statusCode, 401);
+        assert.equal(req.user, undefined);
+      })
+    );
+  });
+
+  test("holds for the header shapes most likely to be tried on purpose", () => {
+    const forged = signAccessToken({ id: 1, username: "root", role: "super_admin" }, [1]);
+    const tampered = `${forged.slice(0, -1)}${forged.endsWith("X") ? "Y" : "X"}`;
+
+    const attempts = [
+      "Bearer",
+      "Bearer ",
+      "Bearer null",
+      "Bearer undefined",
+      "Bearer legacy",
+      "Bearer a.b.c",
+      `Bearer ${tampered}`,
+      `Bearer ${signRefreshToken({ id: 12, token_version: 0 })}`,
+      " ",
+      "0",
+    ];
+
+    for (const header of attempts) {
+      const req = fakeReq({ authorization: header });
+      const { nexted, res } = runSync(requireAuth, req);
+
+      assert.equal(nexted, false, `expected a refusal for: ${header}`);
+      assert.equal(res.statusCode, 401);
+      assert.equal(req.user, undefined);
+    }
   });
 });
+
+function runSync(middleware, req) {
+  const res = { statusCode: null, body: null };
+  res.status = (code) => ((res.statusCode = code), res);
+  res.json = (body) => ((res.body = body), res);
+
+  let nexted = false;
+  middleware(req, res, () => (nexted = true));
+  return { nexted, res };
+}
 
 describe("requireRole", () => {
   test("lets a listed role through", async () => {

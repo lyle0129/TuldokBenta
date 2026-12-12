@@ -82,7 +82,7 @@ export const NAV_GROUPS = [
   },
   {
     // The console. Unlike Reporting above, this group's roles ARE a control:
-    // every route below sits on /api/admin, which mounts requireRealAuth and
+    // every route below sits on /api/admin, which mounts requireAuth and
     // requireRole("super_admin") at the router level, so a manager following a
     // bookmark here is refused by the server as well as by RequireRole.
     //

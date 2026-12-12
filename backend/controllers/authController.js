@@ -73,7 +73,7 @@ const findByUsername = async (username) => {
  * Every auth event, recorded the same way.
  *
  * `shop_id: null` on all four — signing in is not something you do *at* a shop,
- * and there is no req.shopId here anyway: these routes mount requireRealAuth
+ * and there is no req.shopId here anyway: these routes mount requireAuth
  * alone, never resolveShop.
  *
  * The actor is passed explicitly rather than left to req.user. Three of the

@@ -318,6 +318,7 @@ describe("Reporting page", () => {
   it("shows a sale carried in from before the range and paid inside it", async () => {
     renderPage();
     const list = await screen.findByText(/Carried over from before this range/);
+    fireEvent.click(list.closest("button"));
     const panel = list.closest("div").parentElement;
 
     expect(within(panel).getByText("INV-0001")).toBeInTheDocument();

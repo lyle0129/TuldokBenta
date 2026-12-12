@@ -8,7 +8,7 @@ import {
   logout,
   changePassword,
 } from "../controllers/authController.js";
-import { requireRealAuth } from "../middleware/auth.js";
+import { requireAuth } from "../middleware/auth.js";
 
 /**
  * Applied to the two endpoints that take a credential, and nowhere else.
@@ -44,13 +44,9 @@ const router = Router();
 router.post("/login", attemptLimiter(), login);
 router.post("/refresh", attemptLimiter(), refresh);
 
-// requireRealAuth, never requireAuth: these three need a real actor with a real
-// row behind it. The legacy bypass produces a synthetic actor with `id: null`,
-// which would leave /me with nothing to return and /change-password with
-// nothing to update. The legacy contract covers the endpoints the pre-auth
-// frontend calls, and it never called these.
-router.get("/me", requireRealAuth, me);
-router.post("/logout", requireRealAuth, logout);
-router.post("/change-password", requireRealAuth, changePassword);
+// These three require an authenticated actor with a real user row.
+router.get("/me", requireAuth, me);
+router.post("/logout", requireAuth, logout);
+router.post("/change-password", requireAuth, changePassword);
 
 export default router;

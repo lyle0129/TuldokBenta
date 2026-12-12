@@ -216,7 +216,7 @@ describe('apiRequest — credentials on the wire', () => {
 
   /**
    * The rest of /auth is NOT exempt, and conflating the two is a real bug this
-   * pins: /auth/change-password and /auth/logout mount requireRealAuth on the
+   * pins: /auth/change-password and /auth/logout mount requireAuth on the
    * server, so stripping the header turns both into a flat 401 — the
    * change-password screen answering "Sign in to continue" to a user who plainly
    * is signed in.

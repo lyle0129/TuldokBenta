@@ -378,14 +378,10 @@ const main = async () => {
     return `403 on all ${routes.length} routes`;
   });
 
-  await check("an unauthenticated caller gets 401 even with LEGACY_UNAUTH=true", async () => {
+  await check("an unauthenticated caller gets 401 on /api/admin/shops", async () => {
     const res = await call("GET", "/api/admin/shops");
     expect(res.status, 401, "admin route status");
-
-    // And the bypass really is on, or the line above proves nothing.
-    const legacy = await call("GET", "/api/inventory");
-    expect(legacy.status, 200, "legacy bypass on /api/inventory");
-    return "admin 401 while the legacy till is served 200";
+    return "admin 401";
   });
 
   await check("deactivating the worker stops their refresh immediately", async () => {

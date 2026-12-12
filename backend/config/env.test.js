@@ -26,8 +26,7 @@ const MANAGED = [
   "JWT_REFRESH_SECRET",
   "ACCESS_TOKEN_TTL",
   "REFRESH_TOKEN_TTL",
-  "LEGACY_UNAUTH",
-  "LEGACY_SHOP_ID",
+  "CORS_ORIGIN",
   "SEED_SUPERADMIN_USERNAME",
   "SEED_SUPERADMIN_PASSWORD",
 ];
@@ -108,23 +107,37 @@ describe("config/env.js validation", () => {
   });
 });
 
-describe("config/env.js LEGACY_UNAUTH", () => {
-  // An inverted read of this flag leaves the auth bypass on in production, which
-  // is the worst defect this module can ship. Hence a case per spelling.
-  test("is true only for the exact string \"true\"", () => {
-    assert.equal(load({ LEGACY_UNAUTH: "true" }).env.legacyUnauth, true);
+describe("config/env.js CORS_ORIGIN", () => {
+  test("uses default corsOrigins when unset", () => {
+    const { env } = load({ CORS_ORIGIN: undefined });
+    assert.deepEqual(env.corsOrigins, [
+      "http://localhost:5173",
+      "https://pos-spincredible.vercel.app",
+      "https://multipos-orpin.vercel.app",
+    ]);
   });
 
-  test("is false when unset", () => {
-    assert.equal(load({ LEGACY_UNAUTH: undefined }).env.legacyUnauth, false);
+  test("uses default corsOrigins when empty or whitespace after trimming", () => {
+    assert.deepEqual(load({ CORS_ORIGIN: "" }).env.corsOrigins, [
+      "http://localhost:5173",
+      "https://pos-spincredible.vercel.app",
+      "https://multipos-orpin.vercel.app",
+    ]);
+    assert.deepEqual(load({ CORS_ORIGIN: "  ,  , " }).env.corsOrigins, [
+      "http://localhost:5173",
+      "https://pos-spincredible.vercel.app",
+      "https://multipos-orpin.vercel.app",
+    ]);
   });
 
-  test("is false for \"false\", not truthy-string true", () => {
-    assert.equal(load({ LEGACY_UNAUTH: "false" }).env.legacyUnauth, false);
-  });
-
-  test("is false for the wrong case", () => {
-    assert.equal(load({ LEGACY_UNAUTH: "TRUE" }).env.legacyUnauth, false);
+  test("parses comma-separated CORS_ORIGIN and trims whitespace", () => {
+    const { env } = load({
+      CORS_ORIGIN: " https://app.example.com , , http://localhost:4173  ",
+    });
+    assert.deepEqual(env.corsOrigins, [
+      "https://app.example.com",
+      "http://localhost:4173",
+    ]);
   });
 });
 
@@ -141,17 +154,15 @@ describe("config/env.js defaults", () => {
     assert.equal(env.refreshTokenTtl, "7d");
   });
 
-  test("defaults port, shop id and node env", () => {
-    const { env } = load({ PORT: undefined, LEGACY_SHOP_ID: undefined, NODE_ENV: undefined });
+  test("defaults port and node env", () => {
+    const { env } = load({ PORT: undefined, NODE_ENV: undefined });
     assert.equal(env.port, 5001);
-    assert.equal(env.legacyShopId, 1);
     assert.equal(env.nodeEnv, "development");
   });
 
-  test("reads port and shop id as numbers", () => {
-    const { env } = load({ PORT: "3000", LEGACY_SHOP_ID: "4" });
+  test("reads port as a number", () => {
+    const { env } = load({ PORT: "3000" });
     assert.equal(env.port, 3000);
-    assert.equal(env.legacyShopId, 4);
   });
 
   test("exposes unset optional values as null", () => {
