@@ -1,11 +1,17 @@
 import { sql } from "../config/db.js";
 import {
+  stockDeltas,
   normalizeCustomerName,
   toErrorResponse,
   badRequest,
 } from "../utils/saleItems.js";
 import { assertMethodActive } from "../utils/paymentMethods.js";
 import { recordAudit, diff, ACTIONS } from "../utils/audit.js";
+import {
+  normalizeDeleteReason,
+  parseRestockFlag,
+  buildSaleDeleteAuditChanges,
+} from "../utils/softDelete.js";
 
 /** Absent, blank or whitespace-only means "no bound". A bare "" fails the cast. */
 const bound = (value) => {
@@ -37,6 +43,7 @@ export const getClosedSales = async (req, res) => {
     const sales = await sql`
       SELECT * FROM closed_sales
       WHERE shop_id = ${req.shopId}
+        AND deleted_at IS NULL
         AND (${paidLow}::timestamp     IS NULL OR paid_at    >= ${paidLow}::timestamp)
         AND (${paidHigh}::timestamp    IS NULL OR paid_at    <= ${paidHigh}::timestamp)
         AND (${createdLow}::timestamp  IS NULL OR created_at >= ${createdLow}::timestamp)
@@ -72,7 +79,7 @@ export const updateClosedSale = async (req, res) => {
     // Scoped, so another shop's sale is simply not found — 404, not 403, which
     // would confirm that the id exists somewhere.
     const existing =
-      await sql`SELECT * FROM closed_sales WHERE id = ${id} AND shop_id = ${req.shopId}`;
+      await sql`SELECT * FROM closed_sales WHERE id = ${id} AND shop_id = ${req.shopId} AND deleted_at IS NULL`;
     if (existing.length === 0)
       return res.status(404).json({ message: "Sale not found" });
     const sale = existing[0];
@@ -102,7 +109,7 @@ export const updateClosedSale = async (req, res) => {
         assertMethodActive(
           await sql`
             SELECT code FROM payment_methods
-            WHERE shop_id = ${req.shopId} AND code = ${paidUsing} AND is_active = TRUE
+            WHERE shop_id = ${req.shopId} AND code = ${paidUsing} AND is_active = TRUE AND deleted_at IS NULL
           `
         );
       }
@@ -112,7 +119,7 @@ export const updateClosedSale = async (req, res) => {
       UPDATE closed_sales
       SET customer_name = ${customerName},
           paid_using = ${paidUsing}
-      WHERE id = ${id} AND shop_id = ${req.shopId}
+      WHERE id = ${id} AND shop_id = ${req.shopId} AND deleted_at IS NULL
       RETURNING *
     `;
     if (updated.length === 0)
@@ -138,29 +145,78 @@ export const updateClosedSale = async (req, res) => {
 export const deleteClosedSale = async (req, res) => {
   try {
     const { id } = req.params;
-    const deleted =
-      await sql`DELETE FROM closed_sales WHERE id = ${id} AND shop_id = ${req.shopId} RETURNING *`;
-    if (deleted.length === 0)
+    const shouldRestock = parseRestockFlag(req.body);
+    const deleteReason = normalizeDeleteReason(req.body);
+    const deletedBy = req.user?.id ?? null;
+
+    let deletedRows;
+    if (shouldRestock) {
+      const existing = await sql`
+        SELECT * FROM closed_sales
+        WHERE id = ${id} AND shop_id = ${req.shopId} AND deleted_at IS NULL
+      `;
+      if (existing.length === 0) {
+        return res.status(404).json({ message: "Sale not found" });
+      }
+
+      const deltas = stockDeltas(existing[0].items, []);
+      const stockQueries = [...deltas].map(
+        ([name, delta]) => sql`
+          UPDATE inventory
+          SET stock = stock + ${delta}
+          WHERE shop_id = ${req.shopId}
+            AND item_name = ${name}
+            AND deleted_at IS NULL
+            AND EXISTS (
+              SELECT 1 FROM closed_sales
+              WHERE id = ${id} AND shop_id = ${req.shopId} AND deleted_at IS NULL
+            )
+        `
+      );
+      const softDeleteQuery = sql`
+        UPDATE closed_sales
+        SET deleted_at = NOW(),
+            deleted_by = ${deletedBy},
+            delete_reason = ${deleteReason},
+            restocked_on_delete = TRUE
+        WHERE id = ${id} AND shop_id = ${req.shopId} AND deleted_at IS NULL
+        RETURNING *
+      `;
+      const results = await sql.transaction([...stockQueries, softDeleteQuery]);
+      deletedRows = results[results.length - 1];
+    } else {
+      deletedRows = await sql`
+        UPDATE closed_sales
+        SET deleted_at = NOW(),
+            deleted_by = ${deletedBy},
+            delete_reason = ${deleteReason},
+            restocked_on_delete = FALSE
+        WHERE id = ${id} AND shop_id = ${req.shopId} AND deleted_at IS NULL
+        RETURNING *
+      `;
+    }
+
+    if (deletedRows.length === 0) {
       return res.status(404).json({ message: "Sale not found" });
+    }
+    const deleted = deletedRows[0];
     res.status(200).json({ message: "Closed sale deleted successfully" });
 
-    // Deleting a paid sale removes money from every report it appeared in, and
-    // the permission matrix leaves this open to a worker on purpose. RETURNING *
-    // is what makes the deleted row describable at all.
+    // Soft-deleting a paid sale removes money from active reports; manager+
+    // only, with full items snapshot and restock flag preserved in the audit trail.
     recordAudit(req, {
       action: ACTIONS.sale.delete,
       entity_type: "closed_sale",
-      entity_id: deleted[0].id,
-      entity_label: deleted[0].invoice_number,
-      changes: {
-        invoice_number: deleted[0].invoice_number,
-        line_count: Array.isArray(deleted[0].items) ? deleted[0].items.length : 0,
-        paid_using: deleted[0].paid_using,
-        paid_at: deleted[0].paid_at,
-      },
+      entity_id: deleted.id,
+      entity_label: deleted.invoice_number,
+      changes: buildSaleDeleteAuditChanges(deleted, {
+        deleteReason: deleted.delete_reason ?? deleteReason,
+        restockedOnDelete: Boolean(deleted.restocked_on_delete),
+      }),
     });
   } catch (error) {
-    console.error("Error deleting closed sale", error);
-    res.status(500).json({ message: "Internal Server Error" });
+    const { status, message } = toErrorResponse(error);
+    if (status === 500) console.error("Error deleting closed sale", error);
+    res.status(status).json({ message });
   }
 };

@@ -5,6 +5,7 @@ import fc from "fast-check";
 import {
   formatInvoiceNumber,
   parseInvoiceSeq,
+  allocateInvoice,
   isInvoiceTaken,
   MAX_INVOICE_SEQ,
 } from "./invoiceNumber.js";
@@ -153,6 +154,35 @@ describe("isInvoiceTaken", () => {
     const taken = await isInvoiceTaken(fakeSql, 2, "CUSTOM-ABC", null);
     assert.equal(taken, false);
     assert.doesNotMatch(capturedQuery, /invoice_seq/);
+    assert.doesNotMatch(capturedQuery, /deleted_at/i);
     assert.deepEqual(capturedParams, [2, "CUSTOM-ABC", 2, "CUSTOM-ABC"]);
+  });
+});
+
+describe("allocateInvoice", () => {
+  test("scans all open_sales and closed_sales rows without filtering deleted_at IS NULL", async () => {
+    let capturedQuery = "";
+    let capturedParams = [];
+    const fakeSql = async (strings, ...values) => {
+      capturedQuery = strings.join("?");
+      capturedParams = values;
+      return [{ invoice_prefix: "SPN-", next_seq: 43 }];
+    };
+
+    const allocated = await allocateInvoice(fakeSql, 5);
+    assert.deepEqual(allocated, {
+      seq: 43,
+      invoice: "SPN-0000043",
+      prefix: "SPN-",
+    });
+    assert.deepEqual(capturedParams, [5]);
+    assert.match(capturedQuery, /FROM open_sales\s+WHERE shop_id = s\.id/i);
+    assert.match(capturedQuery, /FROM closed_sales\s+WHERE shop_id = s\.id/i);
+    assert.doesNotMatch(capturedQuery, /deleted_at/i);
+  });
+
+  test("throws when the shop does not exist", async () => {
+    const fakeSql = async () => [];
+    await assert.rejects(() => allocateInvoice(fakeSql, 999), /No shop 999/);
   });
 });

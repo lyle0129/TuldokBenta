@@ -257,3 +257,16 @@ describe("auditQuery", () => {
     assert.equal(changes.includes("password"), false);
   });
 });
+
+describe("ACTIONS", () => {
+  test("includes frozen restore actions for all soft-deletable entities", () => {
+    assert.equal(Object.isFrozen(ACTIONS), true);
+    assert.equal(ACTIONS.sale.restore, "sale.restore");
+    assert.equal(ACTIONS.inventory.restore, "inventory.restore");
+    assert.equal(ACTIONS.service.restore, "service.restore");
+    assert.equal(ACTIONS.paymentMethod.restore, "payment_method.restore");
+    for (const group of Object.values(ACTIONS)) {
+      assert.equal(Object.isFrozen(group), true);
+    }
+  });
+});

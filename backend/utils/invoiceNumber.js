@@ -63,6 +63,9 @@ export const parseInvoiceSeq = (invoice, prefix = INVOICE_PREFIX) => {
  * One query rather than two: this is the hottest write in the app, and it also
  * guarantees the prefix and the sequence come from the same snapshot of the shop row.
  *
+ * Scans ALL rows in both tables including soft-deleted rows (`deleted_at IS NOT NULL`)
+ * so deleted invoice numbers stay reserved and are never re-issued (ADR-002).
+ *
  * @param {import("../config/db.js").sql} sql
  * @param {number} shopId
  * @returns {Promise<{ seq: number, invoice: string, prefix: string }>}

@@ -1,6 +1,8 @@
 import { sql } from "../config/db.js";
 import { invalidOrderedIds } from "../utils/reorder.js";
 import { recordAudit, diff, ACTIONS } from "../utils/audit.js";
+import { toErrorResponse } from "../utils/saleItems.js";
+import { normalizeDeleteReason } from "../utils/softDelete.js";
 
 /**
  * Ordering used everywhere: the admin's custom order, then label for un-numbered rows.
@@ -17,10 +19,10 @@ import { recordAudit, diff, ACTIONS } from "../utils/audit.js";
 const selectOrdered = (shopId) => sql`
   SELECT pm.*,
          (SELECT COUNT(*) FROM closed_sales cs
-           WHERE cs.shop_id = pm.shop_id AND cs.paid_using = pm.code)::int
+           WHERE cs.shop_id = pm.shop_id AND cs.paid_using = pm.code AND cs.deleted_at IS NULL)::int
            AS usage_count
   FROM payment_methods pm
-  WHERE pm.shop_id = ${shopId}
+  WHERE pm.shop_id = ${shopId} AND pm.deleted_at IS NULL
   ORDER BY pm.sort_order NULLS LAST, pm.label ASC
 `;
 
@@ -80,7 +82,7 @@ export async function createPaymentMethod(req, res) {
       INSERT INTO payment_methods (shop_id, code, label, icon, sort_order)
       VALUES (
         ${req.shopId}, ${finalCode}, ${String(label).trim()}, ${icon || null},
-        (SELECT COALESCE(MAX(sort_order), 0) + 1 FROM payment_methods WHERE shop_id = ${req.shopId})
+        (SELECT COALESCE(MAX(sort_order), 0) + 1 FROM payment_methods WHERE shop_id = ${req.shopId} AND deleted_at IS NULL)
       )
       RETURNING *
     `;
@@ -126,14 +128,14 @@ export async function updatePaymentMethod(req, res) {
     // Read first, only so the audit row can say what the values were. The
     // UPDATE below stays the authority on whether the row exists.
     const [before] =
-      await sql`SELECT * FROM payment_methods WHERE id = ${id} AND shop_id = ${req.shopId}`;
+      await sql`SELECT * FROM payment_methods WHERE id = ${id} AND shop_id = ${req.shopId} AND deleted_at IS NULL`;
 
     const updated = await sql`
       UPDATE payment_methods
       SET label = COALESCE(${label !== undefined ? String(label).trim() : null}, label),
           icon = COALESCE(${icon === undefined ? null : icon}, icon),
           is_active = COALESCE(${is_active === undefined ? null : Boolean(is_active)}, is_active)
-      WHERE id = ${id} AND shop_id = ${req.shopId}
+      WHERE id = ${id} AND shop_id = ${req.shopId} AND deleted_at IS NULL
       RETURNING *
     `;
     if (updated.length === 0) {
@@ -179,7 +181,7 @@ export async function reorderPaymentMethods(req, res) {
         (id, index) => sql`
           UPDATE payment_methods
           SET sort_order = ${index + 1}
-          WHERE id = ${Number(id)} AND shop_id = ${req.shopId}
+          WHERE id = ${Number(id)} AND shop_id = ${req.shopId} AND deleted_at IS NULL
         `
       )
     );
@@ -204,11 +206,18 @@ export async function reorderPaymentMethods(req, res) {
 export async function deletePaymentMethod(req, res) {
   try {
     const { id } = req.params;
+    const deleteReason = normalizeDeleteReason(req.body);
     // Allowed even when sales reference the code — they keep their string and
     // the reports fall back to a title-cased version of it. The client warns
     // first and offers deactivating instead.
-    const deleted =
-      await sql`DELETE FROM payment_methods WHERE id = ${id} AND shop_id = ${req.shopId} RETURNING *`;
+    const deleted = await sql`
+      UPDATE payment_methods
+      SET deleted_at = NOW(),
+          deleted_by = ${req.user?.id ?? null},
+          delete_reason = ${deleteReason}
+      WHERE id = ${id} AND shop_id = ${req.shopId} AND deleted_at IS NULL
+      RETURNING *
+    `;
     if (deleted.length === 0) {
       return res.status(404).json({ message: "Payment method not found" });
     }
@@ -222,10 +231,16 @@ export async function deletePaymentMethod(req, res) {
       entity_type: "payment_method",
       entity_id: deleted[0].id,
       entity_label: deleted[0].code,
-      changes: { code: deleted[0].code, label: deleted[0].label, icon: deleted[0].icon },
+      changes: {
+        code: deleted[0].code,
+        label: deleted[0].label,
+        icon: deleted[0].icon,
+        delete_reason: deleted[0].delete_reason ?? deleteReason,
+      },
     });
   } catch (error) {
-    console.error("Error deleting payment method", error);
-    res.status(500).json({ message: "Internal Server Error" });
+    const { status, message } = toErrorResponse(error);
+    if (status === 500) console.error("Error deleting payment method", error);
+    res.status(status).json({ message });
   }
 }

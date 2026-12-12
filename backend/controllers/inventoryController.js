@@ -2,6 +2,7 @@ import { sql } from "../config/db.js";
 import { toErrorResponse } from "../utils/saleItems.js";
 import { invalidOrderedIds } from "../utils/reorder.js";
 import { recordAudit, diff, ACTIONS } from "../utils/audit.js";
+import { normalizeDeleteReason } from "../utils/softDelete.js";
 
 /**
  * `undefined`/`null` means "leave it alone" (the COALESCE cases below).
@@ -23,7 +24,7 @@ const invalidPrice = (price) =>
 
 /** Ordering used everywhere: the admin's custom order, then name for un-numbered rows. */
 const selectOrdered = (shopId) =>
-  sql`SELECT * FROM inventory WHERE shop_id = ${shopId} ORDER BY sort_order NULLS LAST, item_name ASC`;
+  sql`SELECT * FROM inventory WHERE shop_id = ${shopId} AND deleted_at IS NULL ORDER BY sort_order NULLS LAST, item_name ASC`;
 
 const fail = (res, error, context) => {
   const { status, message } = toErrorResponse(error);
@@ -57,14 +58,14 @@ export const createOrRestockItem = async (req, res) => {
     }
 
     const existing =
-      await sql`SELECT * FROM inventory WHERE shop_id = ${req.shopId} AND item_name = ${item_name}`;
+      await sql`SELECT * FROM inventory WHERE shop_id = ${req.shopId} AND item_name = ${item_name} AND deleted_at IS NULL`;
     if (existing.length > 0) {
       const updated = await sql`
         UPDATE inventory
         SET stock = stock + ${stock || 0},
             price = ${price},
             item_classification = COALESCE(${item_classification}, item_classification)
-        WHERE shop_id = ${req.shopId} AND item_name = ${item_name}
+        WHERE shop_id = ${req.shopId} AND item_name = ${item_name} AND deleted_at IS NULL
         RETURNING *
       `;
       res.status(200).json(updated[0]);
@@ -89,7 +90,7 @@ export const createOrRestockItem = async (req, res) => {
         INSERT INTO inventory (shop_id, item_name, price, stock, item_classification, sort_order)
         VALUES (
           ${req.shopId}, ${item_name}, ${price}, ${stock || 0}, ${item_classification},
-          (SELECT COALESCE(MAX(sort_order), 0) + 1 FROM inventory WHERE shop_id = ${req.shopId})
+          (SELECT COALESCE(MAX(sort_order), 0) + 1 FROM inventory WHERE shop_id = ${req.shopId} AND deleted_at IS NULL)
         )
         RETURNING *
       `;
@@ -142,7 +143,7 @@ export const updateItem = async (req, res) => {
     // UPDATE's own row count stays the authority, so behaviour is unchanged
     // even if the row disappears between the two statements.
     const [before] =
-      await sql`SELECT * FROM inventory WHERE id = ${id} AND shop_id = ${req.shopId}`;
+      await sql`SELECT * FROM inventory WHERE id = ${id} AND shop_id = ${req.shopId} AND deleted_at IS NULL`;
 
     const updated = await sql`
       UPDATE inventory
@@ -150,7 +151,7 @@ export const updateItem = async (req, res) => {
           price = COALESCE(${price}, price),
           stock = COALESCE(${stock}, stock),
           item_classification = COALESCE(${item_classification}, item_classification)
-      WHERE id = ${id} AND shop_id = ${req.shopId}
+      WHERE id = ${id} AND shop_id = ${req.shopId} AND deleted_at IS NULL
       RETURNING *
     `;
     if (updated.length === 0) return res.status(404).json({ message: "Item not found" });
@@ -169,6 +170,9 @@ export const updateItem = async (req, res) => {
       ]),
     });
   } catch (error) {
+    if (error?.code === "23505") {
+      return res.status(409).json({ message: "An item with that name already exists" });
+    }
     console.error("Error updating inventory item", error);
     res.status(500).json({ message: "Internal Server Error" });
   }
@@ -198,7 +202,7 @@ export const restockItem = async (req, res) => {
     const updated = await sql`
       UPDATE inventory
       SET stock = stock + ${Number(amount)}
-      WHERE id = ${id} AND shop_id = ${req.shopId}
+      WHERE id = ${id} AND shop_id = ${req.shopId} AND deleted_at IS NULL
       RETURNING *
     `;
     if (updated.length === 0) return res.status(404).json({ message: "Item not found" });
@@ -252,7 +256,7 @@ export const reorderInventory = async (req, res) => {
         (id, index) => sql`
           UPDATE inventory
           SET sort_order = ${index + 1}
-          WHERE id = ${Number(id)} AND shop_id = ${req.shopId}
+          WHERE id = ${Number(id)} AND shop_id = ${req.shopId} AND deleted_at IS NULL
         `
       )
     );
@@ -279,8 +283,15 @@ export const reorderInventory = async (req, res) => {
 export const deleteItem = async (req, res) => {
   try {
     const { id } = req.params;
-    const deleted =
-      await sql`DELETE FROM inventory WHERE id = ${id} AND shop_id = ${req.shopId} RETURNING *`;
+    const deleteReason = normalizeDeleteReason(req.body);
+    const deleted = await sql`
+      UPDATE inventory
+      SET deleted_at = NOW(),
+          deleted_by = ${req.user?.id ?? null},
+          delete_reason = ${deleteReason}
+      WHERE id = ${id} AND shop_id = ${req.shopId} AND deleted_at IS NULL
+      RETURNING *
+    `;
     if (deleted.length === 0) return res.status(404).json({ message: "Item not found" });
     res.status(200).json({ message: "Item deleted successfully" });
 
@@ -289,17 +300,17 @@ export const deleteItem = async (req, res) => {
       entity_type: "inventory",
       entity_id: deleted[0].id,
       entity_label: deleted[0].item_name,
-      // The whole row, because there is nothing left to look it up from — and
-      // "how much stock did we throw away" is the question this gets asked.
+      // The whole row, because "how much stock did we remove" is the question
+      // this gets asked.
       changes: {
         item_name: deleted[0].item_name,
         price: deleted[0].price,
         stock: deleted[0].stock,
         item_classification: deleted[0].item_classification,
+        delete_reason: deleted[0].delete_reason ?? deleteReason,
       },
     });
   } catch (error) {
-    console.error("Error deleting inventory item", error);
-    res.status(500).json({ message: "Internal Server Error" });
+    fail(res, error, "Error deleting inventory item");
   }
 };

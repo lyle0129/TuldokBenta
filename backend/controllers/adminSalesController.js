@@ -52,8 +52,8 @@ export const correctSaleDates = async (req, res) => {
     // in reach here, and the router-level role guard is what makes that correct.
     const [sale] =
       saleType === "open"
-        ? await sql`SELECT * FROM open_sales   WHERE id = ${id}`
-        : await sql`SELECT * FROM closed_sales WHERE id = ${id}`;
+        ? await sql`SELECT * FROM open_sales   WHERE id = ${id} AND deleted_at IS NULL`
+        : await sql`SELECT * FROM closed_sales WHERE id = ${id} AND deleted_at IS NULL`;
 
     if (!sale) {
       return res.status(404).json({ message: "Sale not found" });
@@ -79,14 +79,14 @@ export const correctSaleDates = async (req, res) => {
         ? sql`
             UPDATE open_sales
                SET created_at = COALESCE(${created}::timestamp, created_at)
-             WHERE id = ${id}
+             WHERE id = ${id} AND deleted_at IS NULL
              RETURNING *
           `
         : sql`
             UPDATE closed_sales
                SET created_at = COALESCE(${created}::timestamp, created_at),
                    paid_at    = COALESCE(${paid}::timestamp, paid_at)
-             WHERE id = ${id}
+             WHERE id = ${id} AND deleted_at IS NULL
              RETURNING *
           `;
 

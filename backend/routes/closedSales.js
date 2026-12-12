@@ -4,16 +4,14 @@ import {
   updateClosedSale,
   deleteClosedSale,
 } from "../controllers/closedSalesController.js";
+import { requireRole } from "../middleware/auth.js";
 
 const router = Router();
 
-// No requireRole anywhere in this file, deliberately. Workers keep full
-// closed-sale access, edit and delete included — a decision recorded in the
-// permission matrix in docs/specs/multipos/00-overview.md, which preserves exactly
-// what the counter can do today and leans on the audit trail instead.
-
+// Workers keep read and edit access on closed sales; soft-deleting a paid
+// sale (with optional inventory restocking) is restricted to manager+.
 router.get("/", getClosedSales);
 router.put("/:id", updateClosedSale);
-router.delete("/:id", deleteClosedSale);
+router.delete("/:id", requireRole("manager", "super_admin"), deleteClosedSale);
 
 export default router;

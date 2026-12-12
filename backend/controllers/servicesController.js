@@ -1,10 +1,12 @@
 import { sql } from "../config/db.js";
 import { invalidOrderedIds } from "../utils/reorder.js";
 import { recordAudit, diff, ACTIONS } from "../utils/audit.js";
+import { toErrorResponse } from "../utils/saleItems.js";
+import { normalizeDeleteReason } from "../utils/softDelete.js";
 
 /** Ordering used everywhere: the admin's custom order, then name for un-numbered rows. */
 const selectOrdered = (shopId) =>
-  sql`SELECT * FROM services WHERE shop_id = ${shopId} ORDER BY sort_order NULLS LAST, service_name ASC`;
+  sql`SELECT * FROM services WHERE shop_id = ${shopId} AND deleted_at IS NULL ORDER BY sort_order NULLS LAST, service_name ASC`;
 
 export async function getServices(req, res) {
   try {
@@ -32,7 +34,7 @@ export async function createService(req, res) {
       INSERT INTO services (shop_id, service_name, price, freebies, sort_order)
       VALUES (
         ${req.shopId}, ${service_name}, ${price}, ${JSON.stringify(freebies || [])},
-        (SELECT COALESCE(MAX(sort_order), 0) + 1 FROM services WHERE shop_id = ${req.shopId})
+        (SELECT COALESCE(MAX(sort_order), 0) + 1 FROM services WHERE shop_id = ${req.shopId} AND deleted_at IS NULL)
       )
       RETURNING *
     `;
@@ -52,6 +54,9 @@ export async function createService(req, res) {
       },
     });
   } catch (error) {
+    if (error?.code === "23505") {
+      return res.status(409).json({ message: "A service with that name already exists" });
+    }
     console.error("Error adding service", error);
     res.status(500).json({ message: "Internal Server Error" });
   }
@@ -66,14 +71,14 @@ export async function updateService(req, res) {
     // manager-only path a few times a day; the till never touches it, and the
     // UPDATE below stays the authority on whether the row exists.
     const [before] =
-      await sql`SELECT * FROM services WHERE id = ${id} AND shop_id = ${req.shopId}`;
+      await sql`SELECT * FROM services WHERE id = ${id} AND shop_id = ${req.shopId} AND deleted_at IS NULL`;
 
     const updated = await sql`
       UPDATE services
       SET service_name = COALESCE(${service_name}, service_name),
           price = COALESCE(${price}, price),
           freebies = COALESCE(${freebies !== undefined ? JSON.stringify(freebies) : null}, freebies)
-      WHERE id = ${id} AND shop_id = ${req.shopId}
+      WHERE id = ${id} AND shop_id = ${req.shopId} AND deleted_at IS NULL
       RETURNING *
     `;
     if (updated.length === 0) return res.status(404).json({ message: "Service not found" });
@@ -87,6 +92,9 @@ export async function updateService(req, res) {
       changes: diff(before, updated[0], ["service_name", "price", "freebies"]),
     });
   } catch (error) {
+    if (error?.code === "23505") {
+      return res.status(409).json({ message: "A service with that name already exists" });
+    }
     console.error("Error updating service", error);
     res.status(500).json({ message: "Internal Server Error" });
   }
@@ -117,7 +125,7 @@ export async function reorderServices(req, res) {
         (id, index) => sql`
           UPDATE services
           SET sort_order = ${index + 1}
-          WHERE id = ${Number(id)} AND shop_id = ${req.shopId}
+          WHERE id = ${Number(id)} AND shop_id = ${req.shopId} AND deleted_at IS NULL
         `
       )
     );
@@ -142,8 +150,15 @@ export async function reorderServices(req, res) {
 export async function deleteService(req, res) {
   try {
     const { id } = req.params;
-    const deleted =
-      await sql`DELETE FROM services WHERE id = ${id} AND shop_id = ${req.shopId} RETURNING *`;
+    const deleteReason = normalizeDeleteReason(req.body);
+    const deleted = await sql`
+      UPDATE services
+      SET deleted_at = NOW(),
+          deleted_by = ${req.user?.id ?? null},
+          delete_reason = ${deleteReason}
+      WHERE id = ${id} AND shop_id = ${req.shopId} AND deleted_at IS NULL
+      RETURNING *
+    `;
     if (deleted.length === 0) return res.status(404).json({ message: "Service not found" });
     res.status(200).json({ message: "Service deleted successfully" });
 
@@ -156,10 +171,12 @@ export async function deleteService(req, res) {
         service_name: deleted[0].service_name,
         price: deleted[0].price,
         freebies: deleted[0].freebies,
+        delete_reason: deleted[0].delete_reason ?? deleteReason,
       },
     });
   } catch (error) {
-    console.error("Error deleting service", error);
-    res.status(500).json({ message: "Internal Server Error" });
+    const { status, message } = toErrorResponse(error);
+    if (status === 500) console.error("Error deleting service", error);
+    res.status(status).json({ message });
   }
 }

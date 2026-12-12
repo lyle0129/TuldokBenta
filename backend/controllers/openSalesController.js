@@ -14,6 +14,11 @@ import {
   isInvoiceTaken,
 } from "../utils/invoiceNumber.js";
 import { recordAudit, diff, ACTIONS } from "../utils/audit.js";
+import {
+  normalizeDeleteReason,
+  computeSaleTotal,
+  buildSaleDeleteAuditChanges,
+} from "../utils/softDelete.js";
 
 /** How many times to re-pick a number when a concurrent create beats us to it. */
 const INVOICE_ATTEMPTS = 5;
@@ -35,11 +40,7 @@ const saleSummary = (sale) => {
     // `price` arrives as a string on service lines and a number on item lines
     // (see webapp/.../buildSaleItems.js), so both go through Number(). Rounded
     // to centavos because the sum of two floats is not a money value.
-    total: Number(
-      lines
-        .reduce((sum, line) => sum + Number(line?.price ?? 0) * (Number(line?.qty) || 0), 0)
-        .toFixed(2)
-    ),
+    total: computeSaleTotal(lines),
   };
 };
 
@@ -66,7 +67,7 @@ const applyStockAndSale = async (shopId, deltas, saleQueries) => {
     ([name, delta]) => sql`
       UPDATE inventory
       SET stock = stock + ${delta}
-      WHERE shop_id = ${shopId} AND item_name = ${name}
+      WHERE shop_id = ${shopId} AND item_name = ${name} AND deleted_at IS NULL
     `
   );
   return sql.transaction([...stockQueries, ...saleQueries]);
@@ -77,7 +78,7 @@ const loadStockFor = async (shopId, deltas) => {
   if (deltas.size === 0) return [];
   return sql`
     SELECT item_name, stock FROM inventory
-    WHERE shop_id = ${shopId} AND item_name = ANY(${[...deltas.keys()]})
+    WHERE shop_id = ${shopId} AND item_name = ANY(${[...deltas.keys()]}) AND deleted_at IS NULL
   `;
 };
 
@@ -100,7 +101,7 @@ export const getOpenSales = async (req, res) => {
         : sql``;
     // The old `WHERE 1=1` placeholder existed only so the optional fragment above
     // could always start with AND. The shop predicate now fills that role.
-    const sales = await sql`SELECT * FROM open_sales WHERE shop_id = ${req.shopId} ${dateFilter} ORDER BY created_at DESC`;
+    const sales = await sql`SELECT * FROM open_sales WHERE shop_id = ${req.shopId} AND deleted_at IS NULL ${dateFilter} ORDER BY created_at DESC`;
     res.status(200).json(sales);
   } catch (error) {
     console.error("Error fetching open sales", error);
@@ -247,7 +248,7 @@ export const updateOpenSale = async (req, res) => {
     // Scoped, so another shop's sale is simply not found. 404 rather than 403 on
     // purpose: a 403 would confirm to the caller that the id exists somewhere.
     const existingSale =
-      await sql`SELECT * FROM open_sales WHERE id = ${id} AND shop_id = ${req.shopId}`;
+      await sql`SELECT * FROM open_sales WHERE id = ${id} AND shop_id = ${req.shopId} AND deleted_at IS NULL`;
     if (existingSale.length === 0) {
       return res.status(404).json({ message: "Sale not found" });
     }
@@ -272,7 +273,7 @@ export const updateOpenSale = async (req, res) => {
         UPDATE open_sales
         SET items = ${JSON.stringify(items)},
             customer_name = ${nextCustomerName}
-        WHERE id = ${id} AND shop_id = ${req.shopId}
+        WHERE id = ${id} AND shop_id = ${req.shopId} AND deleted_at IS NULL
         RETURNING *
       `,
     ]);
@@ -297,31 +298,43 @@ export const updateOpenSale = async (req, res) => {
 export const deleteOpenSale = async (req, res) => {
   try {
     const { id } = req.params;
+    const deleteReason = normalizeDeleteReason(req.body);
     const sale =
-      await sql`SELECT * FROM open_sales WHERE id = ${id} AND shop_id = ${req.shopId}`;
+      await sql`SELECT * FROM open_sales WHERE id = ${id} AND shop_id = ${req.shopId} AND deleted_at IS NULL`;
     if (sale.length === 0) return res.status(404).json({ message: "Sale not found" });
 
-    // Restock and delete together, so a failed DELETE can't leave the stock
-    // credited on a sale that still exists (and gets credited again on retry).
+    // Restock and soft-delete together, so a failed UPDATE can't leave the
+    // stock credited on a sale that is still active (and gets credited again on retry).
     const deltas = stockDeltas(sale[0].items, []);
     const results = await applyStockAndSale(req.shopId, deltas, [
-      sql`DELETE FROM open_sales WHERE id = ${id} AND shop_id = ${req.shopId} RETURNING *`,
+      sql`
+        UPDATE open_sales
+        SET deleted_at = NOW(),
+            deleted_by = ${req.user?.id ?? null},
+            delete_reason = ${deleteReason}
+        WHERE id = ${id} AND shop_id = ${req.shopId} AND deleted_at IS NULL
+        RETURNING *
+      `,
     ]);
 
-    if (results[results.length - 1].length === 0) {
+    const deletedRows = results[results.length - 1];
+    if (deletedRows.length === 0) {
       return res.status(404).json({ message: "Sale not found" });
     }
+    const deleted = deletedRows[0];
     res.status(200).json({ message: "Sale deleted successfully" });
 
-    // The summary is taken from the row we read before deleting it. There is
-    // nothing left to describe afterwards, which is exactly why audit_log has
-    // no foreign key on entity_id.
+    // Full items snapshot is preserved alongside the soft-deleted row for
+    // forensic auditability even if the sale is later restored or edited.
     recordAudit(req, {
       action: ACTIONS.sale.delete,
       entity_type: "open_sale",
-      entity_id: sale[0].id,
-      entity_label: sale[0].invoice_number,
-      changes: saleSummary(sale[0]),
+      entity_id: deleted.id,
+      entity_label: deleted.invoice_number,
+      changes: buildSaleDeleteAuditChanges(deleted, {
+        deleteReason: deleted.delete_reason ?? deleteReason,
+        restockedOnDelete: true,
+      }),
     });
   } catch (error) {
     fail(res, error, "Error deleting open sale");
@@ -345,12 +358,12 @@ export const paySale = async (req, res) => {
     assertMethodActive(
       await sql`
         SELECT code FROM payment_methods
-        WHERE shop_id = ${req.shopId} AND code = ${paid_using} AND is_active = TRUE
+        WHERE shop_id = ${req.shopId} AND code = ${paid_using} AND is_active = TRUE AND deleted_at IS NULL
       `
     );
 
     const sale =
-      await sql`SELECT * FROM open_sales WHERE id = ${id} AND shop_id = ${req.shopId}`;
+      await sql`SELECT * FROM open_sales WHERE id = ${id} AND shop_id = ${req.shopId} AND deleted_at IS NULL`;
     if (sale.length === 0) return res.status(404).json({ message: "Sale not found" });
     const s = sale[0];
 
@@ -372,7 +385,7 @@ export const paySale = async (req, res) => {
         VALUES (${s.shop_id}, ${s.invoice_number}, ${s.invoice_seq ?? null}, ${JSON.stringify(s.items)}, ${s.created_at}, ${paidAt}, ${paid_using}, ${s.customer_name ?? null})
         RETURNING id
       `,
-      sql`DELETE FROM open_sales WHERE id = ${id} AND shop_id = ${req.shopId}`,
+      sql`DELETE FROM open_sales WHERE id = ${id} AND shop_id = ${req.shopId} AND deleted_at IS NULL`,
     ]);
 
     res.status(200).json({ message: "Sale moved to closed", paid_at: paidAt, paid_using });
@@ -397,7 +410,7 @@ export const revertSale = async (req, res) => {
     const { id } = req.params;
 
     const sale =
-      await sql`SELECT * FROM closed_sales WHERE id = ${id} AND shop_id = ${req.shopId}`;
+      await sql`SELECT * FROM closed_sales WHERE id = ${id} AND shop_id = ${req.shopId} AND deleted_at IS NULL`;
     if (sale.length === 0) return res.status(404).json({ message: "Sale not found" });
     const s = sale[0];
 
@@ -411,7 +424,7 @@ export const revertSale = async (req, res) => {
         VALUES (${s.shop_id}, ${s.invoice_number}, ${s.invoice_seq ?? null}, ${JSON.stringify(s.items)}, ${s.created_at}, ${null}, ${null}, ${s.customer_name ?? null})
         RETURNING id
       `,
-      sql`DELETE FROM closed_sales WHERE id = ${id} AND shop_id = ${req.shopId}`,
+      sql`DELETE FROM closed_sales WHERE id = ${id} AND shop_id = ${req.shopId} AND deleted_at IS NULL`,
     ]);
 
     res.status(200).json({ message: "Sale reverted to open." });
