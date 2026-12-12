@@ -1,6 +1,7 @@
 import { useCallback } from "react";
 import { useBle } from "../context/BleContext";
-import { buildEscPos } from "../utils/buildEscPos";
+import { buildEscPos, deriveCols } from "../utils/buildEscPos";
+import { renderLogoRaster } from "../utils/escposLogo";
 import { printInvoice } from "../utils/printInvoice";
 
 /**
@@ -32,25 +33,49 @@ export function usePrintRouter() {
         return Promise.resolve();
       }
 
-      let bytes;
-      try {
-        bytes = buildEscPos(sale, shop);
-      } catch (err) {
-        console.warn("usePrintRouter: ESC/POS build failed, falling back to popup", err);
-        invokePopup();
-        return Promise.resolve();
+      const sendWithLogo = (logoBytes) => {
+        let bytes;
+        try {
+          bytes = logoBytes
+            ? buildEscPos(sale, shop, { logoBytes })
+            : buildEscPos(sale, shop);
+        } catch (err) {
+          console.warn(
+            "usePrintRouter: ESC/POS build failed, falling back to popup",
+            err,
+          );
+          invokePopup();
+          return Promise.resolve();
+        }
+
+        try {
+          return Promise.resolve(writeBytes(bytes)).catch((err) => {
+            console.warn(
+              "usePrintRouter: BLE write failed, falling back to popup",
+              err,
+            );
+            invokePopup();
+          });
+        } catch (err) {
+          console.warn(
+            "usePrintRouter: BLE write threw synchronously, falling back to popup",
+            err,
+          );
+          invokePopup();
+          return Promise.resolve();
+        }
+      };
+
+      const logoSrc = shop?.logo_data_url || shop?.logo_url || "";
+      if (!logoSrc) {
+        return sendWithLogo(null);
       }
 
-      try {
-        return Promise.resolve(writeBytes(bytes)).catch((err) => {
-          console.warn("usePrintRouter: BLE write failed, falling back to popup", err);
-          invokePopup();
-        });
-      } catch (err) {
-        console.warn("usePrintRouter: BLE write threw synchronously, falling back to popup", err);
-        invokePopup();
-        return Promise.resolve();
-      }
+      const cols = deriveCols(shop?.receipt_paper_width_mm);
+      return Promise.resolve()
+        .then(() => renderLogoRaster(logoSrc, cols))
+        .catch(() => null)
+        .then((logoBytes) => sendWithLogo(logoBytes));
     },
     [bleState, writeBytes],
   );

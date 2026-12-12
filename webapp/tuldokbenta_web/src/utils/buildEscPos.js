@@ -2,7 +2,8 @@
  * buildEscPos.js — Pure ESC/POS receipt byte builder
  *
  * Converts a sale object and optional shop object into a Uint8Array of
- * ESC/POS printer commands. No DOM access, no side effects.
+ * ESC/POS printer commands matching the layout of `printInvoice.js`.
+ * No DOM access, no side effects.
  *
  * Text encoding is Latin-1 (ISO-8859-1): one byte per character, with `?`
  * substituted for any character outside the Latin-1 range (code point > 255).
@@ -21,6 +22,7 @@ import {
   FEED_CUT,
   COLS_58MM,
   COLS_80MM,
+  RECEIPT_DISCLAIMER,
 } from './escposCommands';
 
 // ---------------------------------------------------------------------------
@@ -59,9 +61,6 @@ function latin1Bytes(str) {
  * Widths up to 58 mm scale from the 58 mm ratio; wider ones from the 80 mm
  * ratio. The result is monotonic in `widthMm` and never below 1.
  *
- * (The 0.423 mm figure that once appeared here is the *dot* pitch of a
- * 203 dpi head, not a character width — dividing by it gave 137 columns.)
- *
  * @param {number|string|null|undefined} widthMm
  * @returns {number}
  */
@@ -73,7 +72,6 @@ export function deriveCols(widthMm) {
 
 /**
  * Truncate a string to at most `cols` characters (Latin-1 bytes).
- * Since each character is one byte in Latin-1, character count === byte count.
  *
  * @param {string} str
  * @param {number} cols
@@ -87,7 +85,7 @@ function truncate(str, cols) {
 /**
  * Word-wrap a string into lines of at most `cols` characters each.
  * Splits on whitespace boundaries where possible; if a single word is longer
- * than `cols`, it is hard-truncated.
+ * than `cols`, it is split across consecutive lines rather than silently dropped.
  *
  * @param {string} str
  * @param {number} cols
@@ -97,19 +95,33 @@ function wordWrap(str, cols) {
   if (!str) return [];
 
   const result = [];
-  const words = str.split(/\s+/).filter(Boolean);
+  const words = String(str).split(/\s+/).filter(Boolean);
   let current = '';
 
   for (const word of words) {
-    const w = word.length > cols ? word.slice(0, cols) : word;
+    if (word.length > cols) {
+      if (current) {
+        result.push(current);
+        current = '';
+      }
+      for (let i = 0; i < word.length; i += cols) {
+        const piece = word.slice(i, i + cols);
+        if (piece.length === cols) {
+          result.push(piece);
+        } else {
+          current = piece;
+        }
+      }
+      continue;
+    }
 
     if (current === '') {
-      current = w;
-    } else if (current.length + 1 + w.length <= cols) {
-      current += ' ' + w;
+      current = word;
+    } else if (current.length + 1 + word.length <= cols) {
+      current += ' ' + word;
     } else {
       result.push(current);
-      current = w;
+      current = word;
     }
   }
 
@@ -118,24 +130,8 @@ function wordWrap(str, cols) {
 }
 
 /**
- * Center-align text within `cols` characters.
- * Pads with spaces on the left so the text is centered. Does not pad the right
- * (thermal printers auto-wrap, and trailing spaces waste nothing of interest).
- *
- * @param {string} str
- * @param {number} cols
- * @returns {string}
- */
-function center(str, cols) {
-  const s = truncate(str, cols);
-  const padding = Math.max(0, Math.floor((cols - s.length) / 2));
-  return ' '.repeat(padding) + s;
-}
-
-/**
- * Right-align `right` and left-align `left` within a field of `cols` chars.
- * If both strings together (with at least one space) exceed `cols`, the left
- * portion is truncated to make room.
+ * Right-align `right` and left-align `left` on a single line of `cols` chars.
+ * Used for short fixed-label rows like `Total`.
  *
  * @param {string} left
  * @param {string} right
@@ -146,7 +142,6 @@ function leftRight(left, right, cols) {
   const r = truncate(right, cols);
   const available = cols - r.length - 1; // at least 1 space separator
   if (available <= 0) {
-    // No room for left at all; just show right, right-aligned
     return r.padStart(cols);
   }
   const l = truncate(left, available);
@@ -154,35 +149,52 @@ function leftRight(left, right, cols) {
   return l + ' '.repeat(Math.max(1, spaces)) + r;
 }
 
+/**
+ * Render a `left` label alongside a right-aligned `right` value, wrapping
+ * `left` onto continuation lines when it does not fit beside `right` —
+ * matching `display:flex; justify-content:space-between` in `printInvoice.js`.
+ *
+ * @param {string} left
+ * @param {string} right
+ * @param {number} cols
+ * @returns {string[]}
+ */
+function wrapLeftRight(left, right, cols) {
+  const r = truncate(right, cols);
+  const available = cols - r.length - 1;
+  if (available <= 0) {
+    return [r.padStart(cols)];
+  }
+
+  const wrapped = wordWrap(left, available);
+  if (wrapped.length === 0) {
+    return [r.padStart(cols)];
+  }
+
+  const first = wrapped[0];
+  const spaces = cols - first.length - r.length;
+  const out = [first + ' '.repeat(Math.max(1, spaces)) + r];
+
+  for (let i = 1; i < wrapped.length; i++) {
+    out.push(wrapped[i]);
+  }
+  return out;
+}
+
 // ---------------------------------------------------------------------------
 // Byte-sequence builder
 // ---------------------------------------------------------------------------
 
 /**
- * Append a command constant (array of numbers) followed by a line-feed.
- * Commands are placed on their own LF-terminated segment so that text
- * segments never carry command-byte overhead. The segment containing only
- * command bytes is at most a few bytes — well under any practical column
- * count — so it satisfies the line-width property.
+ * Append raw ESC/POS command or raster bytes without inserting a line-feed.
+ * Commands must not emit trailing `LF`s — doing so produces spurious blank
+ * lines on physical thermal printers.
  *
  * @param {number[]} buf
- * @param {number[]} cmd
+ * @param {number[]|Uint8Array} bytes
  */
-function pushCmd(buf, cmd) {
-  for (const b of cmd) buf.push(b);
-  buf.push(LF);
-}
-
-/**
- * Append a command constant without a trailing line-feed.
- * Used for terminal commands like FEED_CUT that must remain as the last
- * bytes in the buffer (Property 2 asserts last 3 bytes are the cut command).
- *
- * @param {number[]} buf
- * @param {number[]} cmd
- */
-function pushCmdRaw(buf, cmd) {
-  for (const b of cmd) buf.push(b);
+function pushCmdRaw(buf, bytes) {
+  for (let i = 0; i < bytes.length; i++) buf.push(bytes[i]);
 }
 
 /**
@@ -201,7 +213,7 @@ function pushLine(buf, text) {
 // ---------------------------------------------------------------------------
 
 /**
- * Build a complete ESC/POS receipt byte sequence.
+ * Build a complete ESC/POS receipt byte sequence matching `printInvoice.js`.
  *
  * @param {Object} sale
  * @param {string}  sale.invoice_number
@@ -218,93 +230,123 @@ function pushLine(buf, text) {
  * @param {number|string} [shop.receipt_paper_width_mm]
  * @param {string}  [shop.receipt_footer]
  *
+ * @param {Object}  [options]
+ * @param {Uint8Array|number[]} [options.logoBytes] Pre-encoded GS v 0 raster logo
+ *
  * @returns {Uint8Array}
  */
-export function buildEscPos(sale, shop) {
+export function buildEscPos(sale, shop, { logoBytes = null } = {}) {
   const cols = deriveCols(shop?.receipt_paper_width_mm);
   const buf = [];
 
   // ── Initialize printer ─────────────────────────────────────────────────
-  pushCmd(buf, INIT);
+  pushCmdRaw(buf, INIT);
 
-  // ── Optional shop header ───────────────────────────────────────────────
-  if (shop != null) {
-    pushCmd(buf, ALIGN_CENTER);
+  // ── Optional shop header (centered, bold shop name — matches HTML <h2>) ─
+  const hasLogo = logoBytes && logoBytes.length > 0;
+  const hasHeader =
+    shop != null &&
+    (hasLogo || shop.name || shop.address_line || shop.contact_number);
+
+  if (hasHeader) {
+    pushCmdRaw(buf, ALIGN_CENTER);
+
+    if (hasLogo) {
+      pushCmdRaw(buf, logoBytes);
+      buf.push(LF);
+    }
 
     if (shop.name) {
+      pushCmdRaw(buf, BOLD_ON);
       for (const line of wordWrap(shop.name, cols)) {
-        pushLine(buf, center(line, cols));
+        pushLine(buf, line);
       }
+      pushCmdRaw(buf, BOLD_OFF);
     }
     if (shop.address_line) {
       for (const line of wordWrap(shop.address_line, cols)) {
-        pushLine(buf, center(line, cols));
+        pushLine(buf, line);
       }
     }
     if (shop.contact_number) {
       for (const line of wordWrap(shop.contact_number, cols)) {
-        pushLine(buf, center(line, cols));
+        pushLine(buf, line);
       }
     }
 
-    pushCmd(buf, ALIGN_LEFT);
+    pushCmdRaw(buf, ALIGN_LEFT);
+    buf.push(LF);
   }
 
-  // ── Invoice number (bold) ──────────────────────────────────────────────
-  // When "Invoice #: <number>" does not fit, the number is emitted again on a
-  // line of its own so it is never truncated away (Property 1: round-trip
-  // identity).
+  // ── Invoice number (normal weight, matches <p>Invoice #: ...</p>) ───────
+  // If "Invoice #: <number>" fits on one line, print it together. Otherwise
+  // print the label and the raw invoice number on consecutive lines so the
+  // invoice number is never truncated (Property 1: round-trip identity).
   //
-  // That raw line is the ONE deliberate exception to the column limit: an
-  // invoice number longer than the paper is wide is printed whole and left to
-  // the printer's own wrapping, because a receipt that loses part of its
-  // invoice number is worse than one that wraps. Real numbers (e.g. INV-0001)
-  // are far shorter than the narrowest supported paper.
+  // A standalone invoice number longer than `cols` is the ONE deliberate
+  // exception to the line-width limit so Property 1 always holds even on very
+  // narrow paper.
   const invoiceNumber = String(sale.invoice_number ?? '');
-  pushCmd(buf, BOLD_ON);
-  pushLine(buf, truncate('Invoice #: ' + invoiceNumber, cols));
-  if (invoiceNumber && ('Invoice #: ' + invoiceNumber).length > cols) {
-    pushLine(buf, invoiceNumber);
+  const invoiceCombined = 'Invoice #: ' + invoiceNumber;
+  if (invoiceCombined.length <= cols) {
+    pushLine(buf, invoiceCombined);
+  } else {
+    pushLine(buf, truncate('Invoice #:', cols));
+    if (invoiceNumber) {
+      pushLine(buf, invoiceNumber);
+    }
   }
-  pushCmd(buf, BOLD_OFF);
 
   // ── Optional customer name ─────────────────────────────────────────────
   if (sale.customer_name) {
-    pushLine(buf, truncate('Customer: ' + sale.customer_name, cols));
+    buf.push(LF);
+    for (const line of wordWrap('Customer: ' + sale.customer_name, cols)) {
+      pushLine(buf, line);
+    }
   }
 
   // ── Date ───────────────────────────────────────────────────────────────
+  buf.push(LF);
   const printedDate = new Date(sale.created_at ?? sale.date).toLocaleString();
-  pushLine(buf, truncate('Date: ' + printedDate, cols));
+  for (const line of wordWrap('Date: ' + printedDate, cols)) {
+    pushLine(buf, line);
+  }
 
   // ── Paid date (closed sales only) ──────────────────────────────────────
-  // Mirrors printInvoice, so a BLE receipt carries the same lines as the popup.
   if (sale.paid_at) {
+    buf.push(LF);
     const paidDate = new Date(sale.paid_at).toLocaleString();
-    pushLine(buf, truncate('Paid: ' + paidDate, cols));
+    for (const line of wordWrap('Paid: ' + paidDate, cols)) {
+      pushLine(buf, line);
+    }
   }
 
   // ── Separator ──────────────────────────────────────────────────────────
   pushLine(buf, '-'.repeat(cols));
 
-  // ── Line items ─────────────────────────────────────────────────────────
+  // ── Line items (wrapped left column, right-aligned price) ──────────────
   const lines = displayLines(sale.items ?? []);
   for (const it of lines) {
-    const itemName = it.type === 'service' ? (it.service_name ?? '') : (it.item_name ?? '');
+    const itemName =
+      it.type === 'service' ? (it.service_name ?? '') : (it.item_name ?? '');
     const qty = it.qty || 1;
     const lineTotal = (Number(it.price) * qty).toFixed(2);
-    const qtyLabel = ' x' + qty;
-    const left = truncate(itemName, cols - qtyLabel.length) + qtyLabel;
-    pushLine(buf, leftRight(left, lineTotal, cols));
+    const leftText = `${itemName} x${qty}`.trim();
 
-    // Freebies nested under this line
+    for (const row of wrapLeftRight(leftText, lineTotal, cols)) {
+      pushLine(buf, row);
+    }
+
+    // Legacy freebies nested under this service line
     if (Array.isArray(it.freebies)) {
       for (const f of it.freebies) {
         if (!Array.isArray(f.choices)) continue;
         for (const c of f.choices) {
           if (!c.item) continue;
-          const freebieLabel = truncate('  + ' + c.item + ' x' + (c.qty ?? 1), cols - 4);
-          pushLine(buf, leftRight(freebieLabel, 'FREE', cols));
+          const freebieLeft = `+ ${c.item} x${c.qty ?? 1}`;
+          for (const row of wrapLeftRight(freebieLeft, 'FREE', cols)) {
+            pushLine(buf, row);
+          }
         }
       }
     }
@@ -313,29 +355,38 @@ export function buildEscPos(sale, shop) {
   // ── Separator ──────────────────────────────────────────────────────────
   pushLine(buf, '-'.repeat(cols));
 
-  // ── Total (bold) ───────────────────────────────────────────────────────
+  // ── Total (bold, tightly sandwiched between dashed lines) ──────────────
   const total = (sale.items ?? []).reduce(
     (sum, it) => sum + Number(it.price) * (it.qty || 1),
-    0
+    0,
   );
 
-  pushCmd(buf, BOLD_ON);
+  pushCmdRaw(buf, BOLD_ON);
   pushLine(buf, leftRight('Total', total.toFixed(2), cols));
-  pushCmd(buf, BOLD_OFF);
+  pushCmdRaw(buf, BOLD_OFF);
 
   // ── Separator ──────────────────────────────────────────────────────────
   pushLine(buf, '-'.repeat(cols));
 
-  // ── Optional footer ────────────────────────────────────────────────────
+  // ── Footer & Non-official receipt disclaimer (centered) ────────────────
+  buf.push(LF);
+  pushCmdRaw(buf, ALIGN_CENTER);
+
   if (shop?.receipt_footer) {
-    pushCmd(buf, ALIGN_CENTER);
     for (const line of wordWrap(shop.receipt_footer, cols)) {
-      pushLine(buf, center(line, cols));
+      pushLine(buf, line);
     }
-    pushCmd(buf, ALIGN_LEFT);
+    buf.push(LF);
   }
 
-  // ── Feed and cut ───────────────────────────────────────────────────────
+  for (const line of wordWrap(RECEIPT_DISCLAIMER, cols)) {
+    pushLine(buf, line);
+  }
+
+  pushCmdRaw(buf, ALIGN_LEFT);
+
+  // ── Paper feed past tear bar, then full cut ────────────────────────────
+  buf.push(LF, LF, LF);
   pushCmdRaw(buf, FEED_CUT);
 
   return new Uint8Array(buf);

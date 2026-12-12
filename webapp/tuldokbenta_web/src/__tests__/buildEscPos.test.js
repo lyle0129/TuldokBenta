@@ -8,6 +8,53 @@
 import { describe, it, expect } from 'vitest';
 import fc from 'fast-check';
 import { buildEscPos, deriveCols } from '../utils/buildEscPos';
+import {
+  ESC,
+  GS,
+  LF,
+  INIT,
+  ALIGN_CENTER,
+  ALIGN_LEFT,
+  BOLD_ON,
+  BOLD_OFF,
+  FEED_CUT,
+  RECEIPT_DISCLAIMER,
+} from '../utils/escposCommands';
+
+/**
+ * Strip ESC/POS control sequences (`ESC @`, `ESC a n`, `ESC E n`, `GS V n`)
+ * from a byte buffer so printable text line lengths can be measured directly.
+ */
+function stripEscPosControls(bytes) {
+  const out = [];
+  for (let i = 0; i < bytes.length; ) {
+    if (bytes[i] === ESC && bytes[i + 1] === 0x40) {
+      i += 2; // ESC @
+    } else if (
+      bytes[i] === ESC &&
+      (bytes[i + 1] === 0x61 || bytes[i + 1] === 0x45)
+    ) {
+      i += 3; // ESC a n | ESC E n
+    } else if (bytes[i] === GS && bytes[i + 1] === 0x56) {
+      i += 3; // GS V n
+    } else {
+      out.push(bytes[i]);
+      i += 1;
+    }
+  }
+  return new Uint8Array(out);
+}
+
+/** Find index of `sub` byte sequence inside `bytes`, or -1. */
+function indexOfBytes(bytes, sub, from = 0) {
+  outer: for (let i = from; i <= bytes.length - sub.length; i++) {
+    for (let j = 0; j < sub.length; j++) {
+      if (bytes[i + j] !== sub[j]) continue outer;
+    }
+    return i;
+  }
+  return -1;
+}
 
 // ---------------------------------------------------------------------------
 // Arbitraries
@@ -160,15 +207,18 @@ describe('buildEscPos — Property 3: output line width respects paper width', (
         const fullShop = { ...shop, receipt_paper_width_mm: widthMm };
         const cols = deriveCols(widthMm);
         const bytes = buildEscPos(sale, fullShop);
-        const decoded = new TextDecoder('latin1').decode(bytes);
+        const decoded = new TextDecoder('latin1').decode(
+          stripEscPosControls(bytes)
+        );
 
-        // Split on LF and check each non-empty line's byte length.
+        // Split on LF and check each non-empty printable line's byte length.
         // In Latin-1, byte count === character count.
+        const normalisedInv = toLatin1(sale.invoice_number);
         for (const line of decoded.split('\n')) {
           if (line.length === 0) continue;
           // The one documented exception: an invoice number longer than the
           // paper is printed whole on a line of its own (Property 1 wins).
-          if (line === sale.invoice_number && sale.invoice_number.length > cols) continue;
+          if (line === normalisedInv && normalisedInv.length > cols) continue;
           expect(line.length).toBeLessThanOrEqual(cols);
         }
       }),
@@ -180,7 +230,9 @@ describe('buildEscPos — Property 3: output line width respects paper width', (
     fc.assert(
       fc.property(saleArb, (sale) => {
         const bytes = buildEscPos(sale, {});
-        const decoded = new TextDecoder('latin1').decode(bytes);
+        const decoded = new TextDecoder('latin1').decode(
+          stripEscPosControls(bytes)
+        );
         const lines = decoded.split('\n');
         for (const line of lines) {
           if (line.length === 0) continue;
@@ -280,9 +332,91 @@ describe('buildEscPos — unit examples', () => {
 
   it('uses 48 columns for an 80 mm roll', () => {
     const decoded = new TextDecoder('latin1').decode(
-      buildEscPos(simpleSale, { receipt_paper_width_mm: 80 })
+      stripEscPosControls(buildEscPos(simpleSale, { receipt_paper_width_mm: 80 }))
     );
     expect(decoded).toContain('-'.repeat(48));
     expect(decoded).not.toContain('-'.repeat(49));
+  });
+
+  it('matches HTML fallback layout: bold shop name, normal invoice #, bold Total, no spurious command newlines', () => {
+    const shop = {
+      name: 'SPINCREDIBLE',
+      address_line: 'Rizal Street Ext',
+      contact_number: 'Mo: 0962-683-7430',
+      receipt_footer: 'Thank you for your purchase!',
+    };
+    const bytes = buildEscPos(simpleSale, shop);
+
+    // INIT must NOT be followed immediately by LF
+    expect(Array.from(bytes.slice(0, 2))).toEqual(INIT);
+    expect(bytes[2]).not.toBe(LF);
+
+    // Shop name is centered via ALIGN_CENTER without leading space padding and wrapped in BOLD
+    const alignIdx = indexOfBytes(bytes, ALIGN_CENTER);
+    expect(alignIdx).toBeGreaterThanOrEqual(0);
+    expect(bytes[alignIdx + ALIGN_CENTER.length]).not.toBe(LF);
+
+    const boldShopIdx = indexOfBytes(bytes, BOLD_ON, alignIdx);
+    const boldShopEnd = indexOfBytes(bytes, BOLD_OFF, boldShopIdx);
+    const boldShopText = new TextDecoder('latin1').decode(
+      bytes.slice(boldShopIdx + BOLD_ON.length, boldShopEnd)
+    );
+    expect(boldShopText).toBe('SPINCREDIBLE\n');
+
+    // Invoice # is NOT bold — the next BOLD_ON after shop name must be Total
+    const boldTotalIdx = indexOfBytes(bytes, BOLD_ON, boldShopEnd);
+    const boldTotalEnd = indexOfBytes(bytes, BOLD_OFF, boldTotalIdx);
+    const boldTotalText = new TextDecoder('latin1').decode(
+      bytes.slice(boldTotalIdx + BOLD_ON.length, boldTotalEnd)
+    );
+    expect(boldTotalText).toMatch(/^Total\s+100\.00\n$/);
+    expect(indexOfBytes(bytes, BOLD_ON, boldTotalEnd)).toBe(-1);
+
+    // No extra LF between BOLD_OFF and the closing dashed separator
+    expect(bytes[boldTotalEnd + BOLD_OFF.length]).toBe(0x2d /* '-' */);
+  });
+
+  it('wraps long item names instead of truncating qty and keeps price right-aligned on line 1', () => {
+    const sale = {
+      invoice_number: 'INV-8556',
+      created_at: '2026-12-12T02:18:37.000Z',
+      items: [
+        { type: 'item', item_name: '[Detergent] Champion Extra Strong', price: 0, qty: 2 },
+      ],
+    };
+    const decoded = new TextDecoder('latin1').decode(
+      stripEscPosControls(buildEscPos(sale, { receipt_paper_width_mm: 58 }))
+    );
+    const lines = decoded.split('\n');
+    const firstRow = lines.find((l) => l.startsWith('[Detergent]'));
+    expect(firstRow).toBeDefined();
+    expect(firstRow.length).toBe(32);
+    expect(firstRow.endsWith('0.00')).toBe(true);
+    // Continuation line preserves the tail and x2
+    const nextRow = lines[lines.indexOf(firstRow) + 1];
+    expect(nextRow).toContain('x2');
+  });
+
+  it('includes the non-official receipt disclaimer followed by feed lines and FEED_CUT', () => {
+    const bytes = buildEscPos(simpleSale, { receipt_footer: 'Thanks!' });
+    const decoded = new TextDecoder('latin1').decode(
+      stripEscPosControls(bytes)
+    );
+    expect(decoded).toContain(RECEIPT_DISCLAIMER);
+
+    // 3 feed lines immediately before the final 3-byte FEED_CUT command
+    const tail = Array.from(bytes.slice(-6));
+    expect(tail).toEqual([LF, LF, LF, ...FEED_CUT]);
+  });
+
+  it('embeds optional logoBytes under ALIGN_CENTER before shop name', () => {
+    const fakeLogo = new Uint8Array([0x1d, 0x76, 0x30, 0x00, 1, 0, 1, 0, 0xff]);
+    const bytes = buildEscPos(simpleSale, { name: 'My Shop' }, { logoBytes: fakeLogo });
+
+    const alignIdx = indexOfBytes(bytes, ALIGN_CENTER);
+    const logoIdx = indexOfBytes(bytes, Array.from(fakeLogo));
+    const alignLeftIdx = indexOfBytes(bytes, ALIGN_LEFT, alignIdx);
+    expect(logoIdx).toBeGreaterThan(alignIdx);
+    expect(logoIdx).toBeLessThan(alignLeftIdx);
   });
 });

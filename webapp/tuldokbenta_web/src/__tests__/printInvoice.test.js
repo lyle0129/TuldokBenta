@@ -554,4 +554,12 @@ describe('buildReceiptDocument is what printInvoice writes', () => {
     )
     expect(buildReceiptDocument(SALE, {})).toContain('window.print()')
   })
+
+  it('includes the non-official receipt disclaimer with or without a shop profile', async () => {
+    const { buildReceiptDocument } = await import('../utils/printInvoice.js')
+    const { RECEIPT_DISCLAIMER } = await import('../utils/escposCommands.js')
+
+    expect(buildReceiptDocument(SALE, { name: 'Shop' })).toContain(RECEIPT_DISCLAIMER)
+    expect(buildReceiptDocument(SALE, null)).toContain(RECEIPT_DISCLAIMER)
+  })
 })

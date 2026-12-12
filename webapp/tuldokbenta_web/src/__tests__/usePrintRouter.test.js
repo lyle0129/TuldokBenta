@@ -10,6 +10,7 @@ import fc from "fast-check";
 import { usePrintRouter } from "../hooks/usePrintRouter";
 import { useBle } from "../context/BleContext";
 import { buildEscPos } from "../utils/buildEscPos";
+import { renderLogoRaster } from "../utils/escposLogo";
 import { printInvoice } from "../utils/printInvoice";
 
 vi.mock("../context/BleContext", () => ({
@@ -18,6 +19,11 @@ vi.mock("../context/BleContext", () => ({
 
 vi.mock("../utils/buildEscPos", () => ({
   buildEscPos: vi.fn(),
+  deriveCols: vi.fn(() => 32),
+}));
+
+vi.mock("../utils/escposLogo", () => ({
+  renderLogoRaster: vi.fn(),
 }));
 
 vi.mock("../utils/printInvoice", () => ({
@@ -189,5 +195,41 @@ describe("usePrintRouter — unit examples", () => {
 
     expect(printInvoice).toHaveBeenCalledTimes(1);
     expect(printInvoice).toHaveBeenCalledWith(sampleSale, sampleShop);
+  });
+
+  it("rasterises and passes logoBytes to buildEscPos when the shop has a logo", async () => {
+    const fakeLogo = new Uint8Array([0x1d, 0x76, 0x30, 0x00, 1, 0, 1, 0, 0xff]);
+    const fakeBytes = new Uint8Array([0x1b, 0x40]);
+    const writeBytes = vi.fn().mockResolvedValue(undefined);
+    useBle.mockReturnValue({ bleState: "connected", writeBytes });
+    renderLogoRaster.mockResolvedValue(fakeLogo);
+    buildEscPos.mockReturnValue(fakeBytes);
+
+    const shopWithLogo = { ...sampleShop, logo_data_url: "data:image/png;base64,AA==" };
+    const { result } = renderHook(() => usePrintRouter());
+    await result.current.printReceipt(sampleSale, shopWithLogo);
+
+    expect(renderLogoRaster).toHaveBeenCalledWith("data:image/png;base64,AA==", 32);
+    expect(buildEscPos).toHaveBeenCalledWith(sampleSale, shopWithLogo, {
+      logoBytes: fakeLogo,
+    });
+    expect(writeBytes).toHaveBeenCalledWith(fakeBytes);
+    expect(printInvoice).not.toHaveBeenCalled();
+  });
+
+  it("still prints text-only over BLE when logo rasterisation fails", async () => {
+    const fakeBytes = new Uint8Array([0x1b, 0x40]);
+    const writeBytes = vi.fn().mockResolvedValue(undefined);
+    useBle.mockReturnValue({ bleState: "connected", writeBytes });
+    renderLogoRaster.mockRejectedValue(new Error("CORS error"));
+    buildEscPos.mockReturnValue(fakeBytes);
+
+    const shopWithLogo = { ...sampleShop, logo_url: "https://example.test/logo.png" };
+    const { result } = renderHook(() => usePrintRouter());
+    await result.current.printReceipt(sampleSale, shopWithLogo);
+
+    expect(buildEscPos).toHaveBeenCalledWith(sampleSale, shopWithLogo);
+    expect(writeBytes).toHaveBeenCalledWith(fakeBytes);
+    expect(printInvoice).not.toHaveBeenCalled();
   });
 });

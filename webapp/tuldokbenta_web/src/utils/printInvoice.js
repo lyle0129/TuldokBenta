@@ -11,6 +11,7 @@
  * database rather than from the literals that used to sit in this file.
  */
 import { displayLines } from "./buildSaleItems";
+import { RECEIPT_DISCLAIMER } from "./escposCommands";
 
 const escapeHtml = (value) =>
   String(value ?? "")
@@ -207,6 +208,11 @@ export function buildReceiptDocument(sale, shop, { printButton = true } = {}) {
           shop?.receipt_footer,
           "text-align:center;margin-top:12px;"
         )}
+
+        <!-- Disclaimer -->
+        <p style="text-align:center;font-size:10px;margin-top:8px;">${escapeHtml(
+          RECEIPT_DISCLAIMER
+        )}</p>
 
         ${
           printButton
