@@ -11,8 +11,10 @@
 // have, so the preview shows what a receipt actually looks like rather than a
 // tidied-up version of one.
 
+import { formatInvoiceNumber } from "../utils/invoiceNumber";
+
 export const SAMPLE_SALE = {
-  invoice_number: "INV-0042",
+  invoice_number: formatInvoiceNumber(42),
   customer_name: "Maria Santos",
   created_at: "2025-01-15T09:30:00.000Z",
   paid_at: "2025-01-15T11:05:00.000Z",

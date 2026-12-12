@@ -118,7 +118,9 @@ const OpenSalesOffline = () => {
   } = useCart();
 
   const [sales, setSales] = useState([]);
-  const [invoiceNumber, setInvoiceNumber] = useState("INV-0001");
+  const [invoiceNumber, setInvoiceNumber] = useState(() =>
+    formatInvoiceNumber(1)
+  );
   const [customerName, setCustomerName] = useState("");
 
   // The queue as it stands right now, for the async handler below. It can't read

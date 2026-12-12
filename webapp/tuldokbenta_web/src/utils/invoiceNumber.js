@@ -1,5 +1,5 @@
 // utils/invoiceNumber.js
-// Reading and writing `INV-NNNN`, mirroring backend/utils/invoiceNumber.js.
+// Reading and writing `INV-NNNNNNN` (7-digit padded), mirroring backend/utils/invoiceNumber.js.
 //
 // The server allocates the real number now. What's left on the client is the offline
 // page's placeholder: a queued sale needs *something* on its receipt before it can be
@@ -12,9 +12,11 @@
 // back to: a receipt with a default prefix beats no receipt.
 
 export const INVOICE_PREFIX = "INV-";
-export const INVOICE_PAD = 4;
+export const INVOICE_PAD = 7;
+/** Largest value Postgres INT (`invoice_seq`) can store. */
+export const MAX_INVOICE_SEQ = 2_147_483_647;
 
-/** 87 -> "INV-0087". Past 9999 the number gets longer rather than wrapping. */
+/** 87 -> "INV-0000087". Past 9999999 the number gets longer rather than wrapping. */
 export const formatInvoiceNumber = (seq, prefix = INVOICE_PREFIX) =>
   `${prefix}${String(seq).padStart(INVOICE_PAD, "0")}`;
 
@@ -24,6 +26,9 @@ export const formatInvoiceNumber = (seq, prefix = INVOICE_PREFIX) =>
  * Null rather than NaN is the whole point. Both pages used to do
  * `parseInt(inv.replace("INV-", ""), 10)`, so a hand-typed "INV-abc" became NaN and
  * went straight into `Math.max(...)`, making the next invoice number NaN too.
+ *
+ * Mirrors backend/utils/invoiceNumber.js by returning null for integers above
+ * Postgres INT max (2,147,483,647).
  *
  * Deliberately startsWith + a digit test rather than building a RegExp around the
  * prefix, exactly as the backend does. The prefix is a shop-editable column, so
@@ -36,7 +41,9 @@ export const parseInvoiceSeq = (invoice, prefix = INVOICE_PREFIX) => {
   const trimmed = invoice.trim();
   if (!trimmed.startsWith(prefix)) return null;
   const digits = trimmed.slice(prefix.length);
-  return /^\d+$/.test(digits) ? Number(digits) : null;
+  if (!/^\d+$/.test(digits)) return null;
+  const seq = Number(digits);
+  return seq <= MAX_INVOICE_SEQ ? seq : null;
 };
 
 /** The highest sequence among `invoices`, ignoring unparseable ones. 0 if none parse. */

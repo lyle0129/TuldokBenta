@@ -143,6 +143,61 @@ describe("ReportSalesList", () => {
     expect(screen.queryByText("INV-PAID")).not.toBeInTheDocument();
     expect(screen.getByText("INV-OWED")).toBeInTheDocument();
   });
+
+  it("sorts invoice numbers numerically across the 9999 -> 10000 rollover and mixed widths", () => {
+    const sales = [
+      { ...makeSale(1, "INV-8558"), invoice_seq: 8558 },
+      { ...makeSale(2, "INV-10000"), invoice_seq: 10000 },
+      { ...makeSale(3, "INV-9999"), invoice_seq: 9999 },
+      { ...makeSale(4, "INV-0008559"), invoice_seq: 8559 },
+    ];
+    const { container } = renderWithQuery(
+      <ReportSalesList title="Closed" sales={sales} asOf={FAR_FUTURE} />
+    );
+
+    const renderedInvoices = () =>
+      Array.from(container.querySelectorAll("button[aria-expanded]")).map((btn) =>
+        btn.getAttribute("aria-label").replace(/^(Show|Hide) lines for /, "")
+      );
+
+    // First click on Invoice sorts descending (highest sequence first).
+    const invoiceSortBtn = screen.getByRole("button", { name: /^Invoice$/i });
+    fireEvent.click(invoiceSortBtn);
+    expect(renderedInvoices()).toEqual([
+      "INV-10000",
+      "INV-9999",
+      "INV-0008559",
+      "INV-8558",
+    ]);
+
+    // Second click flips to ascending (lowest sequence first).
+    fireEvent.click(invoiceSortBtn);
+    expect(renderedInvoices()).toEqual([
+      "INV-8558",
+      "INV-0008559",
+      "INV-9999",
+      "INV-10000",
+    ]);
+  });
+
+  it("falls back to natural numeric sorting when invoice_seq is absent", () => {
+    const sales = [
+      makeSale(1, "INV-9999"),
+      makeSale(2, "INV-10000"),
+      makeSale(3, "INV-8558"),
+    ];
+    const { container } = renderWithQuery(
+      <ReportSalesList title="Closed" sales={sales} asOf={FAR_FUTURE} />
+    );
+
+    const renderedInvoices = () =>
+      Array.from(container.querySelectorAll("button[aria-expanded]")).map((btn) =>
+        btn.getAttribute("aria-label").replace(/^(Show|Hide) lines for /, "")
+      );
+
+    fireEvent.click(screen.getByRole("button", { name: /^Invoice$/i }));
+    expect(renderedInvoices()).toEqual(["INV-10000", "INV-9999", "INV-8558"]);
+  });
 });
 
 // ---------------------------------------------------------------------------

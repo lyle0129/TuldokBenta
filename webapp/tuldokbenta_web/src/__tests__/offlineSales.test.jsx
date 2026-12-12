@@ -436,12 +436,12 @@ describe("where the offline counter starts", () => {
   it("resumes from what the online page last saw, once the queue has drained", () => {
     // The bug this replaces: the counter was seeded from the queue alone, and the
     // seeding branch only ran when the queue was non-empty. Sync everything, reload,
-    // and it silently restarted at INV-0001 — already taken on the server, so the
+    // and it silently restarted at INV-0000001 — already taken on the server, so the
     // next sync collided by construction.
     localStorage.setItem(offlineNextInvoiceKey(SHOP_A), JSON.stringify(88));
 
     render(<OpenSalesOffline />);
-    expect(shownInvoice()).toBe("INV-0088");
+    expect(shownInvoice()).toBe("INV-0000088");
   });
 
   it("takes the queue's own maximum when it is further along than the cache", () => {
@@ -452,12 +452,12 @@ describe("where the offline counter starts", () => {
     );
 
     render(<OpenSalesOffline />);
-    expect(shownInvoice()).toBe("INV-0012");
+    expect(shownInvoice()).toBe("INV-0000012");
   });
 
-  it("falls back to INV-0001 on a device that has never been online", () => {
+  it("falls back to INV-0000001 on a device that has never been online", () => {
     render(<OpenSalesOffline />);
-    expect(shownInvoice()).toBe("INV-0001");
+    expect(shownInvoice()).toBe("INV-0000001");
   });
 
   it("counts each shop's series separately", () => {
@@ -466,17 +466,17 @@ describe("where the offline counter starts", () => {
     signedInAt(SHOP_B);
 
     render(<OpenSalesOffline />);
-    expect(shownInvoice()).toBe("INV-0003");
+    expect(shownInvoice()).toBe("INV-0000003");
   });
 
   it("uses the shop's own prefix from the cached snapshot", () => {
-    // Ticket 09 put the prefix in the database. A branch numbering SPN-0001 must
-    // not print INV-0001 on a receipt the customer walks out with.
+    // Ticket 09 put the prefix in the database. A branch numbering SPN-0000001 must
+    // not print INV-0000001 on a receipt the customer walks out with.
     catalogFor(SHOP_A, { name: "Spincredible", invoice_prefix: "SPN-" });
     localStorage.setItem(offlineNextInvoiceKey(SHOP_A), JSON.stringify(7));
 
     render(<OpenSalesOffline />);
-    expect(shownInvoice()).toBe("SPN-0007");
+    expect(shownInvoice()).toBe("SPN-0000007");
   });
 
   it("keeps counting after a prefix change, using the stamped sequence", () => {
@@ -490,7 +490,7 @@ describe("where the offline counter starts", () => {
     );
 
     render(<OpenSalesOffline />);
-    expect(shownInvoice()).toBe("SPN-0011");
+    expect(shownInvoice()).toBe("SPN-0000011");
   });
 
   it("P5 — resumes ahead of everything already in that shop's queue", () => {

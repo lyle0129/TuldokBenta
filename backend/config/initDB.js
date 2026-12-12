@@ -458,6 +458,18 @@ export async function initDB() {
         ON closed_sales (shop_id, paid_using)
     `;
 
+    // Keeps allocateInvoice's MAX(invoice_seq) subqueries an O(1) index-only
+    // lookup as a shop scales past 10k+ sales instead of scanning every row.
+    await sql`
+      CREATE INDEX IF NOT EXISTS idx_open_sales_shop_invoice_seq
+        ON open_sales (shop_id, invoice_seq DESC)
+    `;
+
+    await sql`
+      CREATE INDEX IF NOT EXISTS idx_closed_sales_shop_invoice_seq
+        ON closed_sales (shop_id, invoice_seq DESC)
+    `;
+
     // Dropped last, after its replacement exists, so there is never a boot
     // during which paid_using has no index at all.
     await sql`DROP INDEX IF EXISTS idx_closed_sales_paid_using`;

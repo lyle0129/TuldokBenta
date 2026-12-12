@@ -85,6 +85,22 @@ const ReportSalesList = ({
     };
 
     return withTotals.sort((a, b) => {
+      if (sortBy === "invoice_number") {
+        // Compare numeric sequence first so INV-9999 sorts before INV-10000,
+        // mixed-width numbers sort naturally, and prefix changes keep order.
+        const aSeq = Number.isInteger(a.invoice_seq) ? a.invoice_seq : null;
+        const bSeq = Number.isInteger(b.invoice_seq) ? b.invoice_seq : null;
+        if (aSeq !== null && bSeq !== null && aSeq !== bSeq) {
+          return (aSeq - bSeq) * direction;
+        }
+        return (
+          (a.invoice_number ?? "").localeCompare(
+            b.invoice_number ?? "",
+            undefined,
+            { numeric: true, sensitivity: "base" }
+          ) * direction
+        );
+      }
       const av = key(a);
       const bv = key(b);
       if (av === bv) return 0;

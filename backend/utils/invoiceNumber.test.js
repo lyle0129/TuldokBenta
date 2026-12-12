@@ -2,7 +2,12 @@ import test, { describe } from "node:test";
 import assert from "node:assert/strict";
 import fc from "fast-check";
 
-import { formatInvoiceNumber, parseInvoiceSeq } from "./invoiceNumber.js";
+import {
+  formatInvoiceNumber,
+  parseInvoiceSeq,
+  isInvoiceTaken,
+  MAX_INVOICE_SEQ,
+} from "./invoiceNumber.js";
 
 /**
  * Prefixes a shop can actually be given, for the properties below.
@@ -22,23 +27,32 @@ const prefixArb = fc
   .filter((s) => s.trim() === s && !/\d$/.test(s));
 
 describe("formatInvoiceNumber", () => {
-  test("pads to four digits", () => {
-    assert.equal(formatInvoiceNumber(1), "INV-0001");
-    assert.equal(formatInvoiceNumber(87), "INV-0087");
-    assert.equal(formatInvoiceNumber(9999), "INV-9999");
+  test("pads to seven digits", () => {
+    assert.equal(formatInvoiceNumber(1), "INV-0000001");
+    assert.equal(formatInvoiceNumber(87), "INV-0000087");
+    assert.equal(formatInvoiceNumber(8559), "INV-0008559");
+    assert.equal(formatInvoiceNumber(9999), "INV-0009999");
+    assert.equal(formatInvoiceNumber(10000), "INV-0010000");
+    assert.equal(formatInvoiceNumber(9999999), "INV-9999999");
   });
 
   test("keeps growing past the pad width rather than wrapping", () => {
-    // The 10,000th sale must not collide with the 1st.
-    assert.equal(formatInvoiceNumber(10000), "INV-10000");
+    // Past 9,999,999 the number simply grows to 8+ digits rather than wrapping.
+    assert.equal(formatInvoiceNumber(10000000), "INV-10000000");
   });
 });
 
 describe("parseInvoiceSeq", () => {
   test("round-trips with formatInvoiceNumber", () => {
-    for (const seq of [1, 42, 9999, 12345]) {
+    for (const seq of [1, 42, 9999, 10000, 12345, 9999999, 10000000]) {
       assert.equal(parseInvoiceSeq(formatInvoiceNumber(seq)), seq);
     }
+  });
+
+  test("returns null for numbers exceeding Postgres INT max", () => {
+    assert.equal(parseInvoiceSeq(`INV-${MAX_INVOICE_SEQ}`), MAX_INVOICE_SEQ);
+    assert.equal(parseInvoiceSeq(`INV-${MAX_INVOICE_SEQ + 1}`), null);
+    assert.equal(parseInvoiceSeq("INV-999999999999"), null);
   });
 
   test("tolerates surrounding whitespace, since the number is typed by hand", () => {
@@ -94,7 +108,7 @@ describe("invoice number properties", () => {
     );
   });
 
-  test("P3: unparseable input is never NaN", () => {
+  test("P3: unparseable input is never NaN and parsed sequences fit Postgres INT", () => {
     // Restates a guarantee the old signature already held — invoiceNumber.js
     // documents the parseInt bug that made it necessary — because the signature
     // changed and the guarantee has to survive the change.
@@ -102,10 +116,43 @@ describe("invoice number properties", () => {
       fc.property(fc.string(), prefixArb, (junk, prefix) => {
         const result = parseInvoiceSeq(junk, prefix);
         assert.ok(
-          result === null || (Number.isInteger(result) && result >= 0),
+          result === null ||
+            (Number.isInteger(result) && result >= 0 && result <= MAX_INVOICE_SEQ),
           `got ${result} for ${JSON.stringify(junk)}`
         );
       })
     );
+  });
+});
+
+describe("isInvoiceTaken", () => {
+  test("checks both invoice_number and invoice_seq when seq is provided", async () => {
+    let capturedQuery = "";
+    let capturedParams = [];
+    const fakeSql = async (strings, ...values) => {
+      capturedQuery = strings.join("?");
+      capturedParams = values;
+      return [{ "?column?": 1 }];
+    };
+
+    const taken = await isInvoiceTaken(fakeSql, 1, "INV-0008558", 8558);
+    assert.equal(taken, true);
+    assert.match(capturedQuery, /invoice_seq = \?/);
+    assert.deepEqual(capturedParams, [1, "INV-0008558", 8558, 1, "INV-0008558", 8558]);
+  });
+
+  test("checks only invoice_number when seq is null", async () => {
+    let capturedQuery = "";
+    let capturedParams = [];
+    const fakeSql = async (strings, ...values) => {
+      capturedQuery = strings.join("?");
+      capturedParams = values;
+      return [];
+    };
+
+    const taken = await isInvoiceTaken(fakeSql, 2, "CUSTOM-ABC", null);
+    assert.equal(taken, false);
+    assert.doesNotMatch(capturedQuery, /invoice_seq/);
+    assert.deepEqual(capturedParams, [2, "CUSTOM-ABC", 2, "CUSTOM-ABC"]);
   });
 });

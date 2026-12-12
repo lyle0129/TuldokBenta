@@ -1,6 +1,7 @@
 // components/admin/ShopProfileFields.jsx
 import LogoField from "../shared/LogoField";
 import { labelClass, inputClass } from "../shared/fieldStyles";
+import { formatInvoiceNumber, INVOICE_PREFIX } from "../../utils/invoiceNumber";
 
 /**
  * The receipt profile fields, shared by the add and edit modals and by the
@@ -105,7 +106,8 @@ const ShopProfileFields = ({ form, onChange, onPickLogo, idPrefix, disabled = fa
             className={`${inputClass} font-mono`}
           />
           <p className="text-xs text-gray-500 dark:text-gray-400 mt-1">
-            Receipts read {form.invoice_prefix || "INV-"}0001, 0002, …
+            Receipts read {formatInvoiceNumber(1, form.invoice_prefix || INVOICE_PREFIX)},{" "}
+            {formatInvoiceNumber(2, "")}, …
           </p>
         </div>
       </div>

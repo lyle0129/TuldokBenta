@@ -1,5 +1,5 @@
 // utils/invoiceNumber.js
-// Allocation of `INV-NNNN` invoice numbers, per shop.
+// Allocation of `INV-NNNNNNN` (7-digit padded) invoice numbers, per shop.
 //
 // This used to live in the browser: both sales pages derived the next number from
 // MAX(existing) over the lists they had fetched. That put the client in charge of a
@@ -13,9 +13,11 @@
 // the frontend's copy of these helpers compatible.
 
 export const INVOICE_PREFIX = "INV-";
-export const INVOICE_PAD = 4;
+export const INVOICE_PAD = 7;
+/** Largest value Postgres INT (`invoice_seq`) can store. */
+export const MAX_INVOICE_SEQ = 2_147_483_647;
 
-/** 87 -> "INV-0087". Past 9999 the number simply gets longer rather than wrapping. */
+/** 87 -> "INV-0000087". Past 9999999 the number simply gets longer rather than wrapping. */
 export const formatInvoiceNumber = (seq, prefix = INVOICE_PREFIX) =>
   `${prefix}${String(seq).padStart(INVOICE_PAD, "0")}`;
 
@@ -25,6 +27,10 @@ export const formatInvoiceNumber = (seq, prefix = INVOICE_PREFIX) =>
  * Anything else is null, not NaN: the offline page lets the number be typed by hand,
  * and the old `parseInt(inv.replace("INV-", ""), 10)` turned "INV-abc" into NaN, which
  * then poisoned the Math.max it was feeding.
+ *
+ * Also returns null when the integer exceeds Postgres INT max (2,147,483,647), so a
+ * mistyped huge number on the offline page stores `invoice_seq = NULL` instead of
+ * throwing Postgres 22003 (integer out of range) on INSERT.
  *
  * Deliberately startsWith + a digit test rather than building a RegExp around the
  * prefix. The prefix is a shop-editable column, so interpolating it into a pattern
@@ -37,7 +43,9 @@ export const parseInvoiceSeq = (invoice, prefix = INVOICE_PREFIX) => {
   const trimmed = invoice.trim();
   if (!trimmed.startsWith(prefix)) return null;
   const digits = trimmed.slice(prefix.length);
-  return /^\d+$/.test(digits) ? Number(digits) : null;
+  if (!/^\d+$/.test(digits)) return null;
+  const seq = Number(digits);
+  return seq <= MAX_INVOICE_SEQ ? seq : null;
 };
 
 /**
@@ -81,13 +89,30 @@ export const allocateInvoice = async (sql, shopId) => {
   return { seq, invoice: formatInvoiceNumber(seq, prefix), prefix };
 };
 
-/** Whether `invoice` is already spoken for **within this shop**, in either sale table. */
-export const isInvoiceTaken = async (sql, shopId, invoice) => {
-  const rows = await sql`
-    SELECT 1 FROM open_sales   WHERE shop_id = ${shopId} AND invoice_number = ${invoice}
-    UNION ALL
-    SELECT 1 FROM closed_sales WHERE shop_id = ${shopId} AND invoice_number = ${invoice}
-    LIMIT 1
-  `;
+/**
+ * Whether `invoice` (or its parsed numeric `seq`, if any) is already spoken for
+ * **within this shop**, in either sale table.
+ *
+ * Checking `invoice_seq` alongside exact `invoice_number` prevents an offline sale
+ * with different zero-padding (e.g. "INV-0008558" vs an existing "INV-8558") from
+ * creating a second row with the same sequence number.
+ */
+export const isInvoiceTaken = async (sql, shopId, invoice, seq = null) => {
+  const rows =
+    seq !== null
+      ? await sql`
+          SELECT 1 FROM open_sales
+           WHERE shop_id = ${shopId} AND (invoice_number = ${invoice} OR invoice_seq = ${seq})
+          UNION ALL
+          SELECT 1 FROM closed_sales
+           WHERE shop_id = ${shopId} AND (invoice_number = ${invoice} OR invoice_seq = ${seq})
+          LIMIT 1
+        `
+      : await sql`
+          SELECT 1 FROM open_sales   WHERE shop_id = ${shopId} AND invoice_number = ${invoice}
+          UNION ALL
+          SELECT 1 FROM closed_sales WHERE shop_id = ${shopId} AND invoice_number = ${invoice}
+          LIMIT 1
+        `;
   return rows.length > 0;
 };

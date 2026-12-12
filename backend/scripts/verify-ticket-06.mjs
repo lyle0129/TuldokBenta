@@ -175,14 +175,14 @@ const main = async () => {
     return res.data.message;
   });
 
-  await check("a sale at the new shop is prefix + 0001", async () => {
+  await check("a sale at the new shop is prefix + 0000001", async () => {
     const res = await call("POST", "/api/open-sales", {
       token: admin,
       shopId: state.shopA,
       body: { items: [{ type: "service", service_name: "Wash", price: "100", qty: 1 }] },
     });
     expect(res.status, 201, "status");
-    expect(res.data.invoice_number, "SCR-0001", "invoice number");
+    expect(res.data.invoice_number, "SCR-0000001", "invoice number");
     state.openSaleId = res.data.id;
     return res.data.invoice_number;
   });

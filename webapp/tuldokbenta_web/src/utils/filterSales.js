@@ -7,6 +7,13 @@
 import { isFreebieLine } from "./buildSaleItems";
 
 /**
+ * Strips leading zeros after any non-digit prefix so searching "INV-8559"
+ * matches "INV-0008559" and searching "INV-0008558" matches legacy "INV-8558".
+ */
+const stripInvoicePadding = (value) =>
+  value.replace(/^([^0-9]*)0+(?=\d)/, "$1");
+
+/**
  * True when `query` appears in the invoice number, the customer name, any
  * line's item or service name, or the payment method.
  *
@@ -18,7 +25,16 @@ export const matchesQuery = (sale, query) => {
   if (!term) return true;
   if (!sale) return false;
 
-  if (sale.invoice_number?.toLowerCase().includes(term)) return true;
+  const invoice = sale.invoice_number?.toLowerCase();
+  if (invoice) {
+    if (invoice.includes(term)) return true;
+    // Allow zero-padding-tolerant lookup (e.g. "INV-8559" -> "INV-0008559")
+    // when the search term contains at least one non-zero digit, so a bare
+    // "00" does not match unrelated numbers like "INV-102".
+    if (/[1-9]/.test(term) && stripInvoicePadding(invoice).includes(stripInvoicePadding(term))) {
+      return true;
+    }
+  }
   // Older sales have no name at all, so this is a miss rather than a match —
   // which is why the optional chain matters.
   if (sale.customer_name?.toLowerCase().includes(term)) return true;

@@ -167,9 +167,12 @@ export const createOpenSale = async (req, res) => {
     // refused. invoice_number remains the authoritative display value either way.
     let invoice = null;
     let seq = null;
-    if (requested && !(await isInvoiceTaken(sql, req.shopId, requested))) {
-      invoice = requested;
-      seq = parseInvoiceSeq(requested, allocated.prefix);
+    if (requested) {
+      const requestedSeq = parseInvoiceSeq(requested, allocated.prefix);
+      if (!(await isInvoiceTaken(sql, req.shopId, requested, requestedSeq))) {
+        invoice = requested;
+        seq = requestedSeq;
+      }
     }
 
     for (let attempt = 0; attempt < INVOICE_ATTEMPTS; attempt++) {

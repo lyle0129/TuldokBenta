@@ -1,5 +1,6 @@
 // components/admin/ShopsList.jsx
 import { Pencil, Receipt } from "lucide-react";
+import { formatInvoiceNumber } from "../../utils/invoiceNumber";
 import {
   rowCardClass,
   rowActionsClass,
@@ -60,7 +61,7 @@ const ShopsList = ({
                 {shop.is_active ? "Active" : "Inactive"}
               </span>
               <span className="px-2 py-0.5 rounded text-xs font-mono bg-gray-100 dark:bg-gray-700 text-gray-600 dark:text-gray-300 border border-gray-200 dark:border-gray-600">
-                {shop.invoice_prefix}0001
+                {formatInvoiceNumber(1, shop.invoice_prefix)}
               </span>
             </div>
 

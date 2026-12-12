@@ -39,6 +39,18 @@ describe("matchesQuery", () => {
     expect(matchesQuery(sale, "0032")).toBe(true);
   });
 
+  it("matches invoice numbers regardless of leading-zero padding", () => {
+    const padded7 = { ...sale, invoice_number: "INV-0008559" };
+    const legacy4 = { ...sale, invoice_number: "INV-8558" };
+    expect(matchesQuery(padded7, "INV-8559")).toBe(true);
+    expect(matchesQuery(padded7, "INV-008559")).toBe(true);
+    expect(matchesQuery(padded7, "8559")).toBe(true);
+    expect(matchesQuery(padded7, "INV-8558")).toBe(false);
+    expect(matchesQuery(legacy4, "INV-0008558")).toBe(true);
+    // All-zero queries must not falsely match unrelated invoices containing "0".
+    expect(matchesQuery({ ...sale, invoice_number: "INV-102" }, "00")).toBe(false);
+  });
+
   it("matches on an item name", () => {
     expect(matchesQuery(sale, "ariel")).toBe(true);
   });

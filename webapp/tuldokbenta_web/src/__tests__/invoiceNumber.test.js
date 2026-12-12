@@ -11,30 +11,40 @@ import {
   formatInvoiceNumber,
   parseInvoiceSeq,
   maxInvoiceSeq,
+  MAX_INVOICE_SEQ,
 } from "../utils/invoiceNumber";
 
 describe("formatInvoiceNumber", () => {
-  it("pads to four digits", () => {
-    expect(formatInvoiceNumber(1)).toBe("INV-0001");
-    expect(formatInvoiceNumber(87)).toBe("INV-0087");
-    expect(formatInvoiceNumber(9999)).toBe("INV-9999");
+  it("pads to seven digits", () => {
+    expect(formatInvoiceNumber(1)).toBe("INV-0000001");
+    expect(formatInvoiceNumber(87)).toBe("INV-0000087");
+    expect(formatInvoiceNumber(8559)).toBe("INV-0008559");
+    expect(formatInvoiceNumber(9999)).toBe("INV-0009999");
+    expect(formatInvoiceNumber(10000)).toBe("INV-0010000");
+    expect(formatInvoiceNumber(9999999)).toBe("INV-9999999");
   });
 
   it("keeps growing past the pad width rather than wrapping", () => {
-    expect(formatInvoiceNumber(10000)).toBe("INV-10000");
+    expect(formatInvoiceNumber(10000000)).toBe("INV-10000000");
   });
 
   it("uses the shop's own prefix when given one", () => {
-    expect(formatInvoiceNumber(1, "SPN-")).toBe("SPN-0001");
-    expect(formatInvoiceNumber(87, "")).toBe("0087");
+    expect(formatInvoiceNumber(1, "SPN-")).toBe("SPN-0000001");
+    expect(formatInvoiceNumber(87, "")).toBe("0000087");
   });
 });
 
 describe("parseInvoiceSeq", () => {
   it("round-trips with formatInvoiceNumber", () => {
-    for (const seq of [1, 42, 9999, 12345]) {
+    for (const seq of [1, 42, 9999, 10000, 12345, 9999999, 10000000]) {
       expect(parseInvoiceSeq(formatInvoiceNumber(seq))).toBe(seq);
     }
+  });
+
+  it("returns null for numbers exceeding Postgres INT max", () => {
+    expect(parseInvoiceSeq(`INV-${MAX_INVOICE_SEQ}`)).toBe(MAX_INVOICE_SEQ);
+    expect(parseInvoiceSeq(`INV-${MAX_INVOICE_SEQ + 1}`)).toBeNull();
+    expect(parseInvoiceSeq("INV-999999999999")).toBeNull();
   });
 
   it("tolerates surrounding whitespace, since the number is typed by hand", () => {

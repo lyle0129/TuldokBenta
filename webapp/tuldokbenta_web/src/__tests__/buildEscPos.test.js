@@ -419,4 +419,15 @@ describe('buildEscPos — unit examples', () => {
     expect(logoIdx).toBeGreaterThan(alignIdx);
     expect(logoIdx).toBeLessThan(alignLeftIdx);
   });
+
+  it('prints 5-digit and 7-digit invoice numbers on a single 58mm receipt line', () => {
+    for (const invoiceNumber of ['INV-10000', 'INV-0008559', 'INV-9999999']) {
+      const sale = { ...simpleSale, invoice_number: invoiceNumber };
+      const decoded = new TextDecoder('latin1').decode(
+        stripEscPosControls(buildEscPos(sale, { receipt_paper_width_mm: 58 }))
+      );
+      const lines = decoded.split('\n');
+      expect(lines).toContain(`Invoice #: ${invoiceNumber}`);
+    }
+  });
 });
