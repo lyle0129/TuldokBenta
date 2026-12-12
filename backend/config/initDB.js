@@ -1,6 +1,7 @@
 import { sql } from "../config/db.js";
 import { env } from "./env.js";
 import { hashPassword, normalizeUsername } from "../utils/passwords.js";
+import { initV2SoftDeletes } from "./schema/v2SoftDeletes.js";
 
 /**
  * Creates the very first super admin, once, from the environment.
@@ -297,69 +298,10 @@ export async function initDB() {
       `;
     }
 
-    // The globally UNIQUE columns that make a second shop impossible today.
-    // Each becomes UNIQUE per shop instead. The dropped names are the ones
-    // Postgres generates for a column-level UNIQUE (<table>_<column>_key); the
-    // new ones are named explicitly so a later ticket can drop them by name
-    // without having to guess.
-    const uniqueSwaps = [
-      {
-        table: "inventory",
-        column: "item_name",
-        oldName: "inventory_item_name_key",
-        newName: "inventory_shop_item_unique",
-      },
-      {
-        table: "services",
-        column: "service_name",
-        oldName: "services_service_name_key",
-        newName: "services_shop_name_unique",
-      },
-      {
-        table: "payment_methods",
-        column: "code",
-        oldName: "payment_methods_code_key",
-        newName: "payment_methods_shop_code_unique",
-      },
-      {
-        table: "open_sales",
-        column: "invoice_number",
-        oldName: "open_sales_invoice_number_key",
-        newName: "open_sales_shop_invoice_unique",
-      },
-      {
-        table: "closed_sales",
-        column: "invoice_number",
-        oldName: "closed_sales_invoice_number_key",
-        newName: "closed_sales_shop_invoice_unique",
-      },
-    ];
-
-    // Runs only after the loop above: a composite UNIQUE containing shop_id
-    // does not mean what it says while NULLs remain, because NULLs never
-    // conflict in a unique index and every un-backfilled row would be allowed.
-    for (const { table, column, oldName, newName } of uniqueSwaps) {
-      // A name that does not match is silently ignored here, and the symptom
-      // only shows up much later as "the second shop cannot be created" — so
-      // the verification step queries pg_constraint instead of trusting this.
-      await sql`ALTER TABLE ${sql.unsafe(table)} DROP CONSTRAINT IF EXISTS ${sql.unsafe(oldName)}`;
-
-      // Dropping the old UNIQUE takes its index with it. That is fine: shop_id
-      // leads the new composite index, so the `WHERE shop_id = $1 AND
-      // <column> = $2` lookups ticket 04 writes are still served by it.
-      //
-      // duplicate_table, not just duplicate_object: a UNIQUE constraint is
-      // backed by an index of the same name, and on the second boot it is that
-      // index that collides first — 42P07, which a duplicate_object handler
-      // does not catch. The CHECK and FK guards elsewhere in this file get away
-      // with duplicate_object alone because neither creates an index.
-      await sql`
-        DO $$ BEGIN
-          ALTER TABLE ${sql.unsafe(table)}
-            ADD CONSTRAINT ${sql.unsafe(newName)} UNIQUE (shop_id, ${sql.unsafe(column)});
-        EXCEPTION WHEN duplicate_object OR duplicate_table THEN NULL; END $$;
-      `;
-    }
+    // Ticket 02's global-to-composite UNIQUE swaps are now superseded by
+    // ADR-002's partial unique indexes (WHERE deleted_at IS NULL) in
+    // initV2SoftDeletes(). Keeping the full composite UNIQUE constraint here
+    // would fail on boot once a soft-deleted row shares a key with an active row.
 
     // One-time bootstrap: the two methods that used to be hardcoded in the pay
     // dialog, plus anything else already sitting in closed_sales so no historical
@@ -605,6 +547,8 @@ export async function initDB() {
       CREATE INDEX IF NOT EXISTS idx_audit_log_action_occurred
         ON audit_log (action, occurred_at DESC)
     `;
+
+    await initV2SoftDeletes();
 
     // The bootstrap problem: creating a user requires a super admin, and there
     // is no super admin. This resolves it once, from the environment.
