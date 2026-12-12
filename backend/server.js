@@ -27,6 +27,7 @@ import openSalesRouter from "./routes/openSales.js";
 import closedSalesRouter from "./routes/closedSales.js";
 import paymentMethodsRouter from "./routes/paymentMethods.js";
 import shopProfileRouter from "./routes/shopProfile.js";
+import trashRouter from "./routes/trash.js";
 import authRouter from "./routes/auth.js";
 import adminRouter from "./routes/admin.js";
 
@@ -72,6 +73,7 @@ app.use("/api/payment-methods", requireAuth, resolveShop, paymentMethodsRouter);
 // manager-reachable route there would break the reasoning. Here the shop comes
 // from resolveShop and a manager cannot name one they are not assigned to.
 app.use("/api/shop-profile", requireAuth, resolveShop, shopProfileRouter);
+app.use("/api/trash", requireAuth, resolveShop, trashRouter);
 
 // Last of the six. Its paths (/open-sales, /pay-sale/:id, …) are not under a
 // prefix of their own, so it has to mount on bare /api — which matches every

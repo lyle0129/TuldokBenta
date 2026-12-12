@@ -1,0 +1,634 @@
+// controllers/trashController.js
+// Trash listing and transactional restore across soft-deleted shop tables (ADR-002).
+
+import { sql as defaultSql } from "../config/db.js";
+import { auditQuery as defaultAuditQuery, ACTIONS } from "../utils/audit.js";
+import { stockDeltas } from "../utils/saleItems.js";
+import { computeSaleTotal } from "../utils/softDelete.js";
+import {
+  parseEntityTypeParam,
+  parseTrashIdParam,
+  parseTrashQuery,
+  normalizeTrashRow,
+  findStockShortages,
+  formatStockShortageMessage,
+  conflictError,
+  notFoundError,
+  toRestoreErrorResponse,
+} from "../utils/trash.js";
+
+const querySingleTypeTrash = async (sql, shopId, type, limit, offset) => {
+  switch (type) {
+    case "open_sales": {
+      const [countRow] = await sql`
+        SELECT COUNT(*)::int AS total
+        FROM open_sales
+        WHERE shop_id = ${shopId} AND deleted_at IS NOT NULL
+      `;
+      const rows = await sql`
+        SELECT
+          'open_sales'::text AS entity_type,
+          t.id,
+          t.deleted_at,
+          t.deleted_by,
+          u.username AS deleted_by_username,
+          t.delete_reason,
+          jsonb_build_object(
+            'invoice_number', t.invoice_number,
+            'items', t.items,
+            'customer_name', t.customer_name,
+            'created_at', t.created_at
+          ) AS row_data
+        FROM open_sales t
+        LEFT JOIN users u ON u.id = t.deleted_by
+        WHERE t.shop_id = ${shopId} AND t.deleted_at IS NOT NULL
+        ORDER BY t.deleted_at DESC, t.id DESC
+        LIMIT ${limit} OFFSET ${offset}
+      `;
+      return { total: countRow?.total ?? 0, rows };
+    }
+    case "closed_sales": {
+      const [countRow] = await sql`
+        SELECT COUNT(*)::int AS total
+        FROM closed_sales
+        WHERE shop_id = ${shopId} AND deleted_at IS NOT NULL
+      `;
+      const rows = await sql`
+        SELECT
+          'closed_sales'::text AS entity_type,
+          t.id,
+          t.deleted_at,
+          t.deleted_by,
+          u.username AS deleted_by_username,
+          t.delete_reason,
+          jsonb_build_object(
+            'invoice_number', t.invoice_number,
+            'items', t.items,
+            'customer_name', t.customer_name,
+            'paid_using', t.paid_using,
+            'paid_at', t.paid_at,
+            'created_at', t.created_at,
+            'restocked_on_delete', t.restocked_on_delete
+          ) AS row_data
+        FROM closed_sales t
+        LEFT JOIN users u ON u.id = t.deleted_by
+        WHERE t.shop_id = ${shopId} AND t.deleted_at IS NOT NULL
+        ORDER BY t.deleted_at DESC, t.id DESC
+        LIMIT ${limit} OFFSET ${offset}
+      `;
+      return { total: countRow?.total ?? 0, rows };
+    }
+    case "inventory": {
+      const [countRow] = await sql`
+        SELECT COUNT(*)::int AS total
+        FROM inventory
+        WHERE shop_id = ${shopId} AND deleted_at IS NOT NULL
+      `;
+      const rows = await sql`
+        SELECT
+          'inventory'::text AS entity_type,
+          t.id,
+          t.deleted_at,
+          t.deleted_by,
+          u.username AS deleted_by_username,
+          t.delete_reason,
+          jsonb_build_object(
+            'item_name', t.item_name,
+            'price', t.price,
+            'stock', t.stock,
+            'item_classification', t.item_classification
+          ) AS row_data
+        FROM inventory t
+        LEFT JOIN users u ON u.id = t.deleted_by
+        WHERE t.shop_id = ${shopId} AND t.deleted_at IS NOT NULL
+        ORDER BY t.deleted_at DESC, t.id DESC
+        LIMIT ${limit} OFFSET ${offset}
+      `;
+      return { total: countRow?.total ?? 0, rows };
+    }
+    case "services": {
+      const [countRow] = await sql`
+        SELECT COUNT(*)::int AS total
+        FROM services
+        WHERE shop_id = ${shopId} AND deleted_at IS NOT NULL
+      `;
+      const rows = await sql`
+        SELECT
+          'services'::text AS entity_type,
+          t.id,
+          t.deleted_at,
+          t.deleted_by,
+          u.username AS deleted_by_username,
+          t.delete_reason,
+          jsonb_build_object(
+            'service_name', t.service_name,
+            'price', t.price,
+            'freebies', t.freebies
+          ) AS row_data
+        FROM services t
+        LEFT JOIN users u ON u.id = t.deleted_by
+        WHERE t.shop_id = ${shopId} AND t.deleted_at IS NOT NULL
+        ORDER BY t.deleted_at DESC, t.id DESC
+        LIMIT ${limit} OFFSET ${offset}
+      `;
+      return { total: countRow?.total ?? 0, rows };
+    }
+    case "payment_methods": {
+      const [countRow] = await sql`
+        SELECT COUNT(*)::int AS total
+        FROM payment_methods
+        WHERE shop_id = ${shopId} AND deleted_at IS NOT NULL
+      `;
+      const rows = await sql`
+        SELECT
+          'payment_methods'::text AS entity_type,
+          t.id,
+          t.deleted_at,
+          t.deleted_by,
+          u.username AS deleted_by_username,
+          t.delete_reason,
+          jsonb_build_object(
+            'code', t.code,
+            'label', t.label,
+            'icon', t.icon,
+            'is_active', t.is_active
+          ) AS row_data
+        FROM payment_methods t
+        LEFT JOIN users u ON u.id = t.deleted_by
+        WHERE t.shop_id = ${shopId} AND t.deleted_at IS NOT NULL
+        ORDER BY t.deleted_at DESC, t.id DESC
+        LIMIT ${limit} OFFSET ${offset}
+      `;
+      return { total: countRow?.total ?? 0, rows };
+    }
+  }
+};
+
+const queryAllTrash = async (sql, shopId, limit, offset) => {
+  const [countRow] = await sql`
+    SELECT (
+      (SELECT COUNT(*)::int FROM open_sales WHERE shop_id = ${shopId} AND deleted_at IS NOT NULL) +
+      (SELECT COUNT(*)::int FROM closed_sales WHERE shop_id = ${shopId} AND deleted_at IS NOT NULL) +
+      (SELECT COUNT(*)::int FROM inventory WHERE shop_id = ${shopId} AND deleted_at IS NOT NULL) +
+      (SELECT COUNT(*)::int FROM services WHERE shop_id = ${shopId} AND deleted_at IS NOT NULL) +
+      (SELECT COUNT(*)::int FROM payment_methods WHERE shop_id = ${shopId} AND deleted_at IS NOT NULL)
+    ) AS total
+  `;
+
+  const rows = await sql`
+    SELECT *
+    FROM (
+      SELECT
+        'open_sales'::text AS entity_type,
+        t.id,
+        t.deleted_at,
+        t.deleted_by,
+        u.username AS deleted_by_username,
+        t.delete_reason,
+        jsonb_build_object(
+          'invoice_number', t.invoice_number,
+          'items', t.items,
+          'customer_name', t.customer_name,
+          'created_at', t.created_at
+        ) AS row_data
+      FROM open_sales t
+      LEFT JOIN users u ON u.id = t.deleted_by
+      WHERE t.shop_id = ${shopId} AND t.deleted_at IS NOT NULL
+
+      UNION ALL
+
+      SELECT
+        'closed_sales'::text AS entity_type,
+        t.id,
+        t.deleted_at,
+        t.deleted_by,
+        u.username AS deleted_by_username,
+        t.delete_reason,
+        jsonb_build_object(
+          'invoice_number', t.invoice_number,
+          'items', t.items,
+          'customer_name', t.customer_name,
+          'paid_using', t.paid_using,
+          'paid_at', t.paid_at,
+          'created_at', t.created_at,
+          'restocked_on_delete', t.restocked_on_delete
+        ) AS row_data
+      FROM closed_sales t
+      LEFT JOIN users u ON u.id = t.deleted_by
+      WHERE t.shop_id = ${shopId} AND t.deleted_at IS NOT NULL
+
+      UNION ALL
+
+      SELECT
+        'inventory'::text AS entity_type,
+        t.id,
+        t.deleted_at,
+        t.deleted_by,
+        u.username AS deleted_by_username,
+        t.delete_reason,
+        jsonb_build_object(
+          'item_name', t.item_name,
+          'price', t.price,
+          'stock', t.stock,
+          'item_classification', t.item_classification
+        ) AS row_data
+      FROM inventory t
+      LEFT JOIN users u ON u.id = t.deleted_by
+      WHERE t.shop_id = ${shopId} AND t.deleted_at IS NOT NULL
+
+      UNION ALL
+
+      SELECT
+        'services'::text AS entity_type,
+        t.id,
+        t.deleted_at,
+        t.deleted_by,
+        u.username AS deleted_by_username,
+        t.delete_reason,
+        jsonb_build_object(
+          'service_name', t.service_name,
+          'price', t.price,
+          'freebies', t.freebies
+        ) AS row_data
+      FROM services t
+      LEFT JOIN users u ON u.id = t.deleted_by
+      WHERE t.shop_id = ${shopId} AND t.deleted_at IS NOT NULL
+
+      UNION ALL
+
+      SELECT
+        'payment_methods'::text AS entity_type,
+        t.id,
+        t.deleted_at,
+        t.deleted_by,
+        u.username AS deleted_by_username,
+        t.delete_reason,
+        jsonb_build_object(
+          'code', t.code,
+          'label', t.label,
+          'icon', t.icon,
+          'is_active', t.is_active
+        ) AS row_data
+      FROM payment_methods t
+      LEFT JOIN users u ON u.id = t.deleted_by
+      WHERE t.shop_id = ${shopId} AND t.deleted_at IS NOT NULL
+    ) combined
+    ORDER BY deleted_at DESC, id DESC
+    LIMIT ${limit} OFFSET ${offset}
+  `;
+
+  return { total: countRow?.total ?? 0, rows };
+};
+
+const fetchDeletedRow = async (sql, entityType, id, shopId) => {
+  switch (entityType) {
+    case "open_sales":
+      return sql`
+        SELECT * FROM open_sales
+        WHERE id = ${id} AND shop_id = ${shopId} AND deleted_at IS NOT NULL
+      `;
+    case "closed_sales":
+      return sql`
+        SELECT * FROM closed_sales
+        WHERE id = ${id} AND shop_id = ${shopId} AND deleted_at IS NOT NULL
+      `;
+    case "inventory":
+      return sql`
+        SELECT * FROM inventory
+        WHERE id = ${id} AND shop_id = ${shopId} AND deleted_at IS NOT NULL
+      `;
+    case "services":
+      return sql`
+        SELECT * FROM services
+        WHERE id = ${id} AND shop_id = ${shopId} AND deleted_at IS NOT NULL
+      `;
+    case "payment_methods":
+      return sql`
+        SELECT * FROM payment_methods
+        WHERE id = ${id} AND shop_id = ${shopId} AND deleted_at IS NOT NULL
+      `;
+  }
+};
+
+const assertNoRestoreConflict = async (sql, entityType, shopId, row) => {
+  switch (entityType) {
+    case "open_sales":
+    case "closed_sales": {
+      const conflicts = await sql`
+        SELECT 1 FROM open_sales
+        WHERE shop_id = ${shopId}
+          AND invoice_number = ${row.invoice_number}
+          AND deleted_at IS NULL
+        UNION ALL
+        SELECT 1 FROM closed_sales
+        WHERE shop_id = ${shopId}
+          AND invoice_number = ${row.invoice_number}
+          AND deleted_at IS NULL
+        LIMIT 1
+      `;
+      if (conflicts.length > 0) {
+        throw conflictError(
+          `Cannot restore sale: invoice number ${row.invoice_number} is already in use by an active sale.`
+        );
+      }
+      return;
+    }
+    case "inventory": {
+      const conflicts = await sql`
+        SELECT 1 FROM inventory
+        WHERE shop_id = ${shopId}
+          AND item_name = ${row.item_name}
+          AND deleted_at IS NULL
+        LIMIT 1
+      `;
+      if (conflicts.length > 0) {
+        throw conflictError(
+          `Cannot restore inventory item: "${row.item_name}" already exists.`
+        );
+      }
+      return;
+    }
+    case "services": {
+      const conflicts = await sql`
+        SELECT 1 FROM services
+        WHERE shop_id = ${shopId}
+          AND service_name = ${row.service_name}
+          AND deleted_at IS NULL
+        LIMIT 1
+      `;
+      if (conflicts.length > 0) {
+        throw conflictError(
+          `Cannot restore service: "${row.service_name}" already exists.`
+        );
+      }
+      return;
+    }
+    case "payment_methods": {
+      const conflicts = await sql`
+        SELECT 1 FROM payment_methods
+        WHERE shop_id = ${shopId}
+          AND code = ${row.code}
+          AND deleted_at IS NULL
+        LIMIT 1
+      `;
+      if (conflicts.length > 0) {
+        throw conflictError(
+          `Cannot restore payment method: code "${row.code}" already exists.`
+        );
+      }
+      return;
+    }
+  }
+};
+
+const buildSaleStockQueries = async (sql, shopId, items) => {
+  const deltas = stockDeltas([], items);
+  if (deltas.size === 0) return { deltas, stockQueries: [] };
+
+  const stockRows = await sql`
+    SELECT item_name, stock
+    FROM inventory
+    WHERE shop_id = ${shopId}
+      AND item_name = ANY(${[...deltas.keys()]})
+      AND deleted_at IS NULL
+  `;
+  const shortages = findStockShortages(deltas, stockRows);
+  if (shortages.length > 0) {
+    throw conflictError(formatStockShortageMessage(shortages), { shortages });
+  }
+
+  const stockQueries = [...deltas].map(
+    ([name, delta]) => sql`
+      UPDATE inventory
+      SET stock = stock + ${delta}
+      WHERE shop_id = ${shopId}
+        AND item_name = ${name}
+        AND deleted_at IS NULL
+    `
+  );
+  return { deltas, stockQueries };
+};
+
+/**
+ * Builds Trash route handlers around injected `sql` and `auditQuery` dependencies
+ * so controllers can be unit-tested without a live database.
+ */
+export const makeTrashHandlers = (sql, auditQuery) => {
+  // GET /api/trash
+  const getTrash = async (req, res) => {
+    try {
+      const { type, limit, offset } = parseTrashQuery(req.query);
+      const { total, rows } =
+        type === "all"
+          ? await queryAllTrash(sql, req.shopId, limit, offset)
+          : await querySingleTypeTrash(sql, req.shopId, type, limit, offset);
+
+      res.status(200).json({
+        items: rows.map(normalizeTrashRow),
+        total: Number(total) || 0,
+        limit,
+        offset,
+      });
+    } catch (error) {
+      const { status, body } = toRestoreErrorResponse(error);
+      if (status === 500) console.error("Error fetching trash", error);
+      res.status(status).json(body);
+    }
+  };
+
+  // POST /api/trash/:entityType/:id/restore
+  const restoreTrashItem = async (req, res) => {
+    try {
+      const entityType = parseEntityTypeParam(req.params.entityType);
+      const id = parseTrashIdParam(req.params.id);
+      if (!id) {
+        throw notFoundError("Deleted item not found");
+      }
+
+      const existingRows = await fetchDeletedRow(sql, entityType, id, req.shopId);
+      const row = existingRows?.[0];
+      if (!row) {
+        throw notFoundError("Deleted item not found");
+      }
+
+      await assertNoRestoreConflict(sql, entityType, req.shopId, row);
+
+      let txQueries;
+      switch (entityType) {
+        case "open_sales": {
+          const items = Array.isArray(row.items) ? row.items : [];
+          const { deltas, stockQueries } = await buildSaleStockQueries(
+            sql,
+            req.shopId,
+            items
+          );
+          txQueries = [
+            ...stockQueries,
+            sql`
+              UPDATE open_sales
+              SET deleted_at = NULL,
+                  deleted_by = NULL,
+                  delete_reason = NULL
+              WHERE id = ${id} AND shop_id = ${req.shopId} AND deleted_at IS NOT NULL
+              RETURNING *
+            `,
+            auditQuery(req, {
+              action: ACTIONS.sale.restore,
+              entity_type: "open_sale",
+              entity_id: row.id,
+              entity_label: row.invoice_number,
+              changes: {
+                invoice_number: row.invoice_number,
+                customer_name: row.customer_name ?? null,
+                total: computeSaleTotal(items),
+                line_count: items.length,
+                previous_delete_reason: row.delete_reason ?? null,
+                inventory_rededucted: deltas.size > 0,
+              },
+            }),
+          ];
+          break;
+        }
+        case "closed_sales": {
+          const items = Array.isArray(row.items) ? row.items : [];
+          const shouldRededuct = row.restocked_on_delete === true;
+          const { deltas, stockQueries } = shouldRededuct
+            ? await buildSaleStockQueries(sql, req.shopId, items)
+            : { deltas: new Map(), stockQueries: [] };
+
+          txQueries = [
+            ...stockQueries,
+            sql`
+              UPDATE closed_sales
+              SET deleted_at = NULL,
+                  deleted_by = NULL,
+                  delete_reason = NULL,
+                  restocked_on_delete = FALSE
+              WHERE id = ${id} AND shop_id = ${req.shopId} AND deleted_at IS NOT NULL
+              RETURNING *
+            `,
+            auditQuery(req, {
+              action: ACTIONS.sale.restore,
+              entity_type: "closed_sale",
+              entity_id: row.id,
+              entity_label: row.invoice_number,
+              changes: {
+                invoice_number: row.invoice_number,
+                customer_name: row.customer_name ?? null,
+                total: computeSaleTotal(items),
+                line_count: items.length,
+                previous_delete_reason: row.delete_reason ?? null,
+                was_restocked_on_delete: shouldRededuct,
+                inventory_rededucted: shouldRededuct && deltas.size > 0,
+              },
+            }),
+          ];
+          break;
+        }
+        case "inventory": {
+          txQueries = [
+            sql`
+              UPDATE inventory
+              SET deleted_at = NULL,
+                  deleted_by = NULL,
+                  delete_reason = NULL
+              WHERE id = ${id} AND shop_id = ${req.shopId} AND deleted_at IS NOT NULL
+              RETURNING *
+            `,
+            auditQuery(req, {
+              action: ACTIONS.inventory.restore,
+              entity_type: "inventory",
+              entity_id: row.id,
+              entity_label: row.item_name,
+              changes: {
+                item_name: row.item_name,
+                price: Number(row.price),
+                stock: Number(row.stock),
+                item_classification: row.item_classification ?? null,
+                previous_delete_reason: row.delete_reason ?? null,
+              },
+            }),
+          ];
+          break;
+        }
+        case "services": {
+          txQueries = [
+            sql`
+              UPDATE services
+              SET deleted_at = NULL,
+                  deleted_by = NULL,
+                  delete_reason = NULL
+              WHERE id = ${id} AND shop_id = ${req.shopId} AND deleted_at IS NOT NULL
+              RETURNING *
+            `,
+            auditQuery(req, {
+              action: ACTIONS.service.restore,
+              entity_type: "service",
+              entity_id: row.id,
+              entity_label: row.service_name,
+              changes: {
+                service_name: row.service_name,
+                price: Number(row.price),
+                freebies: Array.isArray(row.freebies) ? row.freebies : [],
+                previous_delete_reason: row.delete_reason ?? null,
+              },
+            }),
+          ];
+          break;
+        }
+        case "payment_methods": {
+          txQueries = [
+            sql`
+              UPDATE payment_methods
+              SET deleted_at = NULL,
+                  deleted_by = NULL,
+                  delete_reason = NULL
+              WHERE id = ${id} AND shop_id = ${req.shopId} AND deleted_at IS NOT NULL
+              RETURNING *
+            `,
+            auditQuery(req, {
+              action: ACTIONS.paymentMethod.restore,
+              entity_type: "payment_method",
+              entity_id: row.id,
+              entity_label: row.code,
+              changes: {
+                code: row.code,
+                label: row.label,
+                icon: row.icon ?? null,
+                is_active: Boolean(row.is_active),
+                previous_delete_reason: row.delete_reason ?? null,
+              },
+            }),
+          ];
+          break;
+        }
+      }
+
+      const results = await sql.transaction(txQueries);
+      // The restore UPDATE ... RETURNING * sits immediately before auditQuery.
+      const restoredRows = results?.[txQueries.length - 2] ?? [];
+      const restored = restoredRows[0];
+      if (!restored) {
+        throw conflictError("Item was already restored or modified concurrently.");
+      }
+
+      res.status(200).json({
+        message: "Restored successfully",
+        entity_type: entityType,
+        id: Number(restored.id),
+        item: restored,
+      });
+    } catch (error) {
+      const { status, body } = toRestoreErrorResponse(error);
+      if (status === 500) console.error("Error restoring trash item", error);
+      res.status(status).json(body);
+    }
+  };
+
+  return { getTrash, restoreTrashItem };
+};
+
+export const { getTrash, restoreTrashItem } = makeTrashHandlers(
+  defaultSql,
+  defaultAuditQuery
+);
