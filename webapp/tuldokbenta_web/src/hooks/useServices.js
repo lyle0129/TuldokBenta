@@ -45,7 +45,11 @@ export const useServices = () => {
 
   const deleteMutation = useMutation({
     mutationFn: (id) => apiRequest(`/services/${id}`, { method: "DELETE" }),
-    onSuccess: invalidate,
+    onSuccess: () =>
+      Promise.all([
+        invalidate(),
+        queryClient.invalidateQueries({ queryKey: queryKeys.trash(shopId) }),
+      ]),
   });
 
   /**

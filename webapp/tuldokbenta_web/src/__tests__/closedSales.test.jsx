@@ -12,8 +12,10 @@ import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import DayPicker from "../components/closed-sales/DayPicker";
 import ListClosedSales from "../components/closed-sales/ListClosedSales";
 import EditClosedSaleModal from "../components/sales-modals/EditClosedSaleModal";
+import DeleteClosedSaleModal from "../components/sales-modals/DeleteClosedSaleModal";
 import { todayISODate, shiftDay } from "../utils/dateRange";
 import { renderWithQuery } from "./utils/renderWithQuery.jsx";
+import { clearSession, setActiveShopId, setSession } from "../utils/session";
 
 const today = todayISODate();
 const yesterday = shiftDay(today, -1);
@@ -167,6 +169,134 @@ describe("ListClosedSales", () => {
     expect(
       screen.getByRole("button", { name: /edit details/i })
     ).toBeInTheDocument();
+  });
+
+  it("shows Delete button to manager and super_admin, never to worker", () => {
+    const setRoleSession = (role) => {
+      setSession({
+        accessToken: "test-access",
+        refreshToken: "test-refresh",
+        user: { id: 1, username: "u", role, must_change_password: false },
+        shops: [{ id: 1, name: "Shop 1", slug: "shop-1" }],
+      });
+      setActiveShopId(1);
+    };
+
+    const { rerender } = renderWithQuery(
+      <ListClosedSales
+        closedSales={[makeSale(1, "INV-0001")]}
+        revertSale={vi.fn()}
+        deleteClosedSale={vi.fn()}
+      />
+    );
+    expect(screen.getByRole("button", { name: /^delete$/i })).toBeInTheDocument();
+
+    setRoleSession("super_admin");
+    rerender(
+      <ListClosedSales
+        closedSales={[makeSale(1, "INV-0001")]}
+        revertSale={vi.fn()}
+        deleteClosedSale={vi.fn()}
+      />
+    );
+    expect(screen.getByRole("button", { name: /^delete$/i })).toBeInTheDocument();
+
+    setRoleSession("worker");
+    rerender(
+      <ListClosedSales
+        closedSales={[makeSale(1, "INV-0001")]}
+        revertSale={vi.fn()}
+        deleteClosedSale={vi.fn()}
+      />
+    );
+    expect(screen.queryByRole("button", { name: /^delete$/i })).toBeNull();
+    clearSession();
+  });
+
+  it("opens DeleteClosedSaleModal when Delete is clicked and submits options", async () => {
+    const deleteClosedSale = vi.fn(async () => ({ ok: true, message: null }));
+    renderWithQuery(
+      <ListClosedSales
+        closedSales={[makeSale(7, "INV-0007")]}
+        revertSale={vi.fn()}
+        deleteClosedSale={deleteClosedSale}
+      />
+    );
+
+    fireEvent.click(screen.getByRole("button", { name: /^delete$/i }));
+    expect(screen.getByRole("dialog", { name: /delete invoice #inv-0007/i })).toBeInTheDocument();
+
+    fireEvent.click(screen.getByLabelText(/return items to inventory stock/i));
+    fireEvent.change(screen.getByLabelText(/reason/i), {
+      target: { value: "Duplicate invoice" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: /delete sale/i }));
+
+    await waitFor(() =>
+      expect(deleteClosedSale).toHaveBeenCalledWith(7, {
+        restock: true,
+        reason: "Duplicate invoice",
+      })
+    );
+  });
+});
+
+// ---------------------------------------------------------------------------
+// DeleteClosedSaleModal
+// ---------------------------------------------------------------------------
+describe("DeleteClosedSaleModal", () => {
+  const sale = {
+    id: 5,
+    invoice_number: "INV-0005",
+    customer_name: "Maria Santos",
+    paid_using: "cash",
+    items: [{ type: "item", item_name: "Ariel", qty: 2, price: 50 }],
+  };
+
+  it("returns null when sale is null", () => {
+    const { container } = render(
+      <DeleteClosedSaleModal sale={null} onClose={vi.fn()} onConfirm={vi.fn()} />
+    );
+    expect(container.firstChild).toBeNull();
+  });
+
+  it("defaults restock to unchecked and updates summary when toggled", async () => {
+    const onConfirm = vi.fn(async () => ({ ok: true }));
+    const onClose = vi.fn();
+    render(
+      <DeleteClosedSaleModal sale={sale} onClose={onClose} onConfirm={onConfirm} />
+    );
+
+    const checkbox = screen.getByLabelText(/return items to inventory stock/i);
+    expect(checkbox).not.toBeChecked();
+    expect(screen.getByText(/inventory stock will not be changed/i)).toBeInTheDocument();
+
+    fireEvent.click(checkbox);
+    expect(checkbox).toBeChecked();
+    expect(screen.getByText(/returned to inventory stock/i)).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: /delete sale/i }));
+    await waitFor(() =>
+      expect(onConfirm).toHaveBeenCalledWith({ restock: true, reason: undefined })
+    );
+    expect(onClose).toHaveBeenCalled();
+  });
+
+  it("displays an error alert and stays open when delete fails", async () => {
+    const onConfirm = vi.fn(async () => ({
+      ok: false,
+      message: "Manager permission required",
+    }));
+    const onClose = vi.fn();
+    render(
+      <DeleteClosedSaleModal sale={sale} onClose={onClose} onConfirm={onConfirm} />
+    );
+
+    fireEvent.click(screen.getByRole("button", { name: /delete sale/i }));
+    await waitFor(() =>
+      expect(screen.getByRole("alert")).toHaveTextContent(/manager permission required/i)
+    );
+    expect(onClose).not.toHaveBeenCalled();
   });
 });
 

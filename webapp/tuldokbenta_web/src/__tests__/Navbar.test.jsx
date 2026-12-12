@@ -150,6 +150,18 @@ describe("desktop grouping", () => {
     );
   });
 
+  it("lists Recently Deleted inside the Manage menu for managers", () => {
+    signIn(ROLES.MANAGER);
+    renderAt();
+
+    fireEvent.click(screen.getByRole("button", { name: /Manage/ }));
+    const menu = screen.getByRole("menu", { name: "Manage" });
+    expect(within(menu).getByRole("menuitem", { name: "Recently Deleted" })).toHaveAttribute(
+      "href",
+      "/trash"
+    );
+  });
+
   it("opens a menu listing that group's pages and closes on Escape", () => {
     signIn();
     renderAt();

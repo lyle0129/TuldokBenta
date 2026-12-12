@@ -53,7 +53,11 @@ export const useInventory = () => {
 
   const deleteMutation = useMutation({
     mutationFn: (id) => apiRequest(`/inventory/${id}`, { method: "DELETE" }),
-    onSuccess: invalidate,
+    onSuccess: () =>
+      Promise.all([
+        invalidate(),
+        queryClient.invalidateQueries({ queryKey: queryKeys.trash(shopId) }),
+      ]),
   });
 
   const restockMutation = useMutation({

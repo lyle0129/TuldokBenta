@@ -559,4 +559,30 @@ describe("DeleteSaleModal", () => {
       screen.getByRole("button", { name: /delete permanently/i })
     ).toBeDisabled();
   });
+
+  it("passes an optional trimmed reason to onConfirm and resets it between sales", () => {
+    const onConfirm = vi.fn();
+    const { rerender } = render(
+      <DeleteSaleModal {...validProps} onConfirm={onConfirm} />
+    );
+
+    fireEvent.change(screen.getByLabelText(/type delete to confirm/i), {
+      target: { value: "delete" },
+    });
+    fireEvent.change(screen.getByLabelText(/reason/i), {
+      target: { value: "  Customer cancelled  " },
+    });
+    fireEvent.click(screen.getByRole("button", { name: /delete permanently/i }));
+
+    expect(onConfirm).toHaveBeenCalledWith("Customer cancelled");
+
+    rerender(
+      <DeleteSaleModal
+        {...validProps}
+        onConfirm={onConfirm}
+        sale={{ ...mockSale, id: 2, invoice_number: "INV-0002" }}
+      />
+    );
+    expect(screen.getByLabelText(/reason/i)).toHaveValue("");
+  });
 });

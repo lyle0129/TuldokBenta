@@ -18,7 +18,7 @@ const ClosedSales = () => {
   // can't overwrite the one on screen.
   const { closedSalesbyDate, isLoading, error } =
     useClosedSalesForDay(selectedDate);
-  const { revertSale, updateClosedSale } = useSaleMutations();
+  const { revertSale, updateClosedSale, deleteClosedSale } = useSaleMutations();
 
   const visibleSales = useMemo(
     () => filterSales(closedSalesbyDate, query),
@@ -84,6 +84,7 @@ const ClosedSales = () => {
             revertSale={revertSale}
             // Same invalidation, so the named row refetches itself too.
             updateClosedSale={updateClosedSale}
+            deleteClosedSale={deleteClosedSale}
             // Lets the list tell "nothing happened that day" apart from
             // "nothing matched what you typed".
             emptyMessage={

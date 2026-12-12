@@ -228,8 +228,16 @@ export const useSaleMutations = () => {
   });
 
   const deleteOpenMutation = useMutation({
-    mutationFn: (id) => apiRequest(`/open-sales/${id}`, { method: "DELETE" }),
-    onSuccess: () => openSalesAndStock(),
+    mutationFn: ({ id, reason }) =>
+      apiRequest(`/open-sales/${id}`, {
+        method: "DELETE",
+        body: reason?.trim() ? { reason: reason.trim() } : {},
+      }),
+    onSuccess: () =>
+      Promise.all([
+        openSalesAndStock(),
+        queryClient.invalidateQueries({ queryKey: queryKeys.trash(shopId) }),
+      ]),
   });
 
   const payMutation = useMutation({
@@ -258,10 +266,25 @@ export const useSaleMutations = () => {
   });
 
   const deleteClosedMutation = useMutation({
-    mutationFn: (id) => apiRequest(`/closed-sales/${id}`, { method: "DELETE" }),
+    mutationFn: ({ id, restock = false, reason }) =>
+      apiRequest(`/closed-sales/${id}`, {
+        method: "DELETE",
+        body: {
+          restock: Boolean(restock),
+          ...(reason?.trim() ? { reason: reason.trim() } : {}),
+        },
+      }),
     // nextInvoice too: deleting the highest-numbered sale on file frees that number.
-    onSuccess: () =>
-      invalidate([queryKeys.closedSales(shopId), queryKeys.nextInvoice(shopId)]),
+    // When restock is requested, inventory stock increases as well.
+    onSuccess: (_data, variables) => {
+      const keys = [
+        queryKeys.closedSales(shopId),
+        queryKeys.nextInvoice(shopId),
+        queryKeys.trash(shopId),
+      ];
+      if (variables?.restock) keys.push(queryKeys.inventory(shopId));
+      return invalidate(keys);
+    },
   });
 
   return {
@@ -274,15 +297,19 @@ export const useSaleMutations = () => {
       run(createMutation, { sale, shopId }, "Failed to create open sale"),
     updateOpenSale: (id, sale) =>
       run(updateMutation, { id, sale }, "Failed to update open sale"),
-    deleteOpenSale: (id) =>
-      run(deleteOpenMutation, id, "Failed to delete open sale"),
+    deleteOpenSale: (id, reason) =>
+      run(deleteOpenMutation, { id, reason }, "Failed to delete open sale"),
     paySale: (id, paid_using) =>
       run(payMutation, { id, paid_using }, "Failed to pay sale"),
     revertSale: (id) => run(revertMutation, id, "Failed to revert sale"),
     /** @param {{customer_name?: string, paid_using?: string}} patch */
     updateClosedSale: (id, patch) =>
       run(updateClosedMutation, { id, patch }, "Failed to update closed sale"),
-    deleteClosedSale: (id) =>
-      run(deleteClosedMutation, id, "Failed to delete closed sale"),
+    deleteClosedSale: (id, { restock = false, reason } = {}) =>
+      run(
+        deleteClosedMutation,
+        { id, restock, reason },
+        "Failed to delete closed sale"
+      ),
   };
 };

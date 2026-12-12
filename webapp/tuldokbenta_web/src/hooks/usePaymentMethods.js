@@ -49,7 +49,11 @@ export const usePaymentMethods = () => {
   const deleteMutation = useMutation({
     mutationFn: (id) =>
       apiRequest(`/payment-methods/${id}`, { method: "DELETE" }),
-    onSuccess: invalidate,
+    onSuccess: () =>
+      Promise.all([
+        invalidate(),
+        queryClient.invalidateQueries({ queryKey: queryKeys.trash(shopId) }),
+      ]),
   });
 
   /**

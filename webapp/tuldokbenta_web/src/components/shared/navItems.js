@@ -8,6 +8,7 @@ import {
   ScrollText,
   ShoppingCart,
   Store,
+  Trash2,
   Users,
   WifiOff,
   Wrench,
@@ -65,6 +66,7 @@ export const NAV_GROUPS = [
       // super-admin-only: it is the one receipt surface a manager can reach
       // without one.
       { to: "/shop-settings", label: "Receipt Settings", icon: Receipt },
+      { to: "/trash", label: "Recently Deleted", icon: Trash2 },
     ],
   },
   {

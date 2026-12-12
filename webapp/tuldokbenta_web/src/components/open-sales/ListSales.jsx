@@ -273,8 +273,8 @@ const ListSales = ({
       <DeleteSaleModal
         sale={deletingSale}
         onClose={() => setDeletingSale(null)}
-        onConfirm={async () => {
-          await deleteOpenSale(deletingSale.id);
+        onConfirm={async (reason) => {
+          await deleteOpenSale(deletingSale.id, reason);
           setDeletingSale(null);
         }}
       />

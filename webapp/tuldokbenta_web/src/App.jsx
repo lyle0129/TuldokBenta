@@ -13,6 +13,7 @@ import ShopSettings from "./pages/ShopSettings";
 import OpenSales from "./pages/OpenSales";
 import ClosedSales from "./pages/ClosedSales";
 import Reporting from "./pages/Reporting";
+import Trash from "./pages/Trash";
 import Login from "./pages/Login";
 import ChangePassword from "./pages/ChangePassword";
 import SelectShop from "./pages/SelectShop";
@@ -82,6 +83,7 @@ function App() {
             {guarded("/services", <Services />)}
             {guarded("/payment-methods", <PaymentMethods />)}
             {guarded("/shop-settings", <ShopSettings />)}
+            {guarded("/trash", <Trash />)}
             {guarded("/reporting", <Reporting />)}
 
             {/* The console. Guarded by the same rolesForPath lookup as every

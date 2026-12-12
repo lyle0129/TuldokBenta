@@ -43,6 +43,8 @@ const applyAll = (shop, day, from, to) => [
   ["closedSales", queryKeys.closedSales(shop)],
   ["closedSalesDay", queryKeys.closedSalesDay(shop, day)],
   ["closedSalesWindow", queryKeys.closedSalesWindow(shop, from, to)],
+  ["trash", queryKeys.trash(shop)],
+  ["trashList", queryKeys.trashList(shop, "all", 50, 0)],
 ];
 
 /**
@@ -138,6 +140,22 @@ describe("P3 — closed-sales keys share a prefix", () => {
           queryKeys.closedSalesWindow(shop, from, to)
         );
       })
+    );
+  });
+
+  it("shares the trash prefix across filter tabs and pages", () => {
+    fc.assert(
+      fc.property(
+        shopId(),
+        fc.constantFrom("all", "open_sales", "closed_sales", "inventory"),
+        fc.integer({ min: 1, max: 100 }),
+        fc.integer({ min: 0, max: 500 }),
+        (shop, type, limit, offset) => {
+          expect(queryKeys.trashList(shop, type, limit, offset).slice(0, 2)).toEqual(
+            queryKeys.trash(shop)
+          );
+        }
+      )
     );
   });
 });

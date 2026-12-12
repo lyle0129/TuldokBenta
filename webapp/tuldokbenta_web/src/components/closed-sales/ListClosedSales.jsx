@@ -2,6 +2,7 @@ import React, { useState, useEffect, useMemo } from "react";
 import { usePrintRouter } from "../../hooks/usePrintRouter";
 import Pagination from "../shared/Pagination";
 import EditClosedSaleModal from "../sales-modals/EditClosedSaleModal";
+import DeleteClosedSaleModal from "../sales-modals/DeleteClosedSaleModal";
 import CorrectDatesModal from "../admin/CorrectDatesModal";
 import { isFreeLine } from "../../utils/buildSaleItems";
 import { formatCurrency, formatDateTime, saleTotal } from "../../utils/format";
@@ -22,17 +23,21 @@ const ListClosedSales = ({
   closedSales,
   revertSale,
   updateClosedSale,
+  deleteClosedSale,
   emptyMessage = "No closed sales yet.",
 }) => {
   const [currentPage, setCurrentPage] = useState(1);
   const [editingSale, setEditingSale] = useState(null);
+  const [deletingSale, setDeletingSale] = useState(null);
   const [correctingSale, setCorrectingSale] = useState(null);
 
   // The date correction is the one action here that rewrites history, so it is
   // offered to a super admin only — and the server refuses it for anyone else
   // regardless, since /api/admin sits behind requireRole("super_admin").
   const session = useAuth();
-  const isSuperAdmin = session?.user?.role === "super_admin";
+  const role = session?.user?.role;
+  const isSuperAdmin = role === "super_admin";
+  const isManagerOrAbove = role === "manager" || role === "super_admin";
 
   // The receipt's header, read the same way the payment methods below are.
   const { shopProfile } = useShopProfile();
@@ -132,8 +137,15 @@ const ListClosedSales = ({
                 </button>
               )}
 
-              {/* NOTE: no Delete here — reverting stock for a sale deleted at
-                  this stage isn't handled yet. */}
+              {isManagerOrAbove && deleteClosedSale && (
+                <button
+                  type="button"
+                  onClick={() => setDeletingSale(sale)}
+                  className={rowActionClass(rowActionAccents.red)}
+                >
+                  Delete
+                </button>
+              )}
 
               {isSuperAdmin && (
                 <button
@@ -169,6 +181,12 @@ const ListClosedSales = ({
         sale={editingSale}
         onClose={() => setEditingSale(null)}
         onSave={(patch) => updateClosedSale(editingSale.id, patch)}
+      />
+
+      <DeleteClosedSaleModal
+        sale={deletingSale}
+        onClose={() => setDeletingSale(null)}
+        onConfirm={(opts) => deleteClosedSale(deletingSale.id, opts)}
       />
 
       {/* Invalidates for the SALE's shop, which need not be the active one —

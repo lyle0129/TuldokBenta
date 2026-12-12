@@ -60,6 +60,14 @@ export const queryKeys = {
     from,
     to,
   ],
+  trash: (shopId) => ["trash", shopId],
+  trashList: (shopId, type = "all", limit = 50, offset = 0) => [
+    "trash",
+    shopId,
+    type,
+    limit,
+    offset,
+  ],
 
   // ── The super-admin console: global, never persisted ──
   adminShops: () => ["adminShops"],
@@ -91,6 +99,7 @@ export const staleTimes = {
   shopProfile: 5 * 60 * 1000,
   inventory: 60 * 1000,
   sales: 30 * 1000,
+  trash: 30 * 1000,
 };
 
 export const queryClient = new QueryClient({

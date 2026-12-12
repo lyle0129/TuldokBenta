@@ -18,19 +18,19 @@ export const API_BASE_URL =
  * the trip out of fetch rather than being flattened to "request failed".
  */
 export class ApiError extends Error {
-  constructor(message, status) {
+  constructor(message, status, data = null) {
     super(message);
     this.name = "ApiError";
     this.status = status;
+    this.data = data;
   }
 }
 
-const messageFrom = async (res, fallback) => {
+const bodyFrom = async (res) => {
   try {
-    const body = await res.json();
-    return body?.message || fallback;
+    return await res.json();
   } catch {
-    return fallback;
+    return null;
   }
 };
 
@@ -239,7 +239,8 @@ export const apiRequest = async (
   }
 
   if (!res.ok) {
-    const message = await messageFrom(res, `Request failed (${res.status})`);
+    const errorBody = await bodyFrom(res);
+    const message = errorBody?.message || `Request failed (${res.status})`;
 
     // The shop this request named is not one this user may act on any more.
     // Keeping it selected would 403 every query on the page forever, so drop it
@@ -269,9 +270,36 @@ export const apiRequest = async (
       return null;
     }
 
-    throw new ApiError(message, res.status);
+    throw new ApiError(message, res.status, errorBody);
   }
 
   if (res.status === 204) return null;
   return res.json();
 };
+
+/**
+ * Fetches soft-deleted records for the active shop.
+ *
+ * @param {{ type?: string, limit?: number, offset?: number, signal?: AbortSignal }} [params]
+ */
+export const getTrash = ({ type = "all", limit = 50, offset = 0, signal } = {}) => {
+  const qs = new URLSearchParams();
+  qs.set("type", type || "all");
+  if (limit !== undefined && limit !== null) qs.set("limit", String(limit));
+  if (offset !== undefined && offset !== null && offset > 0) {
+    qs.set("offset", String(offset));
+  }
+  return apiRequest(`/trash?${qs.toString()}`, { signal });
+};
+
+/**
+ * Restores a soft-deleted record in the active shop.
+ *
+ * @param {string} entityType
+ * @param {number|string} id
+ */
+export const restoreTrashItem = (entityType, id) =>
+  apiRequest(
+    `/trash/${encodeURIComponent(entityType)}/${encodeURIComponent(id)}/restore`,
+    { method: "POST" }
+  );
