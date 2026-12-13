@@ -9,6 +9,9 @@ process.env.NODE_ENV ??= "test";
 const { default: trashRouter } = await import("./trash.js");
 const { makeTrashHandlers } = await import("../controllers/trashController.js");
 const { ACTIONS } = await import("../utils/audit.js");
+const { PERMISSIONS, MANAGER_DEFAULT_PERMISSIONS } = await import(
+  "../utils/permissions.js"
+);
 
 const routeLayerFor = (method, path) =>
   trashRouter.stack.find(
@@ -87,28 +90,76 @@ const mockAuditQuery = (req, event) =>
   Promise.resolve({ __audit: true, shopId: req.shopId, event });
 
 describe("trash routes", () => {
-  test("guards GET / and POST /:entityType/:id/restore with manager and super_admin", () => {
-    for (const [method, path] of [
-      ["get", "/"],
-      ["post", "/:entityType/:id/restore"],
-    ]) {
-      const layer = routeLayerFor(method, path);
-      assert.ok(layer, `${method.toUpperCase()} ${path} must exist`);
-      assert.equal(layer.route.stack.length, 2);
-      const guard = layer.route.stack[0].handle;
+  test("guards GET / with requirePermission(trash.view)", () => {
+    const layer = routeLayerFor("get", "/");
+    assert.ok(layer, "GET / must exist");
+    assert.equal(layer.route.stack.length, 2);
+    const guard = layer.route.stack[0].handle;
 
-      const worker = invokeMiddleware(guard, { user: { id: 1, role: "worker" } });
-      assert.equal(worker.nextCalled, false);
-      assert.equal(worker.statusCode, 403);
+    const worker = invokeMiddleware(guard, {
+      user: { id: 1, role: "worker", permissions: [] },
+    });
+    assert.equal(worker.nextCalled, false);
+    assert.equal(worker.statusCode, 403);
 
-      const manager = invokeMiddleware(guard, { user: { id: 2, role: "manager" } });
-      assert.equal(manager.nextCalled, true);
+    const managerGranted = invokeMiddleware(guard, {
+      user: { id: 2, role: "manager", permissions: [PERMISSIONS.TRASH_VIEW] },
+    });
+    assert.equal(managerGranted.nextCalled, true);
 
-      const superAdmin = invokeMiddleware(guard, {
-        user: { id: 3, role: "super_admin" },
-      });
-      assert.equal(superAdmin.nextCalled, true);
-    }
+    const managerRevoked = invokeMiddleware(guard, {
+      user: { id: 2, role: "manager", permissions: [] },
+    });
+    assert.equal(managerRevoked.nextCalled, false);
+    assert.equal(managerRevoked.statusCode, 403);
+
+    // Legacy pre-v2 manager token without permissions claim falls back to defaults
+    const legacyManager = invokeMiddleware(guard, {
+      user: { id: 2, role: "manager" },
+    });
+    assert.equal(legacyManager.nextCalled, true);
+
+    const superAdmin = invokeMiddleware(guard, {
+      user: { id: 3, role: "super_admin", permissions: [] },
+    });
+    assert.equal(superAdmin.nextCalled, true);
+  });
+
+  test("guards POST /:entityType/:id/restore with requirePermission(trash.restore)", () => {
+    const layer = routeLayerFor("post", "/:entityType/:id/restore");
+    assert.ok(layer, "POST /:entityType/:id/restore must exist");
+    assert.equal(layer.route.stack.length, 2);
+    const guard = layer.route.stack[0].handle;
+
+    const worker = invokeMiddleware(guard, {
+      user: { id: 1, role: "worker", permissions: [] },
+    });
+    assert.equal(worker.nextCalled, false);
+    assert.equal(worker.statusCode, 403);
+
+    // Default manager permissions do NOT include trash.restore
+    const managerDefault = invokeMiddleware(guard, {
+      user: { id: 2, role: "manager", permissions: [...MANAGER_DEFAULT_PERMISSIONS] },
+    });
+    assert.equal(managerDefault.nextCalled, false);
+    assert.equal(managerDefault.statusCode, 403);
+
+    // Legacy pre-v2 manager token also does NOT have trash.restore
+    const legacyManager = invokeMiddleware(guard, {
+      user: { id: 2, role: "manager" },
+    });
+    assert.equal(legacyManager.nextCalled, false);
+    assert.equal(legacyManager.statusCode, 403);
+
+    const managerOptIn = invokeMiddleware(guard, {
+      user: { id: 2, role: "manager", permissions: [PERMISSIONS.TRASH_RESTORE] },
+    });
+    assert.equal(managerOptIn.nextCalled, true);
+
+    const superAdmin = invokeMiddleware(guard, {
+      user: { id: 3, role: "super_admin", permissions: [] },
+    });
+    assert.equal(superAdmin.nextCalled, true);
   });
 });
 

@@ -1,15 +1,14 @@
 import { Router } from "express";
 import { getTrash, restoreTrashItem } from "../controllers/trashController.js";
-import { requireRole } from "../middleware/auth.js";
+import { requirePermission } from "../middleware/auth.js";
+import { PERMISSIONS } from "../utils/permissions.js";
 
 const router = Router();
 
-// Phase 2 (Chunk 05/06) swaps these to requirePermission("trash.view") and
-// requirePermission("trash.restore").
-router.get("/", requireRole("manager", "super_admin"), getTrash);
+router.get("/", requirePermission(PERMISSIONS.TRASH_VIEW), getTrash);
 router.post(
   "/:entityType/:id/restore",
-  requireRole("manager", "super_admin"),
+  requirePermission(PERMISSIONS.TRASH_RESTORE),
   restoreTrashItem
 );
 

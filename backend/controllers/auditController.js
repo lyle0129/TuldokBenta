@@ -54,10 +54,18 @@ const parseCursor = (raw) => {
   return { occurredAt, id };
 };
 
-// GET /api/admin/audit
-export const getAuditLog = async (req, res) => {
+// GET /api/admin/audit (global) & GET /api/audit (shop-scoped)
+export const makeGetAuditLog = (db = sql, { shopScoped = false } = {}) => async (req, res) => {
   try {
-    const { from, to, shop_id, actor_id, action, entity_type, cursor } = req.query;
+    const { from, to, shop_id, actor_id, action, entity_type, cursor } = req.query ?? {};
+
+    let pinnedShopId = null;
+    if (shopScoped) {
+      pinnedShopId = Number(req.shopId);
+      if (!Number.isInteger(pinnedShopId) || pinnedShopId <= 0) {
+        return res.status(400).json({ message: "Shop context is required" });
+      }
+    }
 
     // Required, and pointedly not defaulted. "All time" on a table like this is
     // not a convenience anybody needs and is the one query that could hurt.
@@ -77,12 +85,12 @@ export const getAuditLog = async (req, res) => {
 
     // Clamped rather than refused: a client asking for 5000 gets 100 and a full
     // cursor, which is the same data one page at a time.
-    const requested = Number(bound(req.query.limit));
+    const requested = Number(bound(req.query?.limit));
     const limit = Number.isInteger(requested) && requested > 0
       ? Math.min(requested, MAX_LIMIT)
       : DEFAULT_LIMIT;
 
-    const shopId = idFilter(shop_id);
+    const shopId = shopScoped ? pinnedShopId : idFilter(shop_id);
     const actorId = idFilter(actor_id);
     const actionFilter = bound(action);
     const entityType = bound(entity_type);
@@ -94,42 +102,72 @@ export const getAuditLog = async (req, res) => {
     // filter drops its own condition, so every combination is handled without
     // ever building a string, and no column name can come from the query.
     //
+    // In shop-scoped mode (GET /api/audit), shop_id is hard-pinned to req.shopId
+    // on both the events query and the distinct actions query, ignoring any
+    // req.query.shop_id so global (shop_id IS NULL) and other shops' events
+    // can never leak.
+    //
     // The actor snapshot is read straight off the row. No join to users or
     // shops, ever: the snapshot is the point, and a join here would be the
     // thing that makes this query expensive as the table grows.
-    const rows = sql`
-      SELECT id, occurred_at, actor_user_id, actor_username, actor_role,
-             shop_id, action, entity_type, entity_id, entity_label,
-             changes, ip_address
-        FROM audit_log
-       WHERE occurred_at >= ${rangeFrom}::timestamp
-         AND occurred_at <  ${rangeTo}::timestamp
-         AND (${shopId}::int       IS NULL OR shop_id       = ${shopId}::int)
-         AND (${actorId}::int      IS NULL OR actor_user_id = ${actorId}::int)
-         AND (${actionFilter}::text IS NULL OR action       = ${actionFilter}::text)
-         AND (${entityType}::text  IS NULL OR entity_type   = ${entityType}::text)
-         -- Keyset, never OFFSET. The row-value comparison seeks straight into
-         -- the (shop_id, occurred_at DESC) index; OFFSET 10000 would make
-         -- Postgres walk and discard ten thousand rows first. On a table
-         -- designed to grow forever that is the difference between a page that
-         -- costs the same every day and one that degrades every day.
-         AND (${cursorAt}::timestamp IS NULL
-              OR (occurred_at, id) < (${cursorAt}::timestamp, ${cursorId}::bigint))
-       ORDER BY occurred_at DESC, id DESC
-       LIMIT ${limit}
-    `;
+    const rows = shopScoped
+      ? db`
+          SELECT id, occurred_at, actor_user_id, actor_username, actor_role,
+                 shop_id, action, entity_type, entity_id, entity_label,
+                 changes, ip_address
+            FROM audit_log
+           WHERE occurred_at >= ${rangeFrom}::timestamp
+             AND occurred_at <  ${rangeTo}::timestamp
+             AND shop_id = ${pinnedShopId}::int
+             AND (${actorId}::int       IS NULL OR actor_user_id = ${actorId}::int)
+             AND (${actionFilter}::text IS NULL OR action        = ${actionFilter}::text)
+             AND (${entityType}::text   IS NULL OR entity_type   = ${entityType}::text)
+             AND (${cursorAt}::timestamp IS NULL
+                  OR (occurred_at, id) < (${cursorAt}::timestamp, ${cursorId}::bigint))
+           ORDER BY occurred_at DESC, id DESC
+           LIMIT ${limit}
+        `
+      : db`
+          SELECT id, occurred_at, actor_user_id, actor_username, actor_role,
+                 shop_id, action, entity_type, entity_id, entity_label,
+                 changes, ip_address
+            FROM audit_log
+           WHERE occurred_at >= ${rangeFrom}::timestamp
+             AND occurred_at <  ${rangeTo}::timestamp
+             AND (${shopId}::int        IS NULL OR shop_id       = ${shopId}::int)
+             AND (${actorId}::int       IS NULL OR actor_user_id = ${actorId}::int)
+             AND (${actionFilter}::text IS NULL OR action        = ${actionFilter}::text)
+             AND (${entityType}::text   IS NULL OR entity_type   = ${entityType}::text)
+             -- Keyset, never OFFSET. The row-value comparison seeks straight into
+             -- the (shop_id, occurred_at DESC) index; OFFSET 10000 would make
+             -- Postgres walk and discard ten thousand rows first. On a table
+             -- designed to grow forever that is the difference between a page that
+             -- costs the same every day and one that degrades every day.
+             AND (${cursorAt}::timestamp IS NULL
+                  OR (occurred_at, id) < (${cursorAt}::timestamp, ${cursorId}::bigint))
+           ORDER BY occurred_at DESC, id DESC
+           LIMIT ${limit}
+        `;
 
     // The distinct actions present in this range, so the client can build its
     // filter dropdown without a second table to maintain — and without the
     // frontend hardcoding a copy of the ACTIONS vocabulary that drifts.
     // Deliberately not filtered by the other predicates: a filter list that
     // only shows what you already selected is useless.
-    const actions = sql`
-      SELECT DISTINCT action FROM audit_log
-       WHERE occurred_at >= ${rangeFrom}::timestamp
-         AND occurred_at <  ${rangeTo}::timestamp
-       ORDER BY action ASC
-    `;
+    const actions = shopScoped
+      ? db`
+          SELECT DISTINCT action FROM audit_log
+           WHERE occurred_at >= ${rangeFrom}::timestamp
+             AND occurred_at <  ${rangeTo}::timestamp
+             AND shop_id = ${pinnedShopId}::int
+           ORDER BY action ASC
+        `
+      : db`
+          SELECT DISTINCT action FROM audit_log
+           WHERE occurred_at >= ${rangeFrom}::timestamp
+             AND occurred_at <  ${rangeTo}::timestamp
+           ORDER BY action ASC
+        `;
 
     const [events, actionRows] = await Promise.all([rows, actions]);
 
@@ -149,6 +187,9 @@ export const getAuditLog = async (req, res) => {
     res.status(500).json({ message: "Internal Server Error" });
   }
 };
+
+export const getAuditLog = makeGetAuditLog(sql, { shopScoped: false });
+export const getShopAuditLog = makeGetAuditLog(sql, { shopScoped: true });
 
 /**
  * The timestamp in a form Postgres will cast back to exactly this row.
