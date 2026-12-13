@@ -10,8 +10,9 @@ process.env.DATABASE_URL = "postgresql://user:pass@host.neon.tech/db";
 process.env.JWT_ACCESS_SECRET = ACCESS;
 process.env.JWT_REFRESH_SECRET = REFRESH;
 
-const { requireAuth, requireRole } = await import("./auth.js");
+const { requireAuth, requireRole, requirePermission } = await import("./auth.js");
 const { signAccessToken, signRefreshToken } = await import("../utils/tokens.js");
+const { PERMISSIONS, MANAGER_DEFAULT_PERMISSIONS } = await import("../utils/permissions.js");
 const { fakeReq, run } = await import("./httpDoubles.js");
 
 const MARIA = { id: 12, username: "maria", role: "manager" };
@@ -59,6 +60,16 @@ describe("requireAuth", () => {
     await run(requireAuth, req);
 
     assert.deepEqual(Object.keys(req.user).sort(), ["id", "role", "shops", "username"]);
+  });
+
+  test("attaches permissions onto req.user when present in token", async () => {
+    const req = fakeReq({
+      authorization: `Bearer ${signAccessToken(MARIA, [1], [PERMISSIONS.AUDIT_VIEW])}`,
+    });
+    const { nexted } = await run(requireAuth, req);
+
+    assert.equal(nexted, true);
+    assert.deepEqual(req.user.permissions, [PERMISSIONS.AUDIT_VIEW]);
   });
 });
 
@@ -138,5 +149,70 @@ describe("requireRole", () => {
 
     assert.equal(nexted, false);
     assert.equal(res.statusCode, 403);
+  });
+});
+
+describe("requirePermission", () => {
+  test("allows super_admin unconditionally", async () => {
+    for (const perm of Object.values(PERMISSIONS)) {
+      const req = fakeReq();
+      req.user = { id: 1, role: "super_admin", permissions: [] };
+      const { nexted } = await run(requirePermission(perm), req);
+      assert.equal(nexted, true);
+    }
+  });
+
+  test("allows manager with explicit grant and 403s manager with revoked default", async () => {
+    const grantedReq = fakeReq();
+    grantedReq.user = {
+      id: 2,
+      role: "manager",
+      permissions: [PERMISSIONS.AUDIT_VIEW, PERMISSIONS.TRASH_VIEW],
+    };
+    assert.equal((await run(requirePermission(PERMISSIONS.AUDIT_VIEW), grantedReq)).nexted, true);
+
+    const revokedReq = fakeReq();
+    revokedReq.user = {
+      id: 2,
+      role: "manager",
+      permissions: [],
+    };
+    const { nexted, res } = await run(requirePermission(PERMISSIONS.REPORTS_PNL), revokedReq);
+    assert.equal(nexted, false);
+    assert.equal(res.statusCode, 403);
+  });
+
+  test("falls back to MANAGER_DEFAULT_PERMISSIONS for legacy pre-v2 manager tokens", async () => {
+    for (const defaultPerm of MANAGER_DEFAULT_PERMISSIONS) {
+      const req = fakeReq();
+      req.user = { id: 3, role: "manager" };
+      assert.equal((await run(requirePermission(defaultPerm), req)).nexted, true);
+    }
+
+    const req = fakeReq();
+    req.user = { id: 3, role: "manager" };
+    const { nexted, res } = await run(requirePermission(PERMISSIONS.AUDIT_VIEW), req);
+    assert.equal(nexted, false);
+    assert.equal(res.statusCode, 403);
+  });
+
+  test("always 403s workers and missing req.user", async () => {
+    for (const perm of Object.values(PERMISSIONS)) {
+      const normalWorker = fakeReq();
+      normalWorker.user = { id: 4, role: "worker", permissions: [] };
+      const r1 = await run(requirePermission(perm), normalWorker);
+      assert.equal(r1.nexted, false);
+      assert.equal(r1.res.statusCode, 403);
+
+      const legacyWorker = fakeReq();
+      legacyWorker.user = { id: 5, role: "worker" };
+      const r2 = await run(requirePermission(perm), legacyWorker);
+      assert.equal(r2.nexted, false);
+      assert.equal(r2.res.statusCode, 403);
+    }
+
+    const missing = await run(requirePermission(PERMISSIONS.TRASH_VIEW), fakeReq());
+    assert.equal(missing.nexted, false);
+    assert.equal(missing.res.statusCode, 403);
   });
 });

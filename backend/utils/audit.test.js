@@ -265,6 +265,7 @@ describe("ACTIONS", () => {
     assert.equal(ACTIONS.inventory.restore, "inventory.restore");
     assert.equal(ACTIONS.service.restore, "service.restore");
     assert.equal(ACTIONS.paymentMethod.restore, "payment_method.restore");
+    assert.equal(ACTIONS.user.permissionsChanged, "user.permissions_changed");
     for (const group of Object.values(ACTIONS)) {
       assert.equal(Object.isFrozen(group), true);
     }

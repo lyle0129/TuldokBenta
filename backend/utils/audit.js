@@ -77,6 +77,7 @@ export const ACTIONS = Object.freeze({
     reactivate: "user.reactivate",
     passwordReset: "user.password_reset",
     shopsChanged: "user.shops_changed",
+    permissionsChanged: "user.permissions_changed",
     // The hard delete, which ticket 06 allows only for an account that never
     // acted. Rare by construction, and recorded for the same reason a payment
     // method's deletion is: once the row is gone, this is the only place the

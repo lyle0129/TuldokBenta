@@ -37,6 +37,11 @@ import {
 import { toPublicUser, isRole, ROLES } from "../utils/users.js";
 import { toErrorResponse } from "../utils/saleItems.js";
 import { auditQuery, diff, countActorEvents, ACTIONS } from "../utils/audit.js";
+import {
+  resolveEffectivePermissions,
+  buildOverrideMap,
+  parsePermissionOverridesPayload,
+} from "../utils/permissions.js";
 
 const UNIQUE_VIOLATION = "23505";
 /** foreign_key_violation — an unknown shop id, or an account that acted after we counted. */
@@ -103,36 +108,56 @@ const shopIdsFor = async (userId) => {
 };
 
 // GET /api/admin/users
-export const listUsers = async (req, res) => {
+export const makeListUsers = (db) => async (req, res) => {
   try {
-    // One grouped query rather than a list plus a lookup per row. The table is
-    // small enough that N+1 would not hurt today, which is precisely the reason
-    // it would never get fixed later.
-    const rows = await sql`
-      SELECT u.id, u.username, u.full_name, u.role, u.is_active, u.must_change_password,
-             u.last_login_at,
-             COALESCE(ARRAY_AGG(us.shop_id) FILTER (WHERE us.shop_id IS NOT NULL), '{}'::int[])
-               AS shop_ids
-        FROM users u
-        LEFT JOIN user_shops us ON us.user_id = u.id
-       GROUP BY u.id
-       ORDER BY u.is_active DESC, u.username
-    `;
+    // One grouped query for users+shops and one flat read of user_permissions
+    // (avoiding a Cartesian product between user_shops and user_permissions).
+    const [rows, permissionRows] = await Promise.all([
+      db`
+        SELECT u.id, u.username, u.full_name, u.role, u.is_active, u.must_change_password,
+               u.last_login_at,
+               COALESCE(ARRAY_AGG(us.shop_id) FILTER (WHERE us.shop_id IS NOT NULL), '{}'::int[])
+                 AS shop_ids
+          FROM users u
+          LEFT JOIN user_shops us ON us.user_id = u.id
+         GROUP BY u.id
+         ORDER BY u.is_active DESC, u.username
+      `,
+      db`
+        SELECT user_id, permission, granted
+          FROM user_permissions
+         ORDER BY user_id, permission
+      `,
+    ]);
+
+    const overridesByUserId = new Map();
+    for (const permRow of permissionRows) {
+      const uid = Number(permRow.user_id);
+      if (!overridesByUserId.has(uid)) overridesByUserId.set(uid, []);
+      overridesByUserId.get(uid).push(permRow);
+    }
 
     // toPublicUser even though the SELECT is already narrow: it is the one shape
     // a user is allowed to leave this backend in, and a column added to the list
     // above by someone in a hurry should not be able to change that.
     res.status(200).json(
-      rows.map((row) => ({
-        ...toPublicUser(row),
-        shop_ids: (row.shop_ids ?? []).map(Number),
-      }))
+      rows.map((row) => {
+        const userOverrides = overridesByUserId.get(Number(row.id)) ?? [];
+        return {
+          ...toPublicUser(row),
+          shop_ids: (row.shop_ids ?? []).map(Number),
+          permissions: resolveEffectivePermissions(row.role, userOverrides),
+          permission_overrides: buildOverrideMap(userOverrides),
+        };
+      })
     );
   } catch (error) {
     console.error("Error listing users", error);
     res.status(500).json({ message: "Internal Server Error" });
   }
 };
+
+export const listUsers = makeListUsers(sql);
 
 // POST /api/admin/users
 export const createUser = async (req, res) => {
@@ -449,6 +474,78 @@ export const setUserShops = async (req, res) => {
     return fail(res, error, "Error assigning shops");
   }
 };
+
+// PUT /api/admin/users/:id/permissions
+export const makeUpdateUserPermissions = (db, writeAudit) => async (req, res) => {
+  try {
+    const id = asId(req.params.id);
+    if (!id) return res.status(400).json({ message: "Invalid user id" });
+
+    const [user] = await db`SELECT * FROM users WHERE id = ${id}`;
+    if (!user) return res.status(404).json({ message: "User not found" });
+
+    if (user.role !== "manager") {
+      return res
+        .status(400)
+        .json({ message: "Only manager accounts support granular permission overrides" });
+    }
+
+    const nextOverrides = parsePermissionOverridesPayload(req.body);
+
+    const beforeRows = await db`
+      SELECT permission, granted
+        FROM user_permissions
+       WHERE user_id = ${id}
+       ORDER BY permission
+    `;
+    const beforeOverrides = buildOverrideMap(beforeRows);
+    const beforeEffective = resolveEffectivePermissions(user.role, beforeRows);
+
+    const overrideEntries = Object.entries(nextOverrides).sort(([a], [b]) => a.localeCompare(b));
+    const nextOverrideRows = overrideEntries.map(([permission, granted]) => ({
+      permission,
+      granted,
+    }));
+    const afterEffective = resolveEffectivePermissions(user.role, nextOverrideRows);
+
+    const [updatedRows] = await db.transaction([
+      db`
+        UPDATE users
+           SET token_version = token_version + 1
+         WHERE id = ${id}
+         RETURNING *
+      `,
+      db`DELETE FROM user_permissions WHERE user_id = ${id}`,
+      ...overrideEntries.map(
+        ([permission, granted]) => db`
+          INSERT INTO user_permissions (user_id, permission, granted, granted_by)
+          VALUES (${id}, ${permission}, ${granted}, ${req.user?.id ?? null})
+        `
+      ),
+      writeAudit(req, {
+        action: ACTIONS.user.permissionsChanged,
+        shop_id: null,
+        entity_type: "user",
+        entity_id: id,
+        entity_label: user.username,
+        changes: {
+          before: { overrides: beforeOverrides, permissions: beforeEffective },
+          after: { overrides: nextOverrides, permissions: afterEffective },
+        },
+      }),
+    ]);
+
+    res.status(200).json({
+      ...toPublicUser(updatedRows[0]),
+      permissions: afterEffective,
+      permission_overrides: nextOverrides,
+    });
+  } catch (error) {
+    return fail(res, error, "Error updating user permissions");
+  }
+};
+
+export const updateUserPermissions = makeUpdateUserPermissions(sql, auditQuery);
 
 // DELETE /api/admin/users/:id
 export const deleteUser = async (req, res) => {

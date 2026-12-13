@@ -27,14 +27,16 @@ import { env } from "../config/env.js";
  *
  * @param {{id: number, username: string, role: string}} user
  * @param {number[]} shopIds
+ * @param {string[] | undefined} permissions
  */
-export const signAccessToken = (user, shopIds = []) =>
+export const signAccessToken = (user, shopIds = [], permissions = undefined) =>
   jwt.sign(
     {
       sub: user.id,
       username: user.username,
       role: user.role,
       shops: shopIds,
+      ...(Array.isArray(permissions) ? { permissions } : {}),
     },
     env.accessSecret,
     { expiresIn: env.accessTokenTtl }

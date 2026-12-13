@@ -8,6 +8,7 @@
 // reach them until their token is refreshed; see utils/tokens.js.
 
 import { verifyAccessToken } from "../utils/tokens.js";
+import { MANAGER_DEFAULT_PERMISSIONS } from "../utils/permissions.js";
 
 /**
  * The strict JWT guard. Verifies the bearer token or answers 401 — no bypass, ever.
@@ -29,6 +30,7 @@ export const requireAuth = (req, res, next) => {
     username: payload.username,
     role: payload.role,
     shops: payload.shops ?? [],
+    ...(Array.isArray(payload.permissions) ? { permissions: payload.permissions } : {}),
   };
 
   next();
@@ -47,3 +49,29 @@ export const requireRole =
     roles.includes(req.user?.role)
       ? next()
       : res.status(403).json({ message: "You do not have access to this action" });
+
+/**
+ * Granular capability gate for shop-scoped delegated manager routes (ADR-003).
+ *
+ * - super_admin: always allowed
+ * - explicit permissions array in JWT: check membership
+ * - legacy pre-v2 manager JWT without permissions claim: fall back to MANAGER_DEFAULT_PERMISSIONS
+ * - everyone else (workers, missing user): 403
+ */
+export const requirePermission = (permission) => (req, res, next) => {
+  if (req.user?.role === "super_admin") {
+    return next();
+  }
+  if (Array.isArray(req.user?.permissions)) {
+    if (req.user.permissions.includes(permission)) {
+      return next();
+    }
+    return res.status(403).json({ message: "You do not have permission for this action" });
+  }
+  if (req.user?.role === "manager" && req.user?.permissions === undefined) {
+    if (MANAGER_DEFAULT_PERMISSIONS.includes(permission)) {
+      return next();
+    }
+  }
+  return res.status(403).json({ message: "You do not have permission for this action" });
+};

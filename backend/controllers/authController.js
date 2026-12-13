@@ -14,6 +14,7 @@ import {
 import { toErrorResponse } from "../utils/saleItems.js";
 import { recordAudit, ACTIONS } from "../utils/audit.js";
 import { toPublicUser } from "../utils/users.js";
+import { loadUserPermissions } from "../utils/permissions.js";
 
 /**
  * One 401 for a wrong password, an unknown username and a deactivated account
@@ -56,10 +57,17 @@ const shopsForUser = async (user) =>
 
 /** The payload half of a successful sign-in, shared by login and refresh. */
 const sessionFor = async (row) => {
-  const shops = await shopsForUser(row);
+  const [shops, permissions] = await Promise.all([
+    shopsForUser(row),
+    loadUserPermissions(sql, row.id, row.role),
+  ]);
   return {
-    accessToken: signAccessToken(row, shops.map((shop) => shop.id)),
-    user: toPublicUser(row),
+    accessToken: signAccessToken(
+      row,
+      shops.map((shop) => shop.id),
+      permissions
+    ),
+    user: { ...toPublicUser(row), permissions },
     shops,
   };
 };
@@ -209,7 +217,12 @@ export async function me(req, res) {
       return res.status(401).json({ message: SESSION_EXPIRED });
     }
 
-    res.status(200).json({ user: toPublicUser(user), shops: await shopsForUser(user) });
+    const [shops, permissions] = await Promise.all([
+      shopsForUser(user),
+      loadUserPermissions(sql, user.id, user.role),
+    ]);
+
+    res.status(200).json({ user: { ...toPublicUser(user), permissions }, shops });
   } catch (error) {
     console.error("Error reading the current user", error);
     res.status(500).json({ message: "Internal Server Error" });

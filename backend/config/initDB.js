@@ -2,6 +2,7 @@ import { sql } from "../config/db.js";
 import { env } from "./env.js";
 import { hashPassword, normalizeUsername } from "../utils/passwords.js";
 import { initV2SoftDeletes } from "./schema/v2SoftDeletes.js";
+import { initV2Permissions } from "./schema/v2Permissions.js";
 
 /**
  * Creates the very first super admin, once, from the environment.
@@ -549,6 +550,7 @@ export async function initDB() {
     `;
 
     await initV2SoftDeletes();
+    await initV2Permissions();
 
     // The bootstrap problem: creating a user requires a super admin, and there
     // is no super admin. This resolves it once, from the environment.

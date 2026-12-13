@@ -65,6 +65,18 @@ describe("utils/tokens access tokens", () => {
     assert.ok(!token.includes("leak"));
     assert.equal(verifyAccessToken(token).password_hash, undefined);
   });
+
+  test("includes permissions when passed as an array and omits when undefined", () => {
+    const withPerms = verifyAccessToken(
+      signAccessToken({ id: 2, username: "mgr", role: "manager" }, [1], ["audit.view", "trash.view"])
+    );
+    assert.deepEqual(withPerms.permissions, ["audit.view", "trash.view"]);
+
+    const withoutPerms = verifyAccessToken(
+      signAccessToken({ id: 2, username: "mgr", role: "manager" }, [1])
+    );
+    assert.equal(withoutPerms.permissions, undefined);
+  });
 });
 
 describe("utils/tokens refresh tokens", () => {
