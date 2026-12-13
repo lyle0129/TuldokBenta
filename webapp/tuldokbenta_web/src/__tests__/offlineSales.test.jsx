@@ -20,6 +20,7 @@
  * queue.
  */
 import React from "react";
+import { MemoryRouter } from "react-router-dom";
 import { render as rtlRender, screen, fireEvent, waitFor, act } from "@testing-library/react";
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import fc from "fast-check";
@@ -27,7 +28,14 @@ import { BleProvider } from "../context/BleContext";
 import OpenSalesOffline from "../pages/OpenSalesOffline";
 
 const render = (ui, options) =>
-  rtlRender(ui, { wrapper: BleProvider, ...options });
+  rtlRender(ui, {
+    wrapper: ({ children }) => (
+      <MemoryRouter>
+        <BleProvider>{children}</BleProvider>
+      </MemoryRouter>
+    ),
+    ...options,
+  });
 import { clearQueryCache } from "../queryClient";
 import { clearSession, setActiveShopId, setSession } from "../utils/session";
 import { resetOfflineMigrationLatch } from "../utils/offlineMigration";
@@ -577,5 +585,102 @@ describe("a reassigned invoice number", () => {
 
     expect(printInvoice).not.toHaveBeenCalled();
     expect(screen.queryByText(/invoice number changed/i)).toBeNull();
+  });
+});
+
+describe("ADR-006 — per-shop offline config & uncached state", () => {
+  it("shows the ADR-006 uncached empty state instead of Spincredible seed data", () => {
+    localStorage.removeItem(offlineCatalogKey(SHOP_A));
+
+    render(<OpenSalesOffline />);
+
+    expect(
+      screen.getByText(/offline catalog has not been synced for this shop yet/i)
+    ).toBeInTheDocument();
+    expect(screen.queryByText(/Full Service/i)).toBeNull();
+    expect(screen.queryByText(/built-in default/i)).toBeNull();
+  });
+
+  it("shows a disabled notice with link to /open-sales when offline_config.enabled is false", () => {
+    catalogFor(SHOP_A, {
+      name: "Branch A",
+      invoice_prefix: "INV-",
+      offline_config: {
+        enabled: false,
+        invoice_prefix_override: null,
+        excluded_item_ids: [],
+        excluded_service_ids: [],
+        pinned_item_ids: [],
+        pinned_service_ids: [],
+      },
+    });
+
+    render(<OpenSalesOffline />);
+
+    expect(
+      screen.getByText(/offline mode is disabled for this shop/i)
+    ).toBeInTheDocument();
+    const link = screen.getByRole("link", { name: /go to open sales/i });
+    expect(link).toHaveAttribute("href", "/open-sales");
+    expect(screen.queryByLabelText(/invoice number/i)).toBeNull();
+  });
+
+  it("uses offline_config.invoice_prefix_override when present", () => {
+    catalogFor(SHOP_A, {
+      name: "Branch A",
+      invoice_prefix: "SPN-",
+      offline_config: {
+        enabled: true,
+        invoice_prefix_override: "OFF-",
+        excluded_item_ids: [],
+        excluded_service_ids: [],
+        pinned_item_ids: [],
+        pinned_service_ids: [],
+      },
+    });
+    localStorage.setItem(offlineNextInvoiceKey(SHOP_A), JSON.stringify(8));
+
+    render(<OpenSalesOffline />);
+
+    expect(screen.getByLabelText(/invoice number/i).value).toBe("OFF-0000008");
+  });
+
+  it("excludes hidden items and floats pinned items to the top", async () => {
+    localStorage.setItem(
+      offlineCatalogKey(SHOP_A),
+      JSON.stringify({
+        inventory: [
+          { id: 1, item_name: "Alpha Detergent", price: 15, stock: 10 },
+          { id: 2, item_name: "Beta Bleach", price: 10, stock: 10 },
+          { id: 3, item_name: "Gamma Fabcon", price: 15, stock: 10 },
+        ],
+        services: [],
+        shop: {
+          name: "Branch A",
+          invoice_prefix: "INV-",
+          offline_config: {
+            enabled: true,
+            invoice_prefix_override: null,
+            excluded_item_ids: [2],
+            excluded_service_ids: [],
+            pinned_item_ids: [3],
+            pinned_service_ids: [],
+          },
+        },
+        syncedAt: "2026-01-01T00:00:00.000Z",
+      })
+    );
+
+    render(<OpenSalesOffline />);
+    await act(async () => {
+      fireEvent.click(screen.getByRole("tab", { name: /^items$/i }));
+    });
+
+    expect(screen.queryByText("Beta Bleach")).toBeNull();
+    const gamma = screen.getByText("Gamma Fabcon");
+    const alpha = screen.getByText("Alpha Detergent");
+    expect(
+      gamma.compareDocumentPosition(alpha) & Node.DOCUMENT_POSITION_FOLLOWING
+    ).toBeTruthy();
   });
 });

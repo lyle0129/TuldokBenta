@@ -39,6 +39,7 @@ export const MAX_LOGO_BYTES = 512 * 1024;
 export const shopColumns = sql.unsafe(`
   id, name, slug, address_line, contact_number, logo_url,
   receipt_footer, receipt_paper_width_mm, invoice_prefix,
+  offline_config,
   is_active, created_at, logo_mime, logo_updated_at,
   (logo_blob IS NOT NULL) AS has_logo
 `);
@@ -47,6 +48,7 @@ export const shopColumns = sql.unsafe(`
 export const shopColumnsWithLogo = sql.unsafe(`
   id, name, slug, address_line, contact_number, logo_url,
   receipt_footer, receipt_paper_width_mm, invoice_prefix,
+  offline_config,
   is_active, created_at, logo_mime, logo_updated_at,
   (logo_blob IS NOT NULL) AS has_logo,
   encode(logo_blob, 'base64') AS logo_b64

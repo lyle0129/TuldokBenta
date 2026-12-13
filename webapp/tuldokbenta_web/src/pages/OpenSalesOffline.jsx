@@ -1,4 +1,5 @@
 import { useState, useEffect, useMemo, useRef } from "react";
+import { Link } from "react-router-dom";
 import { useSaleMutations } from "../hooks/useSales";
 import { useCart } from "../hooks/useCart";
 import { useOfflineCatalog } from "../hooks/useOfflineCatalog";
@@ -25,6 +26,7 @@ import {
   offlineNextInvoiceKey,
 } from "../utils/storage";
 import { ensureLegacyOfflineMigration } from "../utils/offlineMigration";
+import { effectiveOfflinePrefix } from "../utils/offlineConfig";
 import { useActiveShop } from "../hooks/useActiveShop";
 import {
   rowCardClass,
@@ -92,17 +94,16 @@ const OpenSalesOffline = () => {
     inventory,
     services,
     shop,
+    offlineConfig,
     lastSyncedAt,
-    isSeed,
+    isUncached,
     refresh: refreshCatalog,
     isRefreshing,
     error: catalogError,
   } = useOfflineCatalog();
 
-  // This shop's own invoice series, from the cached profile. The constant is the
-  // fallback for a device that has never been online: a receipt numbered from
-  // the default series beats a receipt that cannot be numbered at all.
-  const prefix = shop?.invoice_prefix ?? INVOICE_PREFIX;
+  // Effective prefix: per-shop offline override, then shop's invoice prefix, then default.
+  const prefix = effectiveOfflinePrefix(shop, offlineConfig);
 
   const {
     cart,
@@ -248,6 +249,13 @@ const OpenSalesOffline = () => {
 
   // 💾 Save to localStorage
   const saveOffline = () => {
+    if (offlineConfig.enabled === false) {
+      setStatus({
+        tone: "error",
+        text: "Offline Mode is disabled for this shop.",
+      });
+      return;
+    }
     if (!shopId) {
       setStatus({ tone: "error", text: "Choose a shop before saving a sale." });
       return;
@@ -411,95 +419,124 @@ const OpenSalesOffline = () => {
 
   const visibleSales = useMemo(() => filterSales(sales, query), [sales, query]);
 
+  const offlineDisabled = offlineConfig.enabled === false;
+
   return (
     <div className="max-w-7xl mx-auto mt-6 p-4 sm:p-6 pb-28">
       <h1 className="text-2xl sm:text-3xl font-bold mb-5 text-gray-800 dark:text-gray-100">
         Offline Sales
       </h1>
 
-      {/* Catalog status — what this page is selling from, and how stale it is */}
-      <div className="mb-4 p-4 bg-white dark:bg-gray-800 border border-gray-200 dark:border-gray-700 rounded-lg shadow-sm flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
-        <div className="text-sm">
-          <p className="font-semibold text-gray-700 dark:text-gray-200">
-            Catalog: {inventory.length} items, {services.length} services
-          </p>
-          <p className="text-gray-500 dark:text-gray-400">
-            {lastSyncedAt
-              ? `Last synced: ${formatDateTime(lastSyncedAt)}`
-              : "Never synced — using built-in defaults. Refresh while online to load the real prices."}
-          </p>
-        </div>
-        <button
-          type="button"
-          onClick={refreshCatalog}
-          disabled={isRefreshing}
-          className="px-4 min-h-11 rounded-md bg-blue-600 hover:bg-blue-700 disabled:opacity-60 disabled:cursor-not-allowed text-white text-sm font-medium transition-colors whitespace-nowrap"
-        >
-          {isRefreshing ? "Refreshing…" : "⟳ Refresh catalog"}
-        </button>
-      </div>
-
-      {isSeed && (
-        <div className="mb-4 p-3 rounded-lg border border-orange-300 dark:border-orange-800 bg-orange-50 dark:bg-orange-950 text-sm text-orange-800 dark:text-orange-300">
-          ⚠️ These are built-in default items and prices, not your actual
-          inventory. Connect to the internet and press “Refresh catalog” before
-          taking sales.
-        </div>
-      )}
-
-      {catalogError && (
-        <div
-          role="alert"
-          className="mb-4 p-3 rounded-lg border border-red-300 dark:border-red-800 bg-red-50 dark:bg-red-950 text-sm text-red-700 dark:text-red-300"
-        >
-          {catalogError}
-        </div>
-      )}
-
-      {status && (
+      {offlineDisabled ? (
         <div
           role="status"
-          className={`mb-4 p-3 rounded-lg border text-sm flex items-start justify-between gap-3 ${
-            status.tone === "ok"
-              ? "border-green-300 dark:border-green-800 bg-green-50 dark:bg-green-950 text-green-800 dark:text-green-300"
-              : "border-red-300 dark:border-red-800 bg-red-50 dark:bg-red-950 text-red-700 dark:text-red-300"
-          }`}
+          className="mb-6 p-5 rounded-xl border border-orange-300 dark:border-orange-800 bg-orange-50 dark:bg-orange-950 text-orange-900 dark:text-orange-200 space-y-3"
         >
-          <span>{status.text}</span>
-          <button
-            type="button"
-            onClick={() => setStatus(null)}
-            aria-label="Dismiss message"
-            className="flex-shrink-0 px-1 font-bold"
+          <h2 className="text-lg font-semibold">
+            Offline Mode is disabled for this shop
+          </h2>
+          <p className="text-sm">
+            A manager has disabled offline sales for this shop. Re-enable it in
+            Shop Settings or continue taking sales online.
+          </p>
+          <Link
+            to="/open-sales"
+            className="inline-flex items-center px-4 min-h-11 rounded-md bg-blue-600 hover:bg-blue-700 text-white text-sm font-medium transition-colors"
           >
-            ✕
-          </button>
+            Go to Open Sales
+          </Link>
         </div>
+      ) : (
+        <>
+          {/* Catalog status — what this page is selling from, and how stale it is */}
+          <div className="mb-4 p-4 bg-white dark:bg-gray-800 border border-gray-200 dark:border-gray-700 rounded-lg shadow-sm flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
+            <div className="text-sm">
+              <p className="font-semibold text-gray-700 dark:text-gray-200">
+                Catalog: {inventory.length} items, {services.length} services
+              </p>
+              <p className="text-gray-500 dark:text-gray-400">
+                {lastSyncedAt
+                  ? `Last synced: ${formatDateTime(lastSyncedAt)}`
+                  : "Not yet synced on this device. Connect to the internet and press Refresh catalog."}
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={refreshCatalog}
+              disabled={isRefreshing}
+              className="px-4 min-h-11 rounded-md bg-blue-600 hover:bg-blue-700 disabled:opacity-60 disabled:cursor-not-allowed text-white text-sm font-medium transition-colors whitespace-nowrap"
+            >
+              {isRefreshing ? "Refreshing…" : "⟳ Refresh catalog"}
+            </button>
+          </div>
+
+          {catalogError && (
+            <div
+              role="alert"
+              className="mb-4 p-3 rounded-lg border border-red-300 dark:border-red-800 bg-red-50 dark:bg-red-950 text-sm text-red-700 dark:text-red-300"
+            >
+              {catalogError}
+            </div>
+          )}
+
+          {status && (
+            <div
+              role="status"
+              className={`mb-4 p-3 rounded-lg border text-sm flex items-start justify-between gap-3 ${
+                status.tone === "ok"
+                  ? "border-green-300 dark:border-green-800 bg-green-50 dark:bg-green-950 text-green-800 dark:text-green-300"
+                  : "border-red-300 dark:border-red-800 bg-red-50 dark:bg-red-950 text-red-700 dark:text-red-300"
+              }`}
+            >
+              <span>{status.text}</span>
+              <button
+                type="button"
+                onClick={() => setStatus(null)}
+                aria-label="Dismiss message"
+                className="flex-shrink-0 px-1 font-bold"
+              >
+                ✕
+              </button>
+            </div>
+          )}
+
+          <div className="mb-5 p-4 bg-yellow-50 dark:bg-yellow-900/40 border border-yellow-300 dark:border-yellow-800 rounded-lg shadow-sm flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2">
+            <label
+              htmlFor="offline-invoice"
+              className="font-semibold text-gray-700 dark:text-gray-200"
+            >
+              Invoice Number:
+            </label>
+            <input
+              id="offline-invoice"
+              value={invoiceNumber}
+              onChange={(e) => setInvoiceNumber(e.target.value)}
+              className="border border-gray-300 dark:border-gray-700 rounded-md px-2 min-h-11 text-gray-800 dark:text-gray-100 bg-white dark:bg-gray-800 w-full sm:w-40 text-center font-mono"
+            />
+          </div>
+
+          {isUncached ? (
+            <div
+              role="status"
+              className="mb-6 p-5 rounded-lg border border-orange-300 dark:border-orange-800 bg-orange-50 dark:bg-orange-950 text-sm text-orange-800 dark:text-orange-300"
+            >
+              Offline catalog has not been synced for this shop yet. Connect to
+              the internet and press <strong>Refresh catalog</strong> once to
+              save this shop&apos;s items and prices for offline use.
+            </div>
+          ) : (
+            <CatalogGrid
+              inventory={inventory}
+              services={services}
+              onAddItem={addInventoryToCart}
+              onAddService={addServiceToCart}
+            />
+          )}
+        </>
       )}
 
-      <div className="mb-5 p-4 bg-yellow-50 dark:bg-yellow-900/40 border border-yellow-300 dark:border-yellow-800 rounded-lg shadow-sm flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2">
-        <label
-          htmlFor="offline-invoice"
-          className="font-semibold text-gray-700 dark:text-gray-200"
-        >
-          Invoice Number:
-        </label>
-        <input
-          id="offline-invoice"
-          value={invoiceNumber}
-          onChange={(e) => setInvoiceNumber(e.target.value)}
-          className="border border-gray-300 dark:border-gray-700 rounded-md px-2 min-h-11 text-gray-800 dark:text-gray-100 bg-white dark:bg-gray-800 w-full sm:w-40 text-center font-mono"
-        />
-      </div>
-
-      <CatalogGrid
-        inventory={inventory}
-        services={services}
-        onAddItem={addInventoryToCart}
-        onAddService={addServiceToCart}
-      />
-
       {/* STORED SALES LIST */}
+      {(!offlineDisabled || sales.length > 0) && (
       <div className="mt-10">
         <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 mb-5">
           <h2 className="text-xl sm:text-2xl font-semibold text-gray-800 dark:text-gray-100">
@@ -630,8 +667,9 @@ const OpenSalesOffline = () => {
           </div>
         )}
       </div>
+      )}
 
-      <CartBar cart={cart} onOpen={() => setShowCart(true)} />
+      {!offlineDisabled && <CartBar cart={cart} onOpen={() => setShowCart(true)} />}
 
       <CartModal
         open={showCart}

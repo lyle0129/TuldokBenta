@@ -112,7 +112,8 @@ export const updateShopProfile = async (req, res) => {
                contact_number = ${next.contact_number},
                receipt_footer = ${next.receipt_footer},
                receipt_paper_width_mm = ${next.receipt_paper_width_mm},
-               invoice_prefix = ${next.invoice_prefix}
+               invoice_prefix = ${next.invoice_prefix},
+               offline_config = ${JSON.stringify(next.offline_config)}::jsonb
          WHERE id = ${id}
          RETURNING ${shopColumnsWithLogo}
       `,

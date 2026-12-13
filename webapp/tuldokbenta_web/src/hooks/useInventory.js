@@ -3,6 +3,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { apiRequest } from "../api";
 import { queryKeys, staleTimes } from "../queryClient";
 import { useActiveShopId } from "./useActiveShop";
+import { refreshOfflineCatalog } from "./useOfflineCatalogSync";
 
 /**
  * The inventory list, shared by every page that mounts this hook.
@@ -39,31 +40,37 @@ export const useInventory = () => {
   });
 
   const invalidate = () => queryClient.invalidateQueries({ queryKey: key });
+  const syncOffline = () => {
+    invalidate();
+    void refreshOfflineCatalog(shopId);
+  };
 
   const createMutation = useMutation({
     mutationFn: (item) => apiRequest("/inventory", { method: "POST", body: item }),
-    onSuccess: invalidate,
+    onSuccess: syncOffline,
   });
 
   const updateMutation = useMutation({
     mutationFn: ({ id, updates }) =>
       apiRequest(`/inventory/${id}`, { method: "PUT", body: updates }),
-    onSuccess: invalidate,
+    onSuccess: syncOffline,
   });
 
   const deleteMutation = useMutation({
     mutationFn: (id) => apiRequest(`/inventory/${id}`, { method: "DELETE" }),
-    onSuccess: () =>
-      Promise.all([
+    onSuccess: () => {
+      void refreshOfflineCatalog(shopId);
+      return Promise.all([
         invalidate(),
         queryClient.invalidateQueries({ queryKey: queryKeys.trash(shopId) }),
-      ]),
+      ]);
+    },
   });
 
   const restockMutation = useMutation({
     mutationFn: ({ id, amount }) =>
       apiRequest(`/inventory/${id}/restock`, { method: "POST", body: { amount } }),
-    onSuccess: invalidate,
+    onSuccess: syncOffline,
   });
 
   /**
@@ -93,6 +100,9 @@ export const useInventory = () => {
       if (context?.previous !== undefined) {
         queryClient.setQueryData(key, context.previous);
       }
+    },
+    onSuccess: () => {
+      void refreshOfflineCatalog(shopId);
     },
     onSettled: invalidate,
   });

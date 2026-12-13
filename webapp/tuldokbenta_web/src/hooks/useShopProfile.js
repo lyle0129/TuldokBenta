@@ -3,6 +3,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { apiRequest } from "../api";
 import { queryKeys, staleTimes } from "../queryClient";
 import { useActiveShopId } from "./useActiveShop";
+import { refreshOfflineCatalog } from "./useOfflineCatalogSync";
 
 /**
  * The receipt header this shop prints.
@@ -34,11 +35,15 @@ export const useShopProfile = () => {
   });
 
   const invalidate = () => queryClient.invalidateQueries({ queryKey: key });
+  const syncOffline = () => {
+    invalidate();
+    void refreshOfflineCatalog(shopId);
+  };
 
   const updateMutation = useMutation({
     mutationFn: (updates) =>
       apiRequest("/shop-profile", { method: "PUT", body: updates }),
-    onSuccess: invalidate,
+    onSuccess: syncOffline,
   });
 
   const uploadLogoMutation = useMutation({
@@ -47,12 +52,12 @@ export const useShopProfile = () => {
     // matches on to decide the body is an image at all.
     mutationFn: (file) =>
       apiRequest("/shop-profile/logo", { method: "POST", rawBody: file }),
-    onSuccess: invalidate,
+    onSuccess: syncOffline,
   });
 
   const removeLogoMutation = useMutation({
     mutationFn: () => apiRequest("/shop-profile/logo", { method: "DELETE" }),
-    onSuccess: invalidate,
+    onSuccess: syncOffline,
   });
 
   const mutations = [updateMutation, uploadLogoMutation, removeLogoMutation];

@@ -33,6 +33,7 @@ import {
   readProfile,
   mergeProfile,
   prefixWarning,
+  normalizeOfflineConfig,
 } from "../utils/shopProfile.js";
 
 /**
@@ -113,17 +114,19 @@ export const createShop = async (req, res) => {
       receipt_footer: profile.receipt_footer ?? "Thank you for your purchase!",
       receipt_paper_width_mm: profile.receipt_paper_width_mm ?? 58,
       invoice_prefix: profile.invoice_prefix ?? "INV-",
+      offline_config: profile.offline_config ?? normalizeOfflineConfig(null),
     };
 
     const [rows] = await sql.transaction([
       sql`
         INSERT INTO shops (
           id, name, slug, address_line, contact_number, logo_url,
-          receipt_footer, receipt_paper_width_mm, invoice_prefix
+          receipt_footer, receipt_paper_width_mm, invoice_prefix, offline_config
         ) VALUES (
           ${created.id}, ${created.name}, ${created.slug}, ${created.address_line},
           ${created.contact_number}, ${created.logo_url}, ${created.receipt_footer},
-          ${created.receipt_paper_width_mm}, ${created.invoice_prefix}
+          ${created.receipt_paper_width_mm}, ${created.invoice_prefix},
+          ${JSON.stringify(created.offline_config)}::jsonb
         )
         RETURNING ${shopColumns}
       `,
@@ -197,7 +200,8 @@ export const updateShop = async (req, res) => {
                logo_url = ${next.logo_url},
                receipt_footer = ${next.receipt_footer},
                receipt_paper_width_mm = ${next.receipt_paper_width_mm},
-               invoice_prefix = ${next.invoice_prefix}
+               invoice_prefix = ${next.invoice_prefix},
+               offline_config = ${JSON.stringify(next.offline_config)}::jsonb
          WHERE id = ${id}
          RETURNING ${shopColumns}
       `,

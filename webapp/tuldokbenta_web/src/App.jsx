@@ -28,6 +28,7 @@ import { accessForPath } from "./components/shared/navItems";
 import Footer from "./components/shared/Footer";
 import OpenSalesOffline from "./pages/OpenSalesOffline";
 import { BleProvider } from "./context/BleContext";
+import { useOfflineCatalogSync } from "./hooks/useOfflineCatalogSync";
 
 /**
  * The nav shell every signed-in page renders inside.
@@ -39,14 +40,17 @@ import { BleProvider } from "./context/BleContext";
  * BleProvider lives here so a paired thermal printer stays connected while the
  * cashier moves between Open Sales, Closed Sales, and Offline Sales.
  */
-const AppShell = () => (
-  <BleProvider>
-    <Navbar />
-    <main className="px-4 sm:px-6 md:px-8 py-4 sm:py-6">
-      <Outlet />
-    </main>
-  </BleProvider>
-);
+const AppShell = () => {
+  useOfflineCatalogSync();
+  return (
+    <BleProvider>
+      <Navbar />
+      <main className="px-4 sm:px-6 md:px-8 py-4 sm:py-6">
+        <Outlet />
+      </main>
+    </BleProvider>
+  );
+};
 
 /**
  * One guarded page.

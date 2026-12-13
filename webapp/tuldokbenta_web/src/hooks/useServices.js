@@ -3,6 +3,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { apiRequest } from "../api";
 import { queryKeys, staleTimes } from "../queryClient";
 import { useActiveShopId } from "./useActiveShop";
+import { refreshOfflineCatalog } from "./useOfflineCatalogSync";
 
 /**
  * The service list, shared by every page that mounts this hook.
@@ -30,26 +31,32 @@ export const useServices = () => {
   });
 
   const invalidate = () => queryClient.invalidateQueries({ queryKey: key });
+  const syncOffline = () => {
+    invalidate();
+    void refreshOfflineCatalog(shopId);
+  };
 
   const createMutation = useMutation({
     mutationFn: (service) =>
       apiRequest("/services", { method: "POST", body: service }),
-    onSuccess: invalidate,
+    onSuccess: syncOffline,
   });
 
   const updateMutation = useMutation({
     mutationFn: ({ id, updates }) =>
       apiRequest(`/services/${id}`, { method: "PUT", body: updates }),
-    onSuccess: invalidate,
+    onSuccess: syncOffline,
   });
 
   const deleteMutation = useMutation({
     mutationFn: (id) => apiRequest(`/services/${id}`, { method: "DELETE" }),
-    onSuccess: () =>
-      Promise.all([
+    onSuccess: () => {
+      void refreshOfflineCatalog(shopId);
+      return Promise.all([
         invalidate(),
         queryClient.invalidateQueries({ queryKey: queryKeys.trash(shopId) }),
-      ]),
+      ]);
+    },
   });
 
   /**
@@ -79,6 +86,9 @@ export const useServices = () => {
       if (context?.previous !== undefined) {
         queryClient.setQueryData(key, context.previous);
       }
+    },
+    onSuccess: () => {
+      void refreshOfflineCatalog(shopId);
     },
     onSettled: invalidate,
   });
