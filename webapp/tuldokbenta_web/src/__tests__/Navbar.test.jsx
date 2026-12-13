@@ -99,6 +99,12 @@ describe("sections follow the role", () => {
     expect(screen.queryByRole("button", { name: /Manage/ })).toBeNull();
     expect(screen.queryByRole("link", { name: "Reporting" })).toBeNull();
     expect(screen.queryByRole("button", { name: /Admin/ })).toBeNull();
+
+    fireEvent.click(screen.getByRole("button", { name: /Sales/ }));
+    const salesMenu = screen.getByRole("menu", { name: "Sales" });
+    expect(
+      within(salesMenu).getByRole("menuitem", { name: "Daily Overview" })
+    ).toHaveAttribute("href", "/daily-overview");
   });
 
   it("gives a manager everything but the console", () => {
@@ -201,6 +207,7 @@ describe("desktop grouping", () => {
       "Open Sales",
       "Offline Sales",
       "Closed Sales",
+      "Daily Overview",
     ]);
 
     fireEvent.keyDown(document, { key: "Escape" });

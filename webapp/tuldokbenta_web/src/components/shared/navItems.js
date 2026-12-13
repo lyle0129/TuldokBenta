@@ -2,6 +2,7 @@
 import {
   BarChart3,
   CheckCircle2,
+  ClipboardCheck,
   CreditCard,
   Package,
   Receipt,
@@ -52,6 +53,12 @@ export const NAV_GROUPS = [
       { to: "/open-sales", label: "Open Sales", icon: ShoppingCart },
       { to: "/open-sales-offline", label: "Offline Sales", icon: WifiOff },
       { to: "/closed-sales", label: "Closed Sales", icon: CheckCircle2 },
+      {
+        to: "/daily-overview",
+        label: "Daily Overview",
+        icon: ClipboardCheck,
+        roles: ALL,
+      },
     ],
   },
   {

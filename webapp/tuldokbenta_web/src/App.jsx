@@ -12,6 +12,7 @@ import PaymentMethods from "./pages/PaymentMethods";
 import ShopSettings from "./pages/ShopSettings";
 import OpenSales from "./pages/OpenSales";
 import ClosedSales from "./pages/ClosedSales";
+import DailyOverview from "./pages/DailyOverview";
 import Reporting from "./pages/Reporting";
 import Trash from "./pages/Trash";
 import ShopAudit from "./pages/ShopAudit";
@@ -86,6 +87,7 @@ function App() {
             {guarded("/open-sales", <OpenSales />)}
             {guarded("/open-sales-offline", <OpenSalesOffline />)}
             {guarded("/closed-sales", <ClosedSales />)}
+            {guarded("/daily-overview", <DailyOverview />)}
             {guarded("/inventory", <Inventory />)}
             {guarded("/services", <Services />)}
             {guarded("/payment-methods", <PaymentMethods />)}
