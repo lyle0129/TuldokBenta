@@ -2,6 +2,7 @@
 import { Navigate, useLocation } from "react-router-dom";
 import { useAuth } from "../../hooks/useAuth";
 import { useActiveShop } from "../../hooks/useActiveShop";
+import { canAccessItem } from "./navItems";
 
 /** Where anyone who may not be here ends up. Every role can use the till. */
 const TILL_ROUTE = "/open-sales";
@@ -27,9 +28,9 @@ const TILL_ROUTE = "/open-sales";
  *   4. Wrong role → the till, not an error page. A worker following a bookmark
  *      to /inventory should land somewhere they can work.
  *
- * @param {{ roles: string[], children: React.ReactNode }} props
+ * @param {{ roles: string[], permission?: string|null, children: React.ReactNode }} props
  */
-const RequireRole = ({ roles, children }) => {
+const RequireRole = ({ roles, permission = null, children }) => {
   const session = useAuth();
   const location = useLocation();
   // Resolves to null for a stored shop that is no longer assigned, and
@@ -49,7 +50,7 @@ const RequireRole = ({ roles, children }) => {
     return <Navigate to="/select-shop" replace />;
   }
 
-  if (!roles.includes(session.user?.role)) {
+  if (!canAccessItem(session.user, { roles, permission })) {
     return <Navigate to={TILL_ROUTE} replace />;
   }
 

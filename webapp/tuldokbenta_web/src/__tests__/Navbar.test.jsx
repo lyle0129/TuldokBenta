@@ -30,11 +30,18 @@ import { clearQueryCache } from "../queryClient";
 vi.mock("../api", () => ({ apiRequest: vi.fn(() => Promise.resolve({})) }));
 import { apiRequest } from "../api";
 
-const signIn = (role = ROLES.MANAGER, full_name = "Ada Reyes") =>
+const signIn = (role = ROLES.MANAGER, full_name = "Ada Reyes", permissions = undefined) =>
   setSession({
     accessToken: "access",
     refreshToken: "refresh",
-    user: { id: 1, username: "ada", full_name, role, must_change_password: false },
+    user: {
+      id: 1,
+      username: "ada",
+      full_name,
+      role,
+      must_change_password: false,
+      ...(permissions !== undefined ? { permissions } : {}),
+    },
     shops: [{ id: 1, name: "Spincredible", slug: "spincredible" }],
   });
 
@@ -160,6 +167,26 @@ describe("desktop grouping", () => {
       "href",
       "/trash"
     );
+    expect(within(menu).queryByRole("menuitem", { name: "Audit Log" })).toBeNull();
+    expect(within(menu).queryByRole("menuitem", { name: "Workers & Team" })).toBeNull();
+  });
+
+  it("shows Audit Log and Workers & Team in Manage only when those permissions are granted", () => {
+    signIn(ROLES.MANAGER, "Ada Reyes", ["audit.view", "workers.manage"]);
+    renderAt();
+
+    fireEvent.click(screen.getByRole("button", { name: /Manage/ }));
+    const menu = screen.getByRole("menu", { name: "Manage" });
+    expect(within(menu).getByRole("menuitem", { name: "Audit Log" })).toHaveAttribute(
+      "href",
+      "/audit"
+    );
+    expect(within(menu).getByRole("menuitem", { name: "Workers & Team" })).toHaveAttribute(
+      "href",
+      "/team"
+    );
+    // trash.view was not in the explicit permissions array, so Recently Deleted is hidden.
+    expect(within(menu).queryByRole("menuitem", { name: "Recently Deleted" })).toBeNull();
   });
 
   it("opens a menu listing that group's pages and closes on Escape", () => {

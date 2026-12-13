@@ -14,6 +14,7 @@ import AddUserModal from "../components/admin/AddUserModal";
 import EditUserModal from "../components/admin/EditUserModal";
 import AssignShopsModal from "../components/admin/AssignShopsModal";
 import ResetPasswordModal from "../components/admin/ResetPasswordModal";
+import UserPermissionsModal from "../components/admin/UserPermissionsModal";
 import { alertClass } from "../components/shared/fieldStyles";
 import { sortRows, pageSlice } from "../utils/sortRows";
 
@@ -72,6 +73,7 @@ const AdminUsers = () => {
     setUserShops,
     resetPassword,
     deleteUser,
+    updateUserPermissions,
   } = useAdminUsers();
   const { shops } = useAdminShops();
 
@@ -84,6 +86,7 @@ const AdminUsers = () => {
   const [isAdding, setIsAdding] = useState(false);
   const [editingUser, setEditingUser] = useState(null);
   const [assigningUser, setAssigningUser] = useState(null);
+  const [permissionsUser, setPermissionsUser] = useState(null);
   const [resettingUser, setResettingUser] = useState(null);
   const [togglingUser, setTogglingUser] = useState(null);
   const [deletingUser, setDeletingUser] = useState(null);
@@ -132,6 +135,10 @@ const AdminUsers = () => {
     if (await setUserShops(id, shopIds)) setAssigningUser(null);
   };
 
+  const handlePermissionsSave = async (id, permissions) => {
+    if (await updateUserPermissions(id, permissions)) setPermissionsUser(null);
+  };
+
   const handleResetSave = (id, password) => resetPassword(id, password);
 
   // The confirm dialogs have nowhere to render an error, so a refusal surfaces
@@ -158,6 +165,7 @@ const AdminUsers = () => {
     isAdding ||
     editingUser !== null ||
     assigningUser !== null ||
+    permissionsUser !== null ||
     resettingUser !== null;
 
   return (
@@ -251,6 +259,7 @@ const AdminUsers = () => {
               currentUserId={session?.user?.id ?? null}
               onEdit={openModal(setEditingUser)}
               onAssignShops={openModal(setAssigningUser)}
+              onPermissions={openModal(setPermissionsUser)}
               onResetPassword={openModal(setResettingUser)}
               onToggleActive={openModal(setTogglingUser)}
               onDelete={openModal(setDeletingUser)}
@@ -297,6 +306,14 @@ const AdminUsers = () => {
         shops={shops}
         onClose={() => setAssigningUser(null)}
         onSubmit={handleAssignSave}
+        isSubmitting={isMutating}
+        errorMessage={mutationError}
+      />
+
+      <UserPermissionsModal
+        user={permissionsUser}
+        onClose={() => setPermissionsUser(null)}
+        onSubmit={handlePermissionsSave}
         isSubmitting={isMutating}
         errorMessage={mutationError}
       />

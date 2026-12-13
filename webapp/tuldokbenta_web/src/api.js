@@ -303,3 +303,49 @@ export const restoreTrashItem = (entityType, id) =>
     `/trash/${encodeURIComponent(entityType)}/${encodeURIComponent(id)}/restore`,
     { method: "POST" }
   );
+
+/**
+ * Updates a manager's granular permission overrides (super_admin only).
+ *
+ * @param {number|string} userId
+ * @param {Record<string, boolean>} permissions
+ */
+export const updateUserPermissions = (userId, permissions) =>
+  apiRequest(`/admin/users/${encodeURIComponent(userId)}/permissions`, {
+    method: "PUT",
+    body: { permissions },
+  });
+
+/** Lists workers assigned to the active shop (`workers.manage` permission). */
+export const getTeamWorkers = ({ signal } = {}) =>
+  apiRequest("/team/workers", { signal });
+
+/** Creates a worker account assigned to the active shop. */
+export const createTeamWorker = (worker) =>
+  apiRequest("/team/workers", { method: "POST", body: worker });
+
+/** Updates a worker's editable fields (e.g. `full_name`) in the active shop. */
+export const updateTeamWorker = (id, updates) =>
+  apiRequest(`/team/workers/${encodeURIComponent(id)}`, {
+    method: "PUT",
+    body: updates,
+  });
+
+/** Deactivates a worker account in the active shop. */
+export const deactivateTeamWorker = (id) =>
+  apiRequest(`/team/workers/${encodeURIComponent(id)}/deactivate`, {
+    method: "POST",
+  });
+
+/** Reactivates a worker account in the active shop. */
+export const reactivateTeamWorker = (id) =>
+  apiRequest(`/team/workers/${encodeURIComponent(id)}/reactivate`, {
+    method: "POST",
+  });
+
+/** Resets a worker's password in the active shop. */
+export const resetTeamWorkerPassword = (id, password) =>
+  apiRequest(`/team/workers/${encodeURIComponent(id)}/reset-password`, {
+    method: "POST",
+    body: { password },
+  });

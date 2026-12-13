@@ -2,6 +2,7 @@ import React, { useEffect, useState } from "react";
 import { RotateCcw, Trash2 } from "lucide-react";
 import { useTrash } from "../hooks/useTrash";
 import { useAuth } from "../hooks/useAuth";
+import { PERMISSIONS, hasPermission } from "../utils/permissions";
 import Modal from "../components/shared/Modal";
 import { formatDateTime } from "../utils/format";
 import {
@@ -85,9 +86,7 @@ const Trash = () => {
   const [feedback, setFeedback] = useState(null);
 
   const session = useAuth();
-  const role = session?.user?.role;
-  // Phase 1 gates restore to manager+; Chunk 07 will refine this with trash.restore.
-  const canRestore = role === "manager" || role === "super_admin";
+  const canRestore = hasPermission(session?.user, PERMISSIONS.TRASH_RESTORE);
 
   const { items, total, hasMore, isLoading, isFetching, error, restoreItem, isRestoring } =
     useTrash({ type, limit: PAGE_SIZE, offset });
@@ -152,6 +151,11 @@ const Trash = () => {
           <p className="text-sm text-gray-600 dark:text-gray-400 mt-1">
             Review soft-deleted sales, inventory, services, and payment methods for this shop and restore mistakes safely.
           </p>
+          {!canRestore && (
+            <p className="text-xs text-gray-500 dark:text-gray-400 mt-1">
+              Read-only view — restore permission is required to recover deleted items.
+            </p>
+          )}
         </div>
         {isFetching && !isLoading && (
           <span className="text-xs text-gray-500 dark:text-gray-400">

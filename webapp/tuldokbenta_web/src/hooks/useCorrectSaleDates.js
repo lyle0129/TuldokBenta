@@ -10,6 +10,8 @@
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { apiRequest } from "../api";
 import { queryKeys } from "../queryClient";
+import { getSession } from "../utils/session";
+import { useActiveShopId } from "./useActiveShop";
 
 /**
  * A `datetime-local` value ("2026-08-24T14:30") as the API wants it.
@@ -49,6 +51,7 @@ export const toInputValue = (value) => {
 
 export const useCorrectSaleDates = () => {
   const queryClient = useQueryClient();
+  const activeShopId = useActiveShopId();
 
   const mutation = useMutation({
     /**
@@ -58,18 +61,20 @@ export const useCorrectSaleDates = () => {
      *   entirely: planDateCorrection refuses the key outright, because
      *   open_sales.paid_at is NULL for every legitimately open row.
      */
-    mutationFn: ({ table, sale, patch }) =>
-      apiRequest(`/admin/sales/${table}/${sale.id}/dates`, {
+    mutationFn: ({ table, sale, patch }) => {
+      const isSuperAdmin = getSession()?.user?.role === "super_admin";
+      const path = isSuperAdmin
+        ? `/admin/sales/${table}/${sale.id}/dates`
+        : `/sales/${table}/${sale.id}/dates`;
+      return apiRequest(path, {
         method: "PATCH",
         body: patch,
-      }),
+      });
+    },
     onSuccess: (_data, { sale }) => {
-      // The SALE's shop, not the active one. This surface reaches every shop —
-      // the admin routes take their subject as a parameter and mount no
-      // resolveShop — so a correction made while Shop 1 is selected can easily
-      // belong to Shop 2, and invalidating the active shop's keys would leave
-      // the corrected row stale in the only cache that holds it.
-      const shopId = sale?.shop_id;
+      // Prefer the sale's own shop (a super admin can act across shops on
+      // /admin/*), falling back to the active shop for shop-scoped requests.
+      const shopId = sale?.shop_id ?? activeShopId;
       if (!shopId) return;
 
       return Promise.all([

@@ -13,6 +13,7 @@ import {
   WifiOff,
   Wrench,
 } from "lucide-react";
+import { PERMISSIONS, hasPermission } from "../../utils/permissions";
 
 /** The three roles, matching the CHECK on `users.role` and the token's claim. */
 export const ROLES = {
@@ -66,7 +67,26 @@ export const NAV_GROUPS = [
       // super-admin-only: it is the one receipt surface a manager can reach
       // without one.
       { to: "/shop-settings", label: "Receipt Settings", icon: Receipt },
-      { to: "/trash", label: "Recently Deleted", icon: Trash2 },
+      {
+        to: "/team",
+        label: "Workers & Team",
+        icon: Users,
+        roles: MANAGERS,
+        permission: PERMISSIONS.WORKERS_MANAGE,
+      },
+      {
+        to: "/trash",
+        label: "Recently Deleted",
+        icon: Trash2,
+        permission: PERMISSIONS.TRASH_VIEW,
+      },
+      {
+        to: "/audit",
+        label: "Audit Log",
+        icon: ScrollText,
+        roles: MANAGERS,
+        permission: PERMISSIONS.AUDIT_VIEW,
+      },
     ],
   },
   {
@@ -101,19 +121,69 @@ export const NAV_GROUPS = [
   },
 ];
 
-/** The groups a given role may see. A signed-out caller passes null and sees none. */
-export const visibleGroups = (role) =>
-  NAV_GROUPS.filter((group) => group.roles.includes(role));
+const toUserLike = (userOrRole) => {
+  if (!userOrRole) return null;
+  if (typeof userOrRole === "string") return { role: userOrRole };
+  return userOrRole;
+};
 
 /**
- * The roles permitted to reach a path, for App.jsx's route guards.
+ * Whether a user (or role string) may access a nav item or route descriptor.
+ *
+ * Checks both `item.roles` (if provided) and `item.permission` (if provided).
+ */
+export const canAccessItem = (userOrRole, item) => {
+  const user = toUserLike(userOrRole);
+  if (!user || !user.role || !item) return false;
+  if (Array.isArray(item.roles) && !item.roles.includes(user.role)) return false;
+  if (item.permission && !hasPermission(user, item.permission)) return false;
+  return true;
+};
+
+/**
+ * The groups and items a given user (or role string) may see.
+ * Filters individual items by `canAccessItem` and drops empty groups.
+ */
+export const visibleGroups = (userOrRole) => {
+  const user = toUserLike(userOrRole);
+  if (!user || !user.role) return [];
+
+  return NAV_GROUPS.filter((group) => group.roles.includes(user.role))
+    .map((group) => ({
+      ...group,
+      items: group.items.filter((item) =>
+        canAccessItem(user, { ...item, roles: item.roles ?? group.roles })
+      ),
+    }))
+    .filter((group) => group.items.length > 0);
+};
+
+/**
+ * Returns `{ roles, permission }` required to reach `path` for App.jsx's route guards.
+ *
+ * Returns `{ roles: [], permission: null }` for an unknown path so routes fail closed.
+ */
+export const accessForPath = (path) => {
+  for (const group of NAV_GROUPS) {
+    const item = group.items.find((entry) => entry.to === path);
+    if (item) {
+      return {
+        roles: item.roles ?? group.roles,
+        permission: item.permission ?? null,
+      };
+    }
+  }
+  return { roles: [], permission: null };
+};
+
+/**
+ * The roles permitted to reach a path, for App.jsx's route guards and tests.
  *
  * Returns `[]` for a path no group owns, which denies everyone rather than
  * admitting everyone — a route added to App.jsx and forgotten here fails closed
  * and is noticed immediately.
  */
-export const rolesForPath = (path) =>
-  NAV_GROUPS.find((group) => group.items.some((item) => item.to === path))?.roles ?? [];
+export const rolesForPath = (path) => accessForPath(path).roles;
 
 /** Icon-and-label row, shared by the desktop dropdowns and the mobile drawer. */
 export const navRowClass = (isActive) =>

@@ -14,12 +14,20 @@ import { MemoryRouter, Route, Routes } from "react-router-dom";
 import * as fc from "fast-check";
 
 import RequireRole from "../components/shared/RequireRole";
-import { NAV_GROUPS, ROLES, rolesForPath, visibleGroups } from "../components/shared/navItems";
+import {
+  NAV_GROUPS,
+  ROLES,
+  accessForPath,
+  canAccessItem,
+  rolesForPath,
+  visibleGroups,
+} from "../components/shared/navItems";
+import { PERMISSIONS } from "../utils/permissions";
 import { clearSession, setSession } from "../utils/session";
 
 const ALL_ROLES = [ROLES.WORKER, ROLES.MANAGER, ROLES.SUPER_ADMIN];
 
-const sessionFor = (role, mustChange = false) => ({
+const sessionFor = (role, mustChange = false, permissions = undefined) => ({
   accessToken: "access",
   refreshToken: "refresh",
   user: {
@@ -28,6 +36,7 @@ const sessionFor = (role, mustChange = false) => ({
     full_name: "Tester",
     role,
     must_change_password: mustChange,
+    ...(permissions !== undefined ? { permissions } : {}),
   },
   shops: [{ id: 1, name: "Spincredible", slug: "spincredible" }],
 });
@@ -39,7 +48,7 @@ const sessionFor = (role, mustChange = false) => ({
  * "bounced to login" from "bounced to the till" — the difference between not
  * being signed in and being the wrong role, which the guard must not conflate.
  */
-const landingFor = (roles, session, at = "/secret") => {
+const landingFor = (roles, session, at = "/secret", permission = null) => {
   if (session) setSession(session);
   else clearSession();
 
@@ -49,7 +58,7 @@ const landingFor = (roles, session, at = "/secret") => {
         <Route
           path={at}
           element={
-            <RequireRole roles={roles}>
+            <RequireRole roles={roles} permission={permission}>
               <div data-testid="landed">content</div>
             </RequireRole>
           }
@@ -194,5 +203,80 @@ describe("P3 — must_change_password outranks the role check", () => {
 
   it("still sends a signed-out visitor to login, not to change-password", () => {
     expect(landingFor(ALL_ROLES, null)).toBe("login");
+  });
+});
+
+// ---------------------------------------------------------------------------
+// P4 — granular permission checks in RequireRole, accessForPath, and navItems
+// ---------------------------------------------------------------------------
+describe("P4 — granular permission enforcement", () => {
+  it("accessForPath returns both roles and permission and fails closed on unknown paths", () => {
+    expect(accessForPath("/audit")).toEqual({
+      roles: [ROLES.MANAGER, ROLES.SUPER_ADMIN],
+      permission: PERMISSIONS.AUDIT_VIEW,
+    });
+    expect(accessForPath("/trash")).toEqual({
+      roles: [ROLES.MANAGER, ROLES.SUPER_ADMIN],
+      permission: PERMISSIONS.TRASH_VIEW,
+    });
+    expect(accessForPath("/team")).toEqual({
+      roles: [ROLES.MANAGER, ROLES.SUPER_ADMIN],
+      permission: PERMISSIONS.WORKERS_MANAGE,
+    });
+    expect(accessForPath("/unknown-route")).toEqual({ roles: [], permission: null });
+  });
+
+  it("blocks a manager lacking the required permission and admits one granted it", () => {
+    const { roles, permission } = accessForPath("/audit");
+
+    expect(
+      landingFor(roles, sessionFor(ROLES.MANAGER, false, [PERMISSIONS.TRASH_VIEW]), "/audit", permission)
+    ).toBe("till");
+
+    expect(
+      landingFor(roles, sessionFor(ROLES.MANAGER, false, [PERMISSIONS.AUDIT_VIEW]), "/audit", permission)
+    ).toBe("content");
+
+    expect(
+      landingFor(roles, sessionFor(ROLES.SUPER_ADMIN, false, []), "/audit", permission)
+    ).toBe("content");
+
+    expect(
+      landingFor(roles, sessionFor(ROLES.WORKER, false, [PERMISSIONS.AUDIT_VIEW]), "/audit", permission)
+    ).toBe("till");
+  });
+
+  it("falls back to manager defaults when user.permissions is undefined", () => {
+    const trash = accessForPath("/trash");
+    const audit = accessForPath("/audit");
+
+    expect(
+      landingFor(trash.roles, sessionFor(ROLES.MANAGER, false, undefined), "/trash", trash.permission)
+    ).toBe("content");
+    expect(
+      landingFor(audit.roles, sessionFor(ROLES.MANAGER, false, undefined), "/audit", audit.permission)
+    ).toBe("till");
+  });
+
+  it("canAccessItem filters items and visibleGroups omits groups whose items are all hidden", () => {
+    const managerNoPerms = { role: ROLES.MANAGER, permissions: [] };
+    const manageItems = visibleGroups(managerNoPerms)
+      .find((g) => g.id === "manage")
+      .items.map((i) => i.to);
+
+    expect(manageItems).not.toContain("/trash");
+    expect(manageItems).not.toContain("/audit");
+    expect(manageItems).not.toContain("/team");
+    expect(manageItems).toContain("/inventory");
+
+    expect(
+      canAccessItem(managerNoPerms, { roles: [ROLES.MANAGER], permission: PERMISSIONS.AUDIT_VIEW })
+    ).toBe(false);
+    expect(
+      canAccessItem(
+        { role: ROLES.MANAGER, permissions: [PERMISSIONS.AUDIT_VIEW] },
+        { roles: [ROLES.MANAGER], permission: PERMISSIONS.AUDIT_VIEW }
+      )
+    ).toBe(true);
   });
 });

@@ -45,6 +45,8 @@ const applyAll = (shop, day, from, to) => [
   ["closedSalesWindow", queryKeys.closedSalesWindow(shop, from, to)],
   ["trash", queryKeys.trash(shop)],
   ["trashList", queryKeys.trashList(shop, "all", 50, 0)],
+  ["shopAuditLog", queryKeys.shopAuditLog(shop, { from, to })],
+  ["teamWorkers", queryKeys.teamWorkers(shop)],
 ];
 
 /**

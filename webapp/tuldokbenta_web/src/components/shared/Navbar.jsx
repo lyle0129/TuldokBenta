@@ -24,7 +24,7 @@ const Navbar = () => {
   const [printerOpen, setPrinterOpen] = useState(false);
 
   const user = session?.user ?? null;
-  const groups = visibleGroups(user?.role ?? null);
+  const groups = visibleGroups(user);
 
   const handleLogout = async () => {
     try {

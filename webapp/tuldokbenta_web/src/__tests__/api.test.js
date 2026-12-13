@@ -670,3 +670,58 @@ describe('apiRequest — silent refresh', () => {
     await expect(apiRequest('/inventory')).rejects.not.toBeInstanceOf(ApiError)
   })
 })
+
+describe('v2 permissions & team workers API helpers', () => {
+  beforeEach(() => {
+    localStorage.clear()
+    clearSession()
+    vi.clearAllMocks()
+    vi.stubGlobal('location', { ...window.location, assign: vi.fn() })
+  })
+
+  afterEach(() => {
+    vi.unstubAllGlobals()
+    clearSession()
+    localStorage.clear()
+  })
+
+  it('updateUserPermissions calls PUT /admin/users/:id/permissions without X-Shop-Id', async () => {
+    const mod = await import('../api.js')
+    setSession({ ...SESSION, user: { ...SESSION.user, role: 'super_admin' } })
+    setActiveShopId(3)
+    const fetchMock = mockFetchByPath(() => Promise.resolve(jsonResponse(200, { ok: true })))
+
+    await mod.updateUserPermissions(7, { 'audit.view': true, 'trash.restore': false })
+
+    const [url, options] = fetchMock.mock.calls[0]
+    expect(url).toMatch(/\/admin\/users\/7\/permissions$/)
+    expect(options.method).toBe('PUT')
+    expect(JSON.parse(options.body)).toEqual({
+      permissions: { 'audit.view': true, 'trash.restore': false },
+    })
+    expect(options.headers['X-Shop-Id']).toBeUndefined()
+  })
+
+  it('team worker helpers hit /team/workers* with X-Shop-Id', async () => {
+    const mod = await import('../api.js')
+    setSession(SESSION)
+    setActiveShopId(4)
+    const fetchMock = mockFetchByPath(() => Promise.resolve(jsonResponse(200, [])))
+
+    await mod.getTeamWorkers()
+    await mod.createTeamWorker({ username: 'w1', full_name: 'W1', password: 'password1' })
+    await mod.updateTeamWorker(12, { full_name: 'W1 Updated' })
+    await mod.deactivateTeamWorker(12)
+    await mod.reactivateTeamWorker(12)
+    await mod.resetTeamWorkerPassword(12, 'newpass123')
+
+    expect(fetchMock.mock.calls.map(([u, o]) => [String(u).split('/api')[1], o.method, o.headers['X-Shop-Id']])).toEqual([
+      ['/team/workers', 'GET', '4'],
+      ['/team/workers', 'POST', '4'],
+      ['/team/workers/12', 'PUT', '4'],
+      ['/team/workers/12/deactivate', 'POST', '4'],
+      ['/team/workers/12/reactivate', 'POST', '4'],
+      ['/team/workers/12/reset-password', 'POST', '4'],
+    ])
+  })
+})

@@ -10,7 +10,7 @@
 // of those rules changes.
 
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { apiRequest } from "../api";
+import { apiRequest, updateUserPermissions as putUserPermissions } from "../api";
 import { queryKeys } from "../queryClient";
 
 /**
@@ -93,6 +93,11 @@ export const useAdminUsers = () => {
     onSuccess: invalidate,
   });
 
+  const permissionsMutation = useMutation({
+    mutationFn: ({ id, permissions }) => putUserPermissions(id, permissions),
+    onSuccess: invalidate,
+  });
+
   const mutations = [
     createMutation,
     updateMutation,
@@ -100,6 +105,7 @@ export const useAdminUsers = () => {
     shopsMutation,
     passwordMutation,
     deleteMutation,
+    permissionsMutation,
   ];
 
   const resetErrors = () => mutations.forEach((m) => m.reset());
@@ -133,5 +139,11 @@ export const useAdminUsers = () => {
     resetPassword: (id, password) =>
       run(passwordMutation, { id, password }, "Error resetting password:"),
     deleteUser: (id) => run(deleteMutation, id, "Error deleting user:"),
+    updateUserPermissions: (id, permissions) =>
+      run(
+        permissionsMutation,
+        { id, permissions },
+        "Error updating user permissions:"
+      ),
   };
 };

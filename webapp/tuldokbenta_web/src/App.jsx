@@ -14,6 +14,8 @@ import OpenSales from "./pages/OpenSales";
 import ClosedSales from "./pages/ClosedSales";
 import Reporting from "./pages/Reporting";
 import Trash from "./pages/Trash";
+import ShopAudit from "./pages/ShopAudit";
+import TeamWorkers from "./pages/TeamWorkers";
 import Login from "./pages/Login";
 import ChangePassword from "./pages/ChangePassword";
 import SelectShop from "./pages/SelectShop";
@@ -21,7 +23,7 @@ import AdminShops from "./pages/AdminShops";
 import AdminUsers from "./pages/AdminUsers";
 import AdminAudit from "./pages/AdminAudit";
 import RequireRole from "./components/shared/RequireRole";
-import { rolesForPath } from "./components/shared/navItems";
+import { accessForPath } from "./components/shared/navItems";
 import Footer from "./components/shared/Footer";
 import OpenSalesOffline from "./pages/OpenSalesOffline";
 import { BleProvider } from "./context/BleContext";
@@ -48,19 +50,24 @@ const AppShell = () => (
 /**
  * One guarded page.
  *
- * The permitted roles come from `rolesForPath` rather than being written out
- * here. The old ProtectedRoute wrapping was a second list that mirrored
- * navItems' `adminOnly` flags by hand, and the two could disagree about what was
- * protected — the nav hiding a link the route still served, or the reverse. With
- * one lookup there is nothing to keep in step.
+ * The permitted roles and optional capability permission come from
+ * `accessForPath` rather than being written out here, so nav items and route
+ * guards never disagree.
  */
-const guarded = (path, element) => (
-  <Route
-    key={path}
-    path={path}
-    element={<RequireRole roles={rolesForPath(path)}>{element}</RequireRole>}
-  />
-);
+const guarded = (path, element) => {
+  const { roles, permission } = accessForPath(path);
+  return (
+    <Route
+      key={path}
+      path={path}
+      element={
+        <RequireRole roles={roles} permission={permission}>
+          {element}
+        </RequireRole>
+      }
+    />
+  );
+};
 
 function App() {
   return (
@@ -83,7 +90,9 @@ function App() {
             {guarded("/services", <Services />)}
             {guarded("/payment-methods", <PaymentMethods />)}
             {guarded("/shop-settings", <ShopSettings />)}
+            {guarded("/team", <TeamWorkers />)}
             {guarded("/trash", <Trash />)}
+            {guarded("/audit", <ShopAudit />)}
             {guarded("/reporting", <Reporting />)}
 
             {/* The console. Guarded by the same rolesForPath lookup as every

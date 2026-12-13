@@ -7,6 +7,7 @@ import CorrectDatesModal from "../admin/CorrectDatesModal";
 import SearchInput from "../shared/SearchInput";
 import Pagination from "../shared/Pagination";
 import { useAuth } from "../../hooks/useAuth";
+import { PERMISSIONS, hasPermission } from "../../utils/permissions";
 import { useShopProfile } from "../../hooks/useShopProfile";
 import { filterSales } from "../../utils/filterSales";
 import { isFreeLine } from "../../utils/buildSaleItems";
@@ -33,10 +34,12 @@ const ListSales = ({
   const [deletingSale, setDeletingSale] = useState(null);
   const [correctingSale, setCorrectingSale] = useState(null);
 
-  // Super admin only, like the closed-sales list: moving a sale's date changes
-  // what past reports say, and /api/admin refuses everyone else anyway.
+  // Super admins and managers with sales.correct_dates can adjust timestamps.
   const session = useAuth();
-  const isSuperAdmin = session?.user?.role === "super_admin";
+  const canCorrectDates = hasPermission(
+    session?.user,
+    PERMISSIONS.SALES_CORRECT_DATES
+  );
 
   // The receipt's header. Read here rather than threaded down as a prop, the way
   // this list already reads the session — and it is persisted, so a print on the
@@ -215,7 +218,7 @@ const ListSales = ({
                     {/* An open sale offers created_at only: paySale moves the
                         row into closed_sales rather than stamping paid_at, so
                         the column is NULL for every legitimately open row. */}
-                    {isSuperAdmin && (
+                    {canCorrectDates && (
                       <button
                         type="button"
                         onClick={() => setCorrectingSale(sale)}

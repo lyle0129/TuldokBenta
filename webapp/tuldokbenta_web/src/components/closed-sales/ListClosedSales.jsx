@@ -7,6 +7,7 @@ import CorrectDatesModal from "../admin/CorrectDatesModal";
 import { isFreeLine } from "../../utils/buildSaleItems";
 import { formatCurrency, formatDateTime, saleTotal } from "../../utils/format";
 import { useAuth } from "../../hooks/useAuth";
+import { PERMISSIONS, hasPermission } from "../../utils/permissions";
 import { usePaymentMethods } from "../../hooks/usePaymentMethods";
 import { useShopProfile } from "../../hooks/useShopProfile";
 import { buildMethodLookup, resolveMethod } from "../../utils/paymentMethods";
@@ -31,12 +32,13 @@ const ListClosedSales = ({
   const [deletingSale, setDeletingSale] = useState(null);
   const [correctingSale, setCorrectingSale] = useState(null);
 
-  // The date correction is the one action here that rewrites history, so it is
-  // offered to a super admin only — and the server refuses it for anyone else
-  // regardless, since /api/admin sits behind requireRole("super_admin").
+  // Date correction is available to super admins and managers with sales.correct_dates.
   const session = useAuth();
   const role = session?.user?.role;
-  const isSuperAdmin = role === "super_admin";
+  const canCorrectDates = hasPermission(
+    session?.user,
+    PERMISSIONS.SALES_CORRECT_DATES
+  );
   const isManagerOrAbove = role === "manager" || role === "super_admin";
 
   // The receipt's header, read the same way the payment methods below are.
@@ -147,7 +149,7 @@ const ListClosedSales = ({
                 </button>
               )}
 
-              {isSuperAdmin && (
+              {canCorrectDates && (
                 <button
                   type="button"
                   onClick={() => setCorrectingSale(sale)}

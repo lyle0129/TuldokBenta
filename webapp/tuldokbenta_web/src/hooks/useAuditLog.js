@@ -35,15 +35,25 @@ const EMPTY_EVENTS = [];
 
 /**
  * @param {{from: string, to: string, shopId?: string, actorId?: string,
- *          action?: string, cursor?: string}} filters
+ *          action?: string, cursor?: string, limit?: number}} filters
+ * @param {{shopScoped?: boolean, shopId?: number|null}} [options]
  */
-export const useAuditLog = (filters) => {
-  const enabled = hasRange(filters);
+export const useAuditLog = (
+  filters,
+  { shopScoped = false, shopId = null } = {}
+) => {
+  const rangeReady = hasRange(filters);
+  const enabled = shopScoped ? rangeReady && Boolean(shopId) : rangeReady;
+  const queryKey = shopScoped
+    ? queryKeys.shopAuditLog(shopId, filters)
+    : queryKeys.auditLog(filters);
+  const endpoint = shopScoped ? "/audit" : "/admin/audit";
+  const queryFilters = shopScoped ? { ...filters, shopId: "" } : filters;
 
   const { data, isLoading, isFetching, error } = useQuery({
-    queryKey: queryKeys.auditLog(filters),
+    queryKey,
     queryFn: ({ signal }) =>
-      apiRequest(`/admin/audit?${buildAuditParams(filters)}`, { signal }),
+      apiRequest(`${endpoint}?${buildAuditParams(queryFilters)}`, { signal }),
     enabled,
     staleTime: 0,
     gcTime: AUDIT_GC_TIME,

@@ -1,5 +1,5 @@
 // components/admin/UsersList.jsx
-import { KeyRound, Pencil, Store, Trash2 } from "lucide-react";
+import { KeyRound, Pencil, Shield, Store, Trash2 } from "lucide-react";
 import { canDelete } from "../../hooks/useAdminUsers";
 import {
   rowCardClass,
@@ -45,6 +45,7 @@ const UsersList = ({
   currentUserId,
   onEdit,
   onAssignShops,
+  onPermissions,
   onResetPassword,
   onToggleActive,
   onDelete,
@@ -142,6 +143,17 @@ const UsersList = ({
                 <Store size={16} className="flex-shrink-0" aria-hidden="true" />
                 Shops
               </button>
+
+              {user.role === "manager" && onPermissions && (
+                <button
+                  type="button"
+                  onClick={() => onPermissions(user)}
+                  className={rowActionClass(rowActionAccents.blue)}
+                >
+                  <Shield size={16} className="flex-shrink-0" aria-hidden="true" />
+                  Permissions
+                </button>
+              )}
 
               <button
                 type="button"

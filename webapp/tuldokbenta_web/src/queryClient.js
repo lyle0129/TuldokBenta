@@ -68,6 +68,8 @@ export const queryKeys = {
     limit,
     offset,
   ],
+  shopAuditLog: (shopId, filters) => ["shopAuditLog", shopId, filters],
+  teamWorkers: (shopId) => ["teamWorkers", shopId],
 
   // ── The super-admin console: global, never persisted ──
   adminShops: () => ["adminShops"],

@@ -16,7 +16,15 @@ import { actionLabel } from "../../utils/auditLabels";
  * moment a new action is added, and it would offer actions that did not occur in
  * the range being looked at.
  */
-const AuditFilters = ({ filters, onChange, shops = [], users = [], actions = [] }) => {
+const AuditFilters = ({
+  filters,
+  onChange,
+  shops = [],
+  users = [],
+  actions = [],
+  hideShopFilter = false,
+  hideActorFilter = false,
+}) => {
   const set = (key) => (e) => onChange({ ...filters, [key]: e.target.value });
 
   return (
@@ -49,43 +57,47 @@ const AuditFilters = ({ filters, onChange, shops = [], users = [], actions = [] 
         />
       </div>
 
-      <div>
-        <label className={labelClass} htmlFor="audit-shop">
-          Shop
-        </label>
-        <select
-          id="audit-shop"
-          value={filters.shopId}
-          onChange={set("shopId")}
-          className={inputClass}
-        >
-          <option value="">Every shop</option>
-          {shops.map((shop) => (
-            <option key={shop.id} value={shop.id}>
-              {shop.name}
-            </option>
-          ))}
-        </select>
-      </div>
+      {!hideShopFilter && (
+        <div>
+          <label className={labelClass} htmlFor="audit-shop">
+            Shop
+          </label>
+          <select
+            id="audit-shop"
+            value={filters.shopId}
+            onChange={set("shopId")}
+            className={inputClass}
+          >
+            <option value="">Every shop</option>
+            {shops.map((shop) => (
+              <option key={shop.id} value={shop.id}>
+                {shop.name}
+              </option>
+            ))}
+          </select>
+        </div>
+      )}
 
-      <div>
-        <label className={labelClass} htmlFor="audit-actor">
-          Actor
-        </label>
-        <select
-          id="audit-actor"
-          value={filters.actorId}
-          onChange={set("actorId")}
-          className={inputClass}
-        >
-          <option value="">Anyone</option>
-          {users.map((user) => (
-            <option key={user.id} value={user.id}>
-              {user.full_name || user.username}
-            </option>
-          ))}
-        </select>
-      </div>
+      {!hideActorFilter && (
+        <div>
+          <label className={labelClass} htmlFor="audit-actor">
+            Actor
+          </label>
+          <select
+            id="audit-actor"
+            value={filters.actorId}
+            onChange={set("actorId")}
+            className={inputClass}
+          >
+            <option value="">Anyone</option>
+            {users.map((user) => (
+              <option key={user.id} value={user.id}>
+                {user.full_name || user.username}
+              </option>
+            ))}
+          </select>
+        </div>
+      )}
 
       <div className="sm:col-span-2 lg:col-span-1">
         <label className={labelClass} htmlFor="audit-action">

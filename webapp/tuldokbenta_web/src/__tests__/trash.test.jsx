@@ -16,6 +16,17 @@ import {
   withActiveShop,
 } from "./utils/renderWithQuery.jsx";
 import { setSession, setActiveShopId } from "../utils/session";
+import { PERMISSIONS } from "../utils/permissions";
+
+const withTrashRestore = (shopId = 1, role = "manager", permissions = [PERMISSIONS.TRASH_VIEW, PERMISSIONS.TRASH_RESTORE]) => {
+  setSession({
+    accessToken: "test-access",
+    refreshToken: "test-refresh",
+    user: { id: 1, username: "tester", role, must_change_password: false, permissions },
+    shops: [{ id: shopId, name: `Shop ${shopId}`, slug: `shop-${shopId}` }],
+  });
+  setActiveShopId(shopId);
+};
 
 const TRASH_ITEMS = [
   {
@@ -97,7 +108,8 @@ afterEach(() => {
 describe("Trash page", () => {
   it("loads deleted items and filters by entity type tab", async () => {
     const calls = stubTrashFetch();
-    renderWithQuery(<Trash />);
+    renderWithQuery(<Trash />, { shop: null });
+    withTrashRestore(1);
 
     await waitFor(() =>
       expect(screen.getByText("Invoice #INV-0011")).toBeInTheDocument()
@@ -126,7 +138,8 @@ describe("Trash page", () => {
     const client = createTestQueryClient({ gcTime: 60_000 });
     const invalidateSpy = vi.spyOn(client, "invalidateQueries");
 
-    renderWithQuery(<Trash />, { client, shop: 1 });
+    renderWithQuery(<Trash />, { client, shop: null });
+    withTrashRestore(1);
 
     await waitFor(() =>
       expect(screen.getByText("Invoice #INV-0011")).toBeInTheDocument()
@@ -168,7 +181,8 @@ describe("Trash page", () => {
 
   it("explains stock re-deduction when restoring a closed sale with restocked_on_delete", async () => {
     stubTrashFetch();
-    renderWithQuery(<Trash />);
+    renderWithQuery(<Trash />, { shop: null });
+    withTrashRestore(1);
 
     await waitFor(() =>
       expect(screen.getByText("Invoice #INV-0022")).toBeInTheDocument()
@@ -191,7 +205,8 @@ describe("Trash page", () => {
         shortages: [{ item_name: "Detergent", needed: 5, available: 2 }],
       },
     });
-    renderWithQuery(<Trash />);
+    renderWithQuery(<Trash />, { shop: null });
+    withTrashRestore(1);
 
     await waitFor(() =>
       expect(screen.getByText("Invoice #INV-0011")).toBeInTheDocument()
@@ -209,6 +224,30 @@ describe("Trash page", () => {
     expect(within(dialog).getByRole("alert")).toHaveTextContent(
       /Detergent: needs 5, available 2/
     );
+  });
+
+  it("hides Restore buttons and shows read-only note when trash.restore is not granted to a manager", async () => {
+    stubTrashFetch();
+    renderWithQuery(<Trash />, { shop: null });
+    setSession({
+      accessToken: "test-access",
+      refreshToken: "test-refresh",
+      user: {
+        id: 2,
+        username: "mgr1",
+        role: "manager",
+        must_change_password: false,
+        permissions: [PERMISSIONS.TRASH_VIEW],
+      },
+      shops: [{ id: 1, name: "Shop 1", slug: "shop-1" }],
+    });
+    setActiveShopId(1);
+
+    await waitFor(() =>
+      expect(screen.getByText("Invoice #INV-0011")).toBeInTheDocument()
+    );
+    expect(screen.queryByRole("button", { name: /restore/i })).toBeNull();
+    expect(screen.getByText(/read-only view/i)).toBeInTheDocument();
   });
 
   it("hides Restore buttons when the signed-in role is worker", async () => {
@@ -265,7 +304,8 @@ describe("Trash page", () => {
     const client = createTestQueryClient({ gcTime: 60_000 });
     const invalidateSpy = vi.spyOn(client, "invalidateQueries");
 
-    renderWithQuery(<Trash />, { client, shop: 1 });
+    renderWithQuery(<Trash />, { client, shop: null });
+    withTrashRestore(1);
     await waitFor(() => expect(screen.getByText("Bleach")).toBeInTheDocument());
 
     for (let i = 0; i < 3; i++) {
