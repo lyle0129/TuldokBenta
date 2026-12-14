@@ -66,7 +66,7 @@ const NavMenu = ({ group }) => {
           setOpen(true);
           focusFirstItem();
         }}
-        className={`inline-flex items-center gap-1.5 px-3 min-h-11 rounded-md text-sm font-medium transition-colors ${
+        className={`inline-flex items-center gap-1 px-2.5 xl:px-3 min-h-11 rounded-md text-sm font-medium whitespace-nowrap flex-shrink-0 transition-colors ${
           isActiveGroup
             ? "bg-blue-50 text-blue-700 dark:bg-blue-900/40 dark:text-blue-300"
             : "text-gray-700 dark:text-gray-200 hover:bg-gray-100 dark:hover:bg-gray-700"
@@ -76,7 +76,7 @@ const NavMenu = ({ group }) => {
         <ChevronDown
           size={16}
           aria-hidden="true"
-          className={`transition-transform duration-200 motion-reduce:transition-none ${
+          className={`flex-shrink-0 transition-transform duration-200 motion-reduce:transition-none ${
             open ? "rotate-180" : ""
           }`}
         />

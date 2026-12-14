@@ -49,7 +49,7 @@ const ShopPicker = ({ variant = "bar" }) => {
         className={
           variant === "drawer"
             ? "font-bold text-blue-600 dark:text-blue-400 tracking-tight truncate"
-            : "hidden sm:block font-bold text-lg text-blue-600 dark:text-blue-400 tracking-tight truncate max-w-40"
+            : "hidden sm:block font-bold text-lg text-blue-600 dark:text-blue-400 tracking-tight truncate max-w-36 xl:max-w-44"
         }
       >
         {label}
@@ -58,7 +58,7 @@ const ShopPicker = ({ variant = "bar" }) => {
   }
 
   return (
-    <label className="flex items-center gap-2 min-w-0">
+    <label className="flex items-center gap-1.5 min-w-0">
       <Store
         size={16}
         aria-hidden="true"
@@ -71,7 +71,7 @@ const ShopPicker = ({ variant = "bar" }) => {
         value={shopId ?? ""}
         onChange={handleChange}
         className={`min-h-11 rounded-md border border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-800 px-2 text-sm font-semibold text-blue-600 dark:text-blue-400 focus:outline-none focus:ring-2 focus:ring-blue-500 ${
-          variant === "drawer" ? "w-full" : "max-w-40"
+          variant === "drawer" ? "w-full" : "w-full max-w-36 xl:max-w-44 truncate"
         }`}
       >
         {shopId === null && (

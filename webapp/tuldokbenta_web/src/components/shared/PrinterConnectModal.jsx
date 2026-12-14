@@ -51,7 +51,7 @@ export const PrinterNavButton = ({ open, onClick }) => {
       aria-label="Printer"
       title={statusTitle}
       onClick={onClick}
-      className={`inline-flex items-center gap-1.5 px-2.5 md:px-3 min-h-11 rounded-md text-sm font-medium transition-colors cursor-pointer ${triggerTone}`}
+      className={`inline-flex items-center gap-1.5 px-2.5 xl:px-3 min-h-11 rounded-md text-sm font-medium whitespace-nowrap flex-shrink-0 transition-colors cursor-pointer ${triggerTone}`}
     >
       <span className="relative inline-flex items-center">
         <Printer size={17} aria-hidden="true" />
@@ -62,7 +62,7 @@ export const PrinterNavButton = ({ open, onClick }) => {
           className={`absolute -top-0.5 -right-1 w-2 h-2 rounded-full ring-2 ring-white dark:ring-gray-900 ${dotClass}`}
         />
       </span>
-      <span className="hidden sm:inline">Printer</span>
+      <span className="hidden sm:inline lg:hidden xl:inline">Printer</span>
     </button>
   );
 };

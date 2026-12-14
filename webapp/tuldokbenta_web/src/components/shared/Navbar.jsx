@@ -58,7 +58,7 @@ const Navbar = () => {
       <button
         type="button"
         onClick={handleLogout}
-        className={`flex items-center justify-center gap-2 px-4 min-h-11 rounded-md bg-red-500 hover:bg-red-600 active:scale-95 text-white font-medium transition ${extraClasses}`}
+        className={`flex items-center justify-center gap-2 px-3.5 min-h-11 rounded-md bg-red-500 hover:bg-red-600 active:scale-95 text-white font-medium whitespace-nowrap flex-shrink-0 transition ${extraClasses}`}
       >
         <LogOut size={18} aria-hidden="true" />
         Logout
@@ -80,11 +80,11 @@ const Navbar = () => {
   return (
     <>
       <nav className="sticky top-0 z-50 bg-white/95 dark:bg-gray-900/95 backdrop-blur border-b border-gray-200 dark:border-gray-700">
-        <div className="max-w-6xl mx-auto px-4 sm:px-6 h-14 md:h-16 flex items-center justify-between gap-3">
+        <div className="max-w-7xl mx-auto px-4 sm:px-6 h-14 lg:h-16 flex items-center justify-between gap-3">
           {/* The mark links home; the shop name beside it does not, because for
               a multi-shop user it is a control and a link wrapping a select
               swallows the click. */}
-          <div className="flex items-center gap-2 min-w-0">
+          <div className="flex items-center gap-2 min-w-0 flex-shrink-0">
             <Link to="/" className="flex-shrink-0">
               <img
                 src="/multipos-icon.svg"
@@ -95,8 +95,8 @@ const Navbar = () => {
             <ShopPicker />
           </div>
 
-          <div className="flex items-center gap-1">
-            <div className="hidden md:flex items-center gap-1">
+          <div className="flex items-center gap-1 min-w-0">
+            <div className="hidden lg:flex items-center gap-0.5 xl:gap-1">
               {groups.map((group) =>
                 // A group of one is a destination, not a menu — making Reporting
                 // a dropdown would cost a click to reach a single page.
@@ -105,7 +105,7 @@ const Navbar = () => {
                     key={group.id}
                     to={group.items[0].to}
                     className={({ isActive }) =>
-                      `px-3 min-h-11 rounded-md text-sm font-medium transition-colors flex items-center ${
+                      `px-2.5 xl:px-3 min-h-11 rounded-md text-sm font-medium whitespace-nowrap flex-shrink-0 transition-colors flex items-center ${
                         isActive
                           ? "bg-blue-50 text-blue-700 dark:bg-blue-900/40 dark:text-blue-300"
                           : "text-gray-700 dark:text-gray-200 hover:bg-gray-100 dark:hover:bg-gray-700"
@@ -127,10 +127,10 @@ const Navbar = () => {
               />
             )}
 
-            <div className="hidden md:flex items-center gap-1">
+            <div className="hidden lg:flex items-center gap-1.5 flex-shrink-0">
               <span
                 aria-hidden="true"
-                className="mx-2 h-6 w-px bg-gray-200 dark:bg-gray-700"
+                className="mx-1 h-6 w-px bg-gray-200 dark:bg-gray-700"
               />
 
               <button
@@ -143,13 +143,13 @@ const Navbar = () => {
               >
                 <ThemeIcon size={18} aria-hidden="true" />
               </button>
-              {signedInAs("max-w-32")}
+              {signedInAs("hidden xl:inline max-w-28 px-1")}
               {sessionAction()}
             </div>
 
             <button
               type="button"
-              className="md:hidden -mr-2 w-11 h-11 flex items-center justify-center rounded-md text-gray-700 dark:text-gray-200 hover:bg-gray-100 dark:hover:bg-gray-800 transition-colors"
+              className="lg:hidden -mr-2 w-11 h-11 flex items-center justify-center rounded-md text-gray-700 dark:text-gray-200 hover:bg-gray-100 dark:hover:bg-gray-800 transition-colors"
               onClick={() => setDrawerOpen(true)}
               aria-label="Open navigation"
               aria-expanded={drawerOpen}
