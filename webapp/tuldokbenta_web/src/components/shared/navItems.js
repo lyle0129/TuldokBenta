@@ -6,6 +6,8 @@ import {
   CalendarDays,
   CheckCircle2,
   ClipboardCheck,
+  ClipboardList,
+  Clock,
   CreditCard,
   Package,
   Receipt,
@@ -72,6 +74,7 @@ export const NAV_GROUPS = [
     roles: ALL,
     items: [
       { to: "/my-schedule", label: "My Schedule", icon: Calendar },
+      { to: "/my-attendance", label: "My Attendance", icon: Clock },
     ],
   },
   {
@@ -122,6 +125,7 @@ export const NAV_GROUPS = [
     roles: MANAGERS,
     items: [
       { to: "/schedules", label: "Duty Schedule", icon: CalendarDays },
+      { to: "/attendance", label: "Attendance", icon: ClipboardList },
       { to: "/payroll", label: "Payroll & Profiles", icon: Banknote },
     ],
   },

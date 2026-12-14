@@ -893,4 +893,46 @@ describe('v2 permissions & team workers API helpers', () => {
       ],
     ])
   })
+
+  it('attendance helpers hit /attendance* with X-Shop-Id and expected payloads', async () => {
+    const mod = await import('../api.js')
+    setSession(SESSION)
+    setActiveShopId(7)
+    const fetchMock = mockFetchByPath(() => Promise.resolve(jsonResponse(200, {})))
+
+    await mod.getMyAttendance({ from: '2026-12-01', to: '2026-12-14' })
+    await mod.clockIn({ notes: 'Opening' })
+    await mod.clockOut({ break_minutes: 30, notes: 'Closing' })
+    await mod.getAttendance({ from: '2026-12-01', to: '2026-12-14', user_id: 10 })
+    await mod.createAttendance({
+      user_id: 10,
+      work_date: '2026-12-14',
+      day_fraction: 1,
+      ot_hours: 0,
+    })
+    await mod.updateAttendance(55, { day_fraction: 0.5, fold_share_override: 8 })
+    await mod.deleteAttendance(55, 'Duplicate')
+
+    expect(
+      fetchMock.mock.calls.map(([u, o]) => [
+        String(u).split('/api')[1],
+        o.method,
+        o.headers['X-Shop-Id'],
+        o.body ? JSON.parse(o.body) : undefined,
+      ])
+    ).toEqual([
+      ['/attendance/mine?from=2026-12-01&to=2026-12-14', 'GET', '7', undefined],
+      ['/attendance/clock-in', 'POST', '7', { notes: 'Opening' }],
+      ['/attendance/clock-out', 'POST', '7', { break_minutes: 30, notes: 'Closing' }],
+      ['/attendance?from=2026-12-01&to=2026-12-14&user_id=10', 'GET', '7', undefined],
+      [
+        '/attendance',
+        'POST',
+        '7',
+        { user_id: 10, work_date: '2026-12-14', day_fraction: 1, ot_hours: 0 },
+      ],
+      ['/attendance/55', 'PUT', '7', { day_fraction: 0.5, fold_share_override: 8 }],
+      ['/attendance/55', 'DELETE', '7', { reason: 'Duplicate' }],
+    ])
+  })
 })

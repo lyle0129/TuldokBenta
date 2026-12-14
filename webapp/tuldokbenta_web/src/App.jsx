@@ -21,7 +21,9 @@ import ShopAudit from "./pages/ShopAudit";
 import TeamWorkers from "./pages/TeamWorkers";
 import Payroll from "./pages/Payroll";
 import Schedules from "./pages/Schedules";
+import Attendance from "./pages/Attendance";
 import MySchedule from "./pages/MySchedule";
+import MyAttendance from "./pages/MyAttendance";
 import Login from "./pages/Login";
 import ChangePassword from "./pages/ChangePassword";
 import SelectShop from "./pages/SelectShop";
@@ -104,8 +106,10 @@ function App() {
             {guarded("/shop-settings", <ShopSettings />)}
             {guarded("/team", <TeamWorkers />)}
             {guarded("/schedules", <Schedules />)}
+            {guarded("/attendance", <Attendance />)}
             {guarded("/payroll", <Payroll />)}
             {guarded("/my-schedule", <MySchedule />)}
+            {guarded("/my-attendance", <MyAttendance />)}
             {guarded("/trash", <Trash />)}
             {guarded("/audit", <ShopAudit />)}
             {guarded("/reporting", <Reporting />)}

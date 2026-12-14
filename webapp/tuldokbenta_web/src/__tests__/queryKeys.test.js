@@ -53,6 +53,9 @@ const applyAll = (shop, day, from, to) => [
   ["payProfiles", queryKeys.payProfiles(shop)],
   ["schedules", queryKeys.schedules(shop, day.slice(0, 7))],
   ["mySchedules", queryKeys.mySchedules(shop, day.slice(0, 7))],
+  ["attendance", queryKeys.attendance(shop)],
+  ["attendanceList", queryKeys.attendanceList(shop, { from, to })],
+  ["myAttendance", queryKeys.myAttendance(shop, { from, to })],
 ];
 
 /**
@@ -157,6 +160,9 @@ describe("P3 — closed-sales keys share a prefix", () => {
         expect(
           queryKeys.expensesList(shop, { from, to, source: "manual" }).slice(0, 2)
         ).toEqual(queryKeys.expenses(shop));
+        expect(
+          queryKeys.attendanceList(shop, { from, to, user_id: "5" }).slice(0, 2)
+        ).toEqual(queryKeys.attendance(shop));
       })
     );
   });

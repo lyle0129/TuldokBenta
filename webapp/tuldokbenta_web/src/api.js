@@ -506,3 +506,60 @@ export const getMySchedules = (monthOrOptions = {}, maybeOptions = {}) => {
   );
   return apiRequest(path, { signal });
 };
+
+/** Lists the signed-in user's attendance across all shops plus open shift in active shop. */
+export const getMyAttendance = ({ from, to, signal } = {}) => {
+  const qs = new URLSearchParams();
+  if (from) qs.set("from", from);
+  if (to) qs.set("to", to);
+  const query = qs.toString();
+  return apiRequest(query ? `/attendance/mine?${query}` : "/attendance/mine", {
+    signal,
+  });
+};
+
+/** Clocks the signed-in user in for today in the active shop. */
+export const clockIn = (payload) =>
+  apiRequest("/attendance/clock-in", {
+    method: "POST",
+    body: payload && typeof payload === "object" ? payload : {},
+  });
+
+/** Clocks the signed-in user out of their open shift in the active shop. */
+export const clockOut = (payload) =>
+  apiRequest("/attendance/clock-out", {
+    method: "POST",
+    body: payload && typeof payload === "object" ? payload : {},
+  });
+
+/** Lists attendance logs and daily fold-split data for the active shop (manager+). */
+export const getAttendance = ({ from, to, user_id, signal } = {}) => {
+  const qs = new URLSearchParams();
+  if (from) qs.set("from", from);
+  if (to) qs.set("to", to);
+  if (user_id !== undefined && user_id !== null && user_id !== "") {
+    qs.set("user_id", String(user_id));
+  }
+  const query = qs.toString();
+  return apiRequest(query ? `/attendance?${query}` : "/attendance", { signal });
+};
+
+/** Creates an attendance entry in the active shop (manager+). */
+export const createAttendance = (entry) =>
+  apiRequest("/attendance", { method: "POST", body: entry });
+
+/** Updates an attendance entry in the active shop (manager+). */
+export const updateAttendance = (id, updates) =>
+  apiRequest(`/attendance/${encodeURIComponent(id)}`, {
+    method: "PUT",
+    body: updates,
+  });
+
+/** Soft-deletes an attendance entry in the active shop with an optional reason. */
+export const deleteAttendance = (id, reason) => {
+  const body = optionalDeleteReason(reason);
+  return apiRequest(`/attendance/${encodeURIComponent(id)}`, {
+    method: "DELETE",
+    ...(body ? { body } : {}),
+  });
+};

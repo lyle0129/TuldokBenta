@@ -75,7 +75,9 @@ const renderAt = (path = "/open-sales") =>
             "/financial-report",
             "/payroll",
             "/schedules",
+            "/attendance",
             "/my-schedule",
+            "/my-attendance",
           ].map((p) => (
             <Route key={p} path={p} element={<main />} />
           ))}
@@ -104,15 +106,21 @@ describe("sections follow the role", () => {
     renderAt();
 
     expect(screen.getByRole("button", { name: /Sales/ })).toBeInTheDocument();
-    expect(screen.getByRole("link", { name: "My Work" })).toHaveAttribute(
-      "href",
-      "/my-schedule"
-    );
+    expect(screen.getByRole("button", { name: /My Work/ })).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: /Manage/ })).toBeNull();
     expect(screen.queryByRole("button", { name: /Workforce/ })).toBeNull();
     expect(screen.queryByRole("link", { name: "Workforce" })).toBeNull();
     expect(screen.queryByRole("link", { name: "Reporting" })).toBeNull();
     expect(screen.queryByRole("button", { name: /Admin/ })).toBeNull();
+
+    fireEvent.click(screen.getByRole("button", { name: /My Work/ }));
+    const myWorkMenu = screen.getByRole("menu", { name: "My Work" });
+    expect(
+      within(myWorkMenu).getByRole("menuitem", { name: "My Schedule" })
+    ).toHaveAttribute("href", "/my-schedule");
+    expect(
+      within(myWorkMenu).getByRole("menuitem", { name: "My Attendance" })
+    ).toHaveAttribute("href", "/my-attendance");
 
     fireEvent.click(screen.getByRole("button", { name: /Sales/ }));
     const salesMenu = screen.getByRole("menu", { name: "Sales" });
@@ -126,10 +134,7 @@ describe("sections follow the role", () => {
     renderAt();
 
     expect(screen.getByRole("button", { name: /Sales/ })).toBeInTheDocument();
-    expect(screen.getByRole("link", { name: "My Work" })).toHaveAttribute(
-      "href",
-      "/my-schedule"
-    );
+    expect(screen.getByRole("button", { name: /My Work/ })).toBeInTheDocument();
     expect(screen.getByRole("button", { name: /Manage/ })).toBeInTheDocument();
     expect(screen.getByRole("button", { name: /Workforce/ })).toBeInTheDocument();
     expect(screen.getByRole("button", { name: /Reporting/ })).toBeInTheDocument();
@@ -143,6 +148,9 @@ describe("sections follow the role", () => {
       within(workforceMenu).getByRole("menuitem", { name: "Duty Schedule" })
     ).toHaveAttribute("href", "/schedules");
     expect(
+      within(workforceMenu).getByRole("menuitem", { name: "Attendance" })
+    ).toHaveAttribute("href", "/attendance");
+    expect(
       within(workforceMenu).getByRole("menuitem", { name: "Payroll & Profiles" })
     ).toHaveAttribute("href", "/payroll");
   });
@@ -151,10 +159,7 @@ describe("sections follow the role", () => {
     signIn(ROLES.SUPER_ADMIN);
     renderAt();
 
-    expect(screen.getByRole("link", { name: "My Work" })).toHaveAttribute(
-      "href",
-      "/my-schedule"
-    );
+    expect(screen.getByRole("button", { name: /My Work/ })).toBeInTheDocument();
     expect(screen.getByRole("button", { name: /Manage/ })).toBeInTheDocument();
     expect(screen.getByRole("button", { name: /Workforce/ })).toBeInTheDocument();
     expect(screen.getByRole("button", { name: /Reporting/ })).toBeInTheDocument();

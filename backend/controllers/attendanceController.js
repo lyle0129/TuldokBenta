@@ -1,0 +1,1094 @@
+import { sql as defaultSql } from "../config/db.js";
+import { auditQuery as defaultAuditQuery, ACTIONS } from "../utils/audit.js";
+import {
+  DEFAULT_SHOP_TIMEZONE,
+  computeDailyFoldSplit,
+  computeSaleFolds,
+  computeShiftSuggestion,
+  formatAttendanceRow,
+  localDateInTimeZone,
+  normalizeDeleteReason,
+  parseDateRange,
+  toUtcDate,
+  toUtcIso,
+  validateBreakMinutes,
+  validateManagerAttendanceCreate,
+  validateManagerAttendanceUpdate,
+  validateNotes,
+} from "../utils/attendance.js";
+import {
+  DEFAULT_PAY_PROFILE,
+  canActorManageWorker,
+  parsePositiveIntId,
+} from "../utils/workforce.js";
+
+const formatWorkerSummary = (row) => ({
+  user_id: Number(row.user_id ?? row.id),
+  username: row.username,
+  full_name: row.full_name,
+  role: row.role,
+  is_active: Boolean(row.is_active),
+  manager_id:
+    row.manager_id === null || row.manager_id === undefined
+      ? null
+      : Number(row.manager_id),
+});
+
+/**
+ * Factory for worker & manager attendance handlers (ADR-004);
+ * supports dependency injection for unit tests.
+ */
+export function makeAttendanceHandlers({
+  sql = defaultSql,
+  auditQuery = defaultAuditQuery,
+  now = () => new Date(),
+  shopTimezone = DEFAULT_SHOP_TIMEZONE,
+} = {}) {
+  const fetchPayProfile = async (shopId, userId) => {
+    const rows = await sql`
+      SELECT
+        standard_shift_hours,
+        half_day_threshold_hours
+      FROM worker_pay_profiles
+      WHERE shop_id = ${shopId}
+        AND user_id = ${userId}
+      LIMIT 1
+    `;
+    const row = rows[0];
+    if (!row) return DEFAULT_PAY_PROFILE;
+    return {
+      standard_shift_hours: Number(
+        row.standard_shift_hours ?? DEFAULT_PAY_PROFILE.standard_shift_hours
+      ),
+      half_day_threshold_hours: Number(
+        row.half_day_threshold_hours ??
+          DEFAULT_PAY_PROFILE.half_day_threshold_hours
+      ),
+    };
+  };
+
+  /**
+   * GET /api/attendance/mine?from=&to=
+   * Returns the signed-in user's non-deleted attendance logs across ALL shops,
+   * plus their active open shift (if any) in `req.shopId`.
+   */
+  const getMyAttendance = async (req, res) => {
+    try {
+      const { from, to } = parseDateRange(
+        { from: req.query?.from, to: req.query?.to },
+        { shopTimezone, now }
+      );
+
+      const logRows = await sql`
+        SELECT
+          a.id,
+          a.shop_id,
+          s.name AS shop_name,
+          a.user_id,
+          a.work_date::text AS work_date,
+          a.time_in,
+          a.time_out,
+          a.break_minutes,
+          a.day_fraction,
+          a.ot_hours,
+          a.fold_share_override,
+          a.source,
+          a.notes,
+          a.edited_by,
+          a.created_at,
+          a.updated_at
+        FROM attendance_logs a
+        LEFT JOIN shops s
+          ON s.id = a.shop_id
+        WHERE a.user_id = ${req.user.id}
+          AND a.deleted_at IS NULL
+          AND a.work_date >= ${from}::date
+          AND a.work_date <= ${to}::date
+        ORDER BY a.work_date DESC, a.id DESC
+      `;
+
+      const openShiftRows = await sql`
+        SELECT
+          a.id,
+          a.shop_id,
+          s.name AS shop_name,
+          a.user_id,
+          a.work_date::text AS work_date,
+          a.time_in,
+          a.time_out,
+          a.break_minutes,
+          a.day_fraction,
+          a.ot_hours,
+          a.fold_share_override,
+          a.source,
+          a.notes,
+          a.edited_by,
+          a.created_at,
+          a.updated_at
+        FROM attendance_logs a
+        LEFT JOIN shops s
+          ON s.id = a.shop_id
+        WHERE a.shop_id = ${req.shopId}
+          AND a.user_id = ${req.user.id}
+          AND a.time_in IS NOT NULL
+          AND a.time_out IS NULL
+          AND a.deleted_at IS NULL
+        ORDER BY a.work_date DESC, a.id DESC
+        LIMIT 1
+      `;
+
+      res.status(200).json({
+        from,
+        to,
+        open_shift: openShiftRows[0]
+          ? formatAttendanceRow(openShiftRows[0])
+          : null,
+        logs: logRows.map(formatAttendanceRow),
+      });
+    } catch (error) {
+      if (error?.status === 400) {
+        return res.status(400).json({ message: error.message });
+      }
+      console.error("Error fetching personal attendance", error);
+      res.status(500).json({ message: "Internal Server Error" });
+    }
+  };
+
+  /**
+   * POST /api/attendance/clock-in
+   * Clocks the signed-in user in for today's shop-local `work_date` in `req.shopId`.
+   */
+  const clockIn = async (req, res) => {
+    try {
+      const notes =
+        req.body?.notes !== undefined ? validateNotes(req.body.notes) : null;
+
+      const clockInTime = toUtcDate(now()) ?? new Date();
+      const clockInIso = clockInTime.toISOString();
+      const workDate = localDateInTimeZone(clockInTime, shopTimezone);
+
+      const existing = await sql`
+        SELECT id
+        FROM attendance_logs
+        WHERE shop_id = ${req.shopId}
+          AND user_id = ${req.user.id}
+          AND work_date = ${workDate}::date
+          AND deleted_at IS NULL
+        LIMIT 1
+      `;
+
+      if (existing.length > 0) {
+        return res.status(409).json({
+          message: "You have already clocked in for today at this shop",
+        });
+      }
+
+      const insertStmt = sql`
+        INSERT INTO attendance_logs (
+          shop_id, user_id, work_date, time_in, time_out,
+          break_minutes, day_fraction, ot_hours, source, notes, edited_by, updated_at
+        )
+        VALUES (
+          ${req.shopId},
+          ${req.user.id},
+          ${workDate}::date,
+          ${clockInIso}::timestamp,
+          NULL,
+          0,
+          1.00,
+          0.00,
+          'worker',
+          ${notes},
+          NULL,
+          NOW()
+        )
+        RETURNING
+          id,
+          shop_id,
+          user_id,
+          work_date::text AS work_date,
+          time_in,
+          time_out,
+          break_minutes,
+          day_fraction,
+          ot_hours,
+          fold_share_override,
+          source,
+          notes,
+          edited_by,
+          created_at,
+          updated_at
+      `;
+
+      const auditStmt = auditQuery(req, {
+        action: ACTIONS.payroll.attendanceLogged,
+        shop_id: req.shopId,
+        entity_type: "attendance_log",
+        entity_id: null,
+        entity_label: `${req.user?.username ?? req.user.id}:${workDate}`,
+        changes: {
+          user_id: req.user.id,
+          work_date: workDate,
+          time_in: clockInIso,
+          source: "worker",
+        },
+      });
+
+      const [insertedRows] = await sql.transaction([insertStmt, auditStmt]);
+      const inserted = insertedRows?.[0];
+
+      res.status(201).json({
+        attendance: formatAttendanceRow(inserted),
+      });
+    } catch (error) {
+      if (error?.status === 400) {
+        return res.status(400).json({ message: error.message });
+      }
+      if (error?.code === "23505") {
+        return res.status(409).json({
+          message: "You have already clocked in for today at this shop",
+        });
+      }
+      console.error("Error clocking in", error);
+      res.status(500).json({ message: "Internal Server Error" });
+    }
+  };
+
+  /**
+   * POST /api/attendance/clock-out
+   * Closes the signed-in user's latest open shift in `req.shopId` and computes
+   * `day_fraction` & `ot_hours` from their shop pay profile.
+   */
+  const clockOut = async (req, res) => {
+    try {
+      const breakMinutes = validateBreakMinutes(req.body?.break_minutes, {
+        defaultZero: true,
+      });
+      const hasNotes = req.body?.notes !== undefined;
+      const nextNotesInput = hasNotes
+        ? validateNotes(req.body.notes)
+        : undefined;
+
+      const openShiftRows = await sql`
+        SELECT
+          id,
+          shop_id,
+          user_id,
+          work_date::text AS work_date,
+          time_in,
+          time_out,
+          break_minutes,
+          day_fraction,
+          ot_hours,
+          fold_share_override,
+          source,
+          notes,
+          edited_by,
+          created_at,
+          updated_at
+        FROM attendance_logs
+        WHERE shop_id = ${req.shopId}
+          AND user_id = ${req.user.id}
+          AND time_in IS NOT NULL
+          AND time_out IS NULL
+          AND deleted_at IS NULL
+        ORDER BY work_date DESC, id DESC
+        LIMIT 1
+      `;
+
+      const openShift = openShiftRows[0];
+      if (!openShift) {
+        return res.status(404).json({
+          message: "No open shift found to clock out from",
+        });
+      }
+
+      const profile = await fetchPayProfile(req.shopId, req.user.id);
+      const clockOutTime = toUtcDate(now()) ?? new Date();
+      const clockOutIso = clockOutTime.toISOString();
+
+      const suggestion = computeShiftSuggestion({
+        time_in: openShift.time_in,
+        time_out: clockOutTime,
+        break_minutes: breakMinutes,
+        standard_shift_hours: profile.standard_shift_hours,
+        half_day_threshold_hours: profile.half_day_threshold_hours,
+      });
+
+      const nextNotes = hasNotes ? nextNotesInput : (openShift.notes ?? null);
+
+      const updateStmt = sql`
+        UPDATE attendance_logs
+        SET
+          time_out = ${clockOutIso}::timestamp,
+          break_minutes = ${breakMinutes},
+          day_fraction = ${suggestion.day_fraction},
+          ot_hours = ${suggestion.ot_hours},
+          notes = ${nextNotes},
+          updated_at = NOW()
+        WHERE id = ${openShift.id}
+          AND shop_id = ${req.shopId}
+          AND user_id = ${req.user.id}
+          AND time_out IS NULL
+          AND deleted_at IS NULL
+        RETURNING
+          id,
+          shop_id,
+          user_id,
+          work_date::text AS work_date,
+          time_in,
+          time_out,
+          break_minutes,
+          day_fraction,
+          ot_hours,
+          fold_share_override,
+          source,
+          notes,
+          edited_by,
+          created_at,
+          updated_at
+      `;
+
+      const auditStmt = auditQuery(req, {
+        action: ACTIONS.payroll.attendanceUpdated,
+        shop_id: req.shopId,
+        entity_type: "attendance_log",
+        entity_id: openShift.id,
+        entity_label: `${req.user?.username ?? req.user.id}:${String(openShift.work_date).slice(0, 10)}`,
+        changes: {
+          time_out: clockOutIso,
+          break_minutes: breakMinutes,
+          day_fraction: suggestion.day_fraction,
+          ot_hours: suggestion.ot_hours,
+        },
+      });
+
+      const [updatedRows] = await sql.transaction([updateStmt, auditStmt]);
+      const updated = updatedRows?.[0];
+      if (!updated) {
+        return res.status(409).json({
+          message: "Shift is already closed",
+        });
+      }
+
+      res.status(200).json({
+        attendance: formatAttendanceRow(updated),
+        suggestion,
+      });
+    } catch (error) {
+      if (error?.status === 400) {
+        return res.status(400).json({ message: error.message });
+      }
+      console.error("Error clocking out", error);
+      res.status(500).json({ message: "Internal Server Error" });
+    }
+  };
+
+  /**
+   * GET /api/attendance?from=&to=&user_id=
+   * Manager+ attendance roster with shop-wide daily fold-split calculation.
+   */
+  const listAttendance = async (req, res) => {
+    try {
+      const { from, to } = parseDateRange(
+        { from: req.query?.from, to: req.query?.to },
+        { shopTimezone, now }
+      );
+
+      let filterUserId = null;
+      if (req.query?.user_id !== undefined && req.query.user_id !== "") {
+        filterUserId = parsePositiveIntId(req.query.user_id);
+        if (!filterUserId) {
+          return res.status(400).json({
+            message: "user_id must be a valid positive integer",
+          });
+        }
+      }
+
+      const workerRows =
+        req.user?.role === "manager"
+          ? await sql`
+              SELECT
+                u.id AS user_id,
+                u.username,
+                u.full_name,
+                u.role,
+                u.is_active,
+                u.manager_id
+              FROM users u
+              WHERE u.role = 'worker'
+                AND u.is_active = TRUE
+                AND (u.manager_id IS NULL OR u.manager_id = ${req.user.id})
+              ORDER BY u.full_name ASC, u.username ASC
+            `
+          : await sql`
+              SELECT
+                u.id AS user_id,
+                u.username,
+                u.full_name,
+                u.role,
+                u.is_active,
+                u.manager_id
+              FROM users u
+              WHERE u.role = 'worker'
+                AND u.is_active = TRUE
+              ORDER BY u.full_name ASC, u.username ASC
+            `;
+
+      const workers = workerRows.map(formatWorkerSummary);
+      const workerIdSet = new Set(workers.map((worker) => worker.user_id));
+
+      // Fetch ALL non-deleted shop logs in [from, to] before filtering by user_id
+      // or manager scope so shop-wide `on_duty_count` is always exact.
+      const allShopLogRows = await sql`
+        SELECT
+          a.id,
+          a.shop_id,
+          a.user_id,
+          u.username,
+          u.full_name,
+          a.work_date::text AS work_date,
+          a.time_in,
+          a.time_out,
+          a.break_minutes,
+          a.day_fraction,
+          a.ot_hours,
+          a.fold_share_override,
+          a.source,
+          a.notes,
+          a.edited_by,
+          a.created_at,
+          a.updated_at
+        FROM attendance_logs a
+        JOIN users u
+          ON u.id = a.user_id
+        WHERE a.shop_id = ${req.shopId}
+          AND a.work_date >= ${from}::date
+          AND a.work_date <= ${to}::date
+          AND a.deleted_at IS NULL
+        ORDER BY a.work_date DESC, u.full_name ASC, a.id DESC
+      `;
+
+      const onDutyCountByDate = new Map();
+      for (const row of allShopLogRows) {
+        const workDate = String(row.work_date).slice(0, 10);
+        if (Number(row.day_fraction) > 0) {
+          onDutyCountByDate.set(
+            workDate,
+            (onDutyCountByDate.get(workDate) ?? 0) + 1
+          );
+        }
+      }
+
+      const serviceRows = await sql`
+        SELECT service_name, fold_count
+        FROM services
+        WHERE shop_id = ${req.shopId}
+          AND deleted_at IS NULL
+      `;
+
+      const serviceFoldMap = new Map();
+      let hasFoldServices = false;
+      for (const s of serviceRows) {
+        const count = Number(s.fold_count) || 0;
+        if (count > 0) hasFoldServices = true;
+        serviceFoldMap.set(s.service_name, count);
+      }
+
+      const openSaleRows = await sql`
+        SELECT
+          TO_CHAR((created_at AT TIME ZONE 'UTC' AT TIME ZONE ${shopTimezone})::date, 'YYYY-MM-DD') AS work_date,
+          items
+        FROM open_sales
+        WHERE shop_id = ${req.shopId}
+          AND deleted_at IS NULL
+          AND (created_at AT TIME ZONE 'UTC' AT TIME ZONE ${shopTimezone})::date >= ${from}::date
+          AND (created_at AT TIME ZONE 'UTC' AT TIME ZONE ${shopTimezone})::date <= ${to}::date
+      `;
+
+      const closedSaleRows = await sql`
+        SELECT
+          TO_CHAR((created_at AT TIME ZONE 'UTC' AT TIME ZONE ${shopTimezone})::date, 'YYYY-MM-DD') AS work_date,
+          items
+        FROM closed_sales
+        WHERE shop_id = ${req.shopId}
+          AND deleted_at IS NULL
+          AND (created_at AT TIME ZONE 'UTC' AT TIME ZONE ${shopTimezone})::date >= ${from}::date
+          AND (created_at AT TIME ZONE 'UTC' AT TIME ZONE ${shopTimezone})::date <= ${to}::date
+      `;
+
+      const foldsByDate = computeSaleFolds(
+        [...openSaleRows, ...closedSaleRows],
+        serviceFoldMap
+      );
+
+      const daily_folds = {};
+      const allDates = new Set([
+        ...onDutyCountByDate.keys(),
+        ...foldsByDate.keys(),
+      ]);
+      for (const workDate of [...allDates].sort()) {
+        const shopDayFolds = foldsByDate.get(workDate) ?? 0;
+        const onDutyCount = onDutyCountByDate.get(workDate) ?? 0;
+        const split = computeDailyFoldSplit({
+          shopDayFolds,
+          onDutyCount,
+          dayFraction: onDutyCount > 0 ? 1 : 0,
+          foldShareOverride: null,
+        });
+        daily_folds[workDate] = {
+          work_date: workDate,
+          shop_day_folds: split.shop_day_folds,
+          on_duty_count: split.on_duty_count,
+          auto_fold_share: split.auto_fold_share,
+        };
+      }
+
+      const visibleRows = allShopLogRows.filter((row) => {
+        const uid = Number(row.user_id);
+        if (!workerIdSet.has(uid)) return false;
+        if (filterUserId !== null && uid !== filterUserId) return false;
+        return true;
+      });
+
+      const logs = visibleRows.map((row) => {
+        const base = formatAttendanceRow(row);
+        const split = computeDailyFoldSplit({
+          shopDayFolds: foldsByDate.get(base.work_date) ?? 0,
+          onDutyCount: onDutyCountByDate.get(base.work_date) ?? 0,
+          dayFraction: base.day_fraction,
+          foldShareOverride: base.fold_share_override,
+        });
+        return {
+          ...base,
+          ...split,
+        };
+      });
+
+      res.status(200).json({
+        from,
+        to,
+        has_fold_services: hasFoldServices,
+        workers,
+        daily_folds,
+        logs,
+      });
+    } catch (error) {
+      if (error?.status === 400) {
+        return res.status(400).json({ message: error.message });
+      }
+      console.error("Error listing attendance logs", error);
+      res.status(500).json({ message: "Internal Server Error" });
+    }
+  };
+
+  /**
+   * POST /api/attendance
+   * Manager+ creates an attendance entry for a worker in scope.
+   */
+  const createAttendance = async (req, res) => {
+    try {
+      const parsed = validateManagerAttendanceCreate(req.body, {
+        shopTimezone,
+      });
+
+      const targetRows = await sql`
+        SELECT id, username, full_name, role, is_active, manager_id
+        FROM users
+        WHERE id = ${parsed.user_id}
+        LIMIT 1
+      `;
+
+      const target = targetRows[0];
+      if (!target) {
+        return res.status(404).json({ message: "Worker not found" });
+      }
+      if (target.role !== "worker") {
+        return res.status(403).json({
+          message: "Attendance can only be logged for worker accounts",
+        });
+      }
+      if (!target.is_active) {
+        return res.status(400).json({
+          message: "Cannot log attendance for an inactive worker",
+        });
+      }
+      if (!canActorManageWorker(req.user, target)) {
+        return res.status(403).json({
+          message: "You are not assigned to manage this worker",
+        });
+      }
+
+      const duplicate = await sql`
+        SELECT id
+        FROM attendance_logs
+        WHERE shop_id = ${req.shopId}
+          AND user_id = ${parsed.user_id}
+          AND work_date = ${parsed.work_date}::date
+          AND deleted_at IS NULL
+        LIMIT 1
+      `;
+      if (duplicate.length > 0) {
+        return res.status(409).json({
+          message:
+            "An active attendance log already exists for this worker on that date",
+        });
+      }
+
+      let finalDayFraction = parsed.day_fraction;
+      let finalOtHours = parsed.ot_hours;
+
+      if (
+        parsed.time_in &&
+        parsed.time_out &&
+        (finalDayFraction === undefined ||
+          finalOtHours === undefined ||
+          parsed.auto_compute)
+      ) {
+        const profile = await fetchPayProfile(req.shopId, parsed.user_id);
+        const suggestion = computeShiftSuggestion({
+          time_in: parsed.time_in,
+          time_out: parsed.time_out,
+          break_minutes: parsed.break_minutes,
+          standard_shift_hours: profile.standard_shift_hours,
+          half_day_threshold_hours: profile.half_day_threshold_hours,
+        });
+        if (finalDayFraction === undefined) {
+          finalDayFraction = suggestion.day_fraction;
+        }
+        if (finalOtHours === undefined) {
+          finalOtHours = suggestion.ot_hours;
+        }
+      }
+
+      if (finalDayFraction === undefined) finalDayFraction = 1;
+      if (finalOtHours === undefined) finalOtHours = 0;
+
+      const insertStmt = sql`
+        INSERT INTO attendance_logs (
+          shop_id, user_id, work_date, time_in, time_out,
+          break_minutes, day_fraction, ot_hours, fold_share_override,
+          source, notes, edited_by, updated_at
+        )
+        VALUES (
+          ${req.shopId},
+          ${parsed.user_id},
+          ${parsed.work_date}::date,
+          ${parsed.time_in}::timestamp,
+          ${parsed.time_out}::timestamp,
+          ${parsed.break_minutes},
+          ${finalDayFraction},
+          ${finalOtHours},
+          ${parsed.fold_share_override},
+          'manager',
+          ${parsed.notes},
+          ${req.user?.id ?? null},
+          NOW()
+        )
+        RETURNING
+          id,
+          shop_id,
+          user_id,
+          work_date::text AS work_date,
+          time_in,
+          time_out,
+          break_minutes,
+          day_fraction,
+          ot_hours,
+          fold_share_override,
+          source,
+          notes,
+          edited_by,
+          created_at,
+          updated_at
+      `;
+
+      const auditStmt = auditQuery(req, {
+        action: ACTIONS.payroll.attendanceLogged,
+        shop_id: req.shopId,
+        entity_type: "attendance_log",
+        entity_id: null,
+        entity_label: `${target.username}:${parsed.work_date}`,
+        changes: {
+          user_id: parsed.user_id,
+          work_date: parsed.work_date,
+          day_fraction: finalDayFraction,
+          ot_hours: finalOtHours,
+          fold_share_override: parsed.fold_share_override,
+          source: "manager",
+        },
+      });
+
+      const [insertedRows] = await sql.transaction([insertStmt, auditStmt]);
+      const inserted = insertedRows?.[0];
+
+      res.status(201).json({
+        attendance: formatAttendanceRow({
+          ...inserted,
+          username: target.username,
+          full_name: target.full_name,
+        }),
+      });
+    } catch (error) {
+      if (error?.status === 400) {
+        return res.status(400).json({ message: error.message });
+      }
+      if (error?.code === "23505") {
+        return res.status(409).json({
+          message:
+            "An active attendance log already exists for this worker on that date",
+        });
+      }
+      console.error("Error creating attendance log", error);
+      res.status(500).json({ message: "Internal Server Error" });
+    }
+  };
+
+  /**
+   * PUT /api/attendance/:id
+   * Manager+ updates an active attendance log in `req.shopId`.
+   */
+  const updateAttendance = async (req, res) => {
+    try {
+      const id = parsePositiveIntId(req.params?.id);
+      if (!id) {
+        return res.status(400).json({ message: "Invalid attendance log id" });
+      }
+
+      const {
+        patch,
+        hasExplicitDayFraction,
+        hasExplicitOtHours,
+        auto_compute,
+      } = validateManagerAttendanceUpdate(req.body);
+
+      const existingRows = await sql`
+        SELECT
+          a.id,
+          a.shop_id,
+          a.user_id,
+          a.work_date::text AS work_date,
+          a.time_in,
+          a.time_out,
+          a.break_minutes,
+          a.day_fraction,
+          a.ot_hours,
+          a.fold_share_override,
+          a.source,
+          a.notes,
+          a.edited_by,
+          a.created_at,
+          a.updated_at,
+          u.username,
+          u.full_name,
+          u.role,
+          u.is_active,
+          u.manager_id
+        FROM attendance_logs a
+        JOIN users u
+          ON u.id = a.user_id
+        WHERE a.id = ${id}
+          AND a.shop_id = ${req.shopId}
+          AND a.deleted_at IS NULL
+        LIMIT 1
+      `;
+
+      const existing = existingRows[0];
+      if (!existing) {
+        return res.status(404).json({ message: "Attendance log not found" });
+      }
+      if (existing.role !== "worker") {
+        return res.status(403).json({
+          message: "Attendance can only be managed for worker accounts",
+        });
+      }
+      if (!existing.is_active) {
+        return res.status(400).json({
+          message: "Cannot update attendance for an inactive worker",
+        });
+      }
+      if (!canActorManageWorker(req.user, existing)) {
+        return res.status(403).json({
+          message: "You are not assigned to manage this worker",
+        });
+      }
+
+      const nextWorkDate =
+        patch.work_date !== undefined
+          ? patch.work_date
+          : String(existing.work_date).slice(0, 10);
+      const nextTimeIn =
+        patch.time_in !== undefined ? patch.time_in : toUtcIso(existing.time_in);
+      const nextTimeOut =
+        patch.time_out !== undefined
+          ? patch.time_out
+          : toUtcIso(existing.time_out);
+      const nextBreakMinutes =
+        patch.break_minutes !== undefined
+          ? patch.break_minutes
+          : Number(existing.break_minutes ?? 0);
+
+      if (
+        nextTimeIn &&
+        nextTimeOut &&
+        new Date(nextTimeOut).getTime() < new Date(nextTimeIn).getTime()
+      ) {
+        return res
+          .status(400)
+          .json({ message: "time_out must be on or after time_in" });
+      }
+
+      const timesOrBreakUpdated =
+        patch.time_in !== undefined ||
+        patch.time_out !== undefined ||
+        patch.break_minutes !== undefined;
+
+      let suggestion = null;
+      if (
+        nextTimeIn &&
+        nextTimeOut &&
+        (auto_compute || timesOrBreakUpdated) &&
+        (!hasExplicitDayFraction || !hasExplicitOtHours)
+      ) {
+        const profile = await fetchPayProfile(req.shopId, existing.user_id);
+        suggestion = computeShiftSuggestion({
+          time_in: nextTimeIn,
+          time_out: nextTimeOut,
+          break_minutes: nextBreakMinutes,
+          standard_shift_hours: profile.standard_shift_hours,
+          half_day_threshold_hours: profile.half_day_threshold_hours,
+        });
+      }
+
+      const nextDayFraction = hasExplicitDayFraction
+        ? patch.day_fraction
+        : suggestion
+          ? suggestion.day_fraction
+          : Number(existing.day_fraction);
+
+      const nextOtHours = hasExplicitOtHours
+        ? patch.ot_hours
+        : suggestion
+          ? suggestion.ot_hours
+          : Number(existing.ot_hours);
+
+      const nextFoldShareOverride =
+        patch.fold_share_override !== undefined
+          ? patch.fold_share_override
+          : existing.fold_share_override === null ||
+              existing.fold_share_override === undefined
+            ? null
+            : Number(existing.fold_share_override);
+
+      const nextNotes =
+        patch.notes !== undefined ? patch.notes : (existing.notes ?? null);
+
+      const updateStmt = sql`
+        UPDATE attendance_logs
+        SET
+          work_date = ${nextWorkDate}::date,
+          time_in = ${nextTimeIn}::timestamp,
+          time_out = ${nextTimeOut}::timestamp,
+          break_minutes = ${nextBreakMinutes},
+          day_fraction = ${nextDayFraction},
+          ot_hours = ${nextOtHours},
+          fold_share_override = ${nextFoldShareOverride},
+          notes = ${nextNotes},
+          edited_by = ${req.user?.id ?? null},
+          updated_at = NOW()
+        WHERE id = ${id}
+          AND shop_id = ${req.shopId}
+          AND deleted_at IS NULL
+        RETURNING
+          id,
+          shop_id,
+          user_id,
+          work_date::text AS work_date,
+          time_in,
+          time_out,
+          break_minutes,
+          day_fraction,
+          ot_hours,
+          fold_share_override,
+          source,
+          notes,
+          edited_by,
+          created_at,
+          updated_at
+      `;
+
+      const auditStmt = auditQuery(req, {
+        action: ACTIONS.payroll.attendanceUpdated,
+        shop_id: req.shopId,
+        entity_type: "attendance_log",
+        entity_id: id,
+        entity_label: `${existing.username}:${nextWorkDate}`,
+        changes: {
+          work_date: nextWorkDate,
+          day_fraction: nextDayFraction,
+          ot_hours: nextOtHours,
+          fold_share_override: nextFoldShareOverride,
+        },
+      });
+
+      const [updatedRows] = await sql.transaction([updateStmt, auditStmt]);
+      const updated = updatedRows?.[0];
+      if (!updated) {
+        return res.status(404).json({ message: "Attendance log not found" });
+      }
+
+      res.status(200).json({
+        attendance: formatAttendanceRow({
+          ...updated,
+          username: existing.username,
+          full_name: existing.full_name,
+        }),
+      });
+    } catch (error) {
+      if (error?.status === 400) {
+        return res.status(400).json({ message: error.message });
+      }
+      if (error?.code === "23505") {
+        return res.status(409).json({
+          message:
+            "An active attendance log already exists for this worker on that date",
+        });
+      }
+      console.error("Error updating attendance log", error);
+      res.status(500).json({ message: "Internal Server Error" });
+    }
+  };
+
+  /**
+   * DELETE /api/attendance/:id
+   * Manager+ soft-deletes an active attendance log in `req.shopId`.
+   */
+  const deleteAttendance = async (req, res) => {
+    try {
+      const id = parsePositiveIntId(req.params?.id);
+      if (!id) {
+        return res.status(400).json({ message: "Invalid attendance log id" });
+      }
+
+      const reason = normalizeDeleteReason(req.body?.reason);
+
+      const existingRows = await sql`
+        SELECT
+          a.id,
+          a.shop_id,
+          a.user_id,
+          a.work_date::text AS work_date,
+          u.username,
+          u.full_name,
+          u.role,
+          u.manager_id
+        FROM attendance_logs a
+        JOIN users u
+          ON u.id = a.user_id
+        WHERE a.id = ${id}
+          AND a.shop_id = ${req.shopId}
+          AND a.deleted_at IS NULL
+        LIMIT 1
+      `;
+
+      const existing = existingRows[0];
+      if (!existing) {
+        return res.status(404).json({ message: "Attendance log not found" });
+      }
+      if (existing.role !== "worker") {
+        return res.status(403).json({
+          message: "Attendance can only be managed for worker accounts",
+        });
+      }
+      if (!canActorManageWorker(req.user, existing)) {
+        return res.status(403).json({
+          message: "You are not assigned to manage this worker",
+        });
+      }
+
+      const deleteStmt = sql`
+        UPDATE attendance_logs
+        SET
+          deleted_at = NOW(),
+          deleted_by = ${req.user?.id ?? null},
+          delete_reason = ${reason},
+          updated_at = NOW()
+        WHERE id = ${id}
+          AND shop_id = ${req.shopId}
+          AND deleted_at IS NULL
+        RETURNING
+          id,
+          shop_id,
+          user_id,
+          work_date::text AS work_date,
+          time_in,
+          time_out,
+          break_minutes,
+          day_fraction,
+          ot_hours,
+          fold_share_override,
+          source,
+          notes,
+          edited_by,
+          created_at,
+          updated_at
+      `;
+
+      const workDate = String(existing.work_date).slice(0, 10);
+      const auditStmt = auditQuery(req, {
+        action: ACTIONS.payroll.attendanceDeleted,
+        shop_id: req.shopId,
+        entity_type: "attendance_log",
+        entity_id: id,
+        entity_label: `${existing.username}:${workDate}`,
+        changes: {
+          user_id: Number(existing.user_id),
+          work_date: workDate,
+          reason,
+        },
+      });
+
+      const [deletedRows] = await sql.transaction([deleteStmt, auditStmt]);
+      const deletedRow = deletedRows?.[0];
+      if (!deletedRow) {
+        return res.status(404).json({ message: "Attendance log not found" });
+      }
+
+      res.status(200).json({
+        deleted: true,
+        id,
+        attendance: formatAttendanceRow({
+          ...deletedRow,
+          username: existing.username,
+          full_name: existing.full_name,
+        }),
+      });
+    } catch (error) {
+      if (error?.status === 400) {
+        return res.status(400).json({ message: error.message });
+      }
+      console.error("Error deleting attendance log", error);
+      res.status(500).json({ message: "Internal Server Error" });
+    }
+  };
+
+  return {
+    getMyAttendance,
+    clockIn,
+    clockOut,
+    listAttendance,
+    createAttendance,
+    updateAttendance,
+    deleteAttendance,
+  };
+}
+
+export const {
+  getMyAttendance,
+  clockIn,
+  clockOut,
+  listAttendance,
+  createAttendance,
+  updateAttendance,
+  deleteAttendance,
+} = makeAttendanceHandlers();
