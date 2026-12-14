@@ -237,9 +237,8 @@ All endpoints mount behind `requireRealAuth, resolveShop`:
   - Manager+: `GET/POST/DELETE /api/payroll/adjustments`, `POST /api/payroll/payslips/preview` (live computation before saving), `GET/POST /api/payroll/payslips`, `PATCH /api/payroll/payslips/:id/status` (`finalized` / `paid` + `post_to_expenses`), `DELETE /api/payroll/payslips/:id` (soft-delete draft)
   - Worker (self): `GET /api/payroll/payslips/mine` (returns only `finalized` & `paid` payslips with period range and `daily_breakdown`)
 - **Frontend Routes:**
-  - Shop / All Roles (`Sales`): `/time-clock` (shop-phone one-tap worker Clock In / Clock Out)
   - Manager+ (`Workforce`): `/schedules`, `/attendance`, `/payroll`
-  - Worker (`My Work`, read-only): `/my-schedule`, `/my-attendance`, `/my-payslips`
+  - All Roles / Worker (`My Work`): `/time-clock` (shop-phone one-tap worker Clock In / Clock Out), `/my-schedule`, `/my-attendance`, `/my-payslips` (read-only)
 
 ---
 

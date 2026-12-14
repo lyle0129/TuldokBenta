@@ -67,12 +67,6 @@ export const NAV_GROUPS = [
         icon: ClipboardCheck,
         roles: ALL,
       },
-      {
-        to: "/time-clock",
-        label: "Time Clock",
-        icon: Clock,
-        roles: ALL,
-      },
     ],
   },
   {
@@ -80,6 +74,7 @@ export const NAV_GROUPS = [
     label: "My Work",
     roles: ALL,
     items: [
+      { to: "/time-clock", label: "Time Clock", icon: Clock },
       { to: "/my-schedule", label: "My Schedule", icon: Calendar },
       { to: "/my-attendance", label: "My Attendance", icon: Clock },
       { to: "/my-payslips", label: "My Payslips", icon: FileSpreadsheet },

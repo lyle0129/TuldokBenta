@@ -119,6 +119,9 @@ describe("sections follow the role", () => {
     fireEvent.click(screen.getByRole("button", { name: /My Work/ }));
     const myWorkMenu = screen.getByRole("menu", { name: "My Work" });
     expect(
+      within(myWorkMenu).getByRole("menuitem", { name: "Time Clock" })
+    ).toHaveAttribute("href", "/time-clock");
+    expect(
       within(myWorkMenu).getByRole("menuitem", { name: "My Schedule" })
     ).toHaveAttribute("href", "/my-schedule");
     expect(
@@ -133,9 +136,6 @@ describe("sections follow the role", () => {
     expect(
       within(salesMenu).getByRole("menuitem", { name: "Daily Overview" })
     ).toHaveAttribute("href", "/daily-overview");
-    expect(
-      within(salesMenu).getByRole("menuitem", { name: "Time Clock" })
-    ).toHaveAttribute("href", "/time-clock");
   });
 
   it("gives a manager everything but the console", () => {
@@ -279,7 +279,6 @@ describe("desktop grouping", () => {
       "Offline Sales",
       "Closed Sales",
       "Daily Overview",
-      "Time Clock",
     ]);
 
     fireEvent.keyDown(document, { key: "Escape" });
