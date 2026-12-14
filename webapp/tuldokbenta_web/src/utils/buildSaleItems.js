@@ -72,7 +72,15 @@ export const buildSaleItems = (cart) =>
 
     if (i.type === "service") {
       return [
-        { type: "service", service_name: i.name, qty: i.quantity, price: i.price },
+        {
+          type: "service",
+          service_name: i.name,
+          qty: i.quantity,
+          price: i.price,
+          ...(i.fold_count !== undefined
+            ? { fold_count: Number(i.fold_count) || 0 }
+            : {}),
+        },
         ...freebieLinesFor(clampFreebieChoices(i.freebies || [], i.quantity)),
       ];
     }

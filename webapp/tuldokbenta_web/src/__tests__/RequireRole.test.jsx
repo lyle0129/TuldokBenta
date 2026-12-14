@@ -170,6 +170,7 @@ describe("P2 — rolesForPath agrees with the nav groups", () => {
     expect(visibleGroups(ROLES.MANAGER).map((g) => g.id)).toEqual([
       "sales",
       "manage",
+      "workforce",
       "report",
     ]);
     // The console is the super admin's alone — the only group in the nav whose
@@ -178,6 +179,7 @@ describe("P2 — rolesForPath agrees with the nav groups", () => {
     expect(visibleGroups(ROLES.SUPER_ADMIN).map((g) => g.id)).toEqual([
       "sales",
       "manage",
+      "workforce",
       "report",
       "admin",
     ]);

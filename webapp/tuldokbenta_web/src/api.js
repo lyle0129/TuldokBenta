@@ -450,3 +450,14 @@ export const importExpenses = (rows) =>
     method: "POST",
     body: { rows },
   });
+
+/** Lists active workers in the active shop with their pay profile settings. */
+export const getPayProfiles = ({ signal } = {}) =>
+  apiRequest("/payroll/profiles", { signal });
+
+/** Creates or updates a worker's pay profile in the active shop. */
+export const upsertPayProfile = (userId, profile) =>
+  apiRequest(`/payroll/profiles/${encodeURIComponent(userId)}`, {
+    method: "PUT",
+    body: profile,
+  });

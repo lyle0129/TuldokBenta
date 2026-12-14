@@ -33,6 +33,7 @@ const EditServiceModal = ({
         ? {
             service_name: service.service_name ?? "",
             price: String(service.price ?? ""),
+            fold_count: String(service.fold_count ?? 0),
             freebies: service.freebies ?? [],
           }
         : null
@@ -43,9 +44,16 @@ const EditServiceModal = ({
 
   const name = form.service_name.trim();
   const price = Number(form.price);
+  const foldCount = form.fold_count === "" ? NaN : Number(form.fold_count);
 
   const isValid =
-    name !== "" && form.price !== "" && Number.isFinite(price) && price >= 0;
+    name !== "" &&
+    form.price !== "" &&
+    Number.isFinite(price) &&
+    price >= 0 &&
+    Number.isInteger(foldCount) &&
+    foldCount >= 0 &&
+    foldCount <= 1000;
 
   const renamed = name !== service.service_name;
 
@@ -66,6 +74,9 @@ const EditServiceModal = ({
     const updates = {};
     if (renamed) updates.service_name = name;
     if (price !== Number(service.price)) updates.price = price;
+    if (foldCount !== Number(service.fold_count ?? 0)) {
+      updates.fold_count = foldCount;
+    }
     if (freebiesChanged) updates.freebies = form.freebies;
 
     onSubmit(service.id, updates);
@@ -140,6 +151,26 @@ const EditServiceModal = ({
             onChange={(e) => setForm({ ...form, price: e.target.value })}
             className={`${inputClass} focus:ring-yellow-500`}
           />
+        </div>
+
+        <div>
+          <label className={labelClass} htmlFor="edit-service-fold-count">
+            Fold Count
+          </label>
+          <input
+            id="edit-service-fold-count"
+            type="number"
+            inputMode="numeric"
+            min="0"
+            max="1000"
+            step="1"
+            value={form.fold_count}
+            onChange={(e) => setForm({ ...form, fold_count: e.target.value })}
+            className={`${inputClass} focus:ring-yellow-500`}
+          />
+          <p className="mt-1 text-xs text-gray-500 dark:text-gray-400">
+            Folds credited per load for worker payroll; leave 0 if not applicable.
+          </p>
         </div>
 
         <div>

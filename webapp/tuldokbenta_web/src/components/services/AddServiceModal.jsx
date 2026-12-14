@@ -11,7 +11,7 @@ import {
   submitButtonClass,
 } from "../shared/fieldStyles";
 
-const EMPTY = { service_name: "", price: "", freebies: [] };
+const EMPTY = { service_name: "", price: "", fold_count: "0", freebies: [] };
 
 /**
  * Creating a service.
@@ -36,6 +36,7 @@ const AddServiceModal = ({
 
   const name = form.service_name.trim();
   const price = Number(form.price);
+  const foldCount = form.fold_count === "" ? NaN : Number(form.fold_count);
 
   // service_name is UNIQUE in the schema, so a duplicate is a server error
   // rather than an upsert. Cheaper to catch it here than to submit and fail.
@@ -48,7 +49,10 @@ const AddServiceModal = ({
     !duplicate &&
     form.price !== "" &&
     Number.isFinite(price) &&
-    price >= 0;
+    price >= 0 &&
+    Number.isInteger(foldCount) &&
+    foldCount >= 0 &&
+    foldCount <= 1000;
 
   const toggleFreebie = (cls) =>
     setForm({
@@ -60,7 +64,12 @@ const AddServiceModal = ({
 
   const submit = () => {
     if (!isValid || isSubmitting) return;
-    onSubmit({ service_name: name, price, freebies: form.freebies });
+    onSubmit({
+      service_name: name,
+      price,
+      fold_count: foldCount,
+      freebies: form.freebies,
+    });
   };
 
   return (
@@ -133,6 +142,26 @@ const AddServiceModal = ({
             placeholder="0.00"
             className={inputClass}
           />
+        </div>
+
+        <div>
+          <label className={labelClass} htmlFor="add-service-fold-count">
+            Fold Count
+          </label>
+          <input
+            id="add-service-fold-count"
+            type="number"
+            inputMode="numeric"
+            min="0"
+            max="1000"
+            step="1"
+            value={form.fold_count}
+            onChange={(e) => setForm({ ...form, fold_count: e.target.value })}
+            className={inputClass}
+          />
+          <p className="mt-1 text-xs text-gray-500 dark:text-gray-400">
+            Folds credited per load for worker payroll; leave 0 if not applicable.
+          </p>
         </div>
 
         <div>

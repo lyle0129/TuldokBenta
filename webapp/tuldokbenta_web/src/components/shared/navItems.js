@@ -1,5 +1,6 @@
 // components/shared/navItems.js
 import {
+  Banknote,
   BarChart3,
   CheckCircle2,
   ClipboardCheck,
@@ -103,6 +104,14 @@ export const NAV_GROUPS = [
         roles: MANAGERS,
         permission: PERMISSIONS.AUDIT_VIEW,
       },
+    ],
+  },
+  {
+    id: "workforce",
+    label: "Workforce",
+    roles: MANAGERS,
+    items: [
+      { to: "/payroll", label: "Payroll & Profiles", icon: Banknote },
     ],
   },
   {

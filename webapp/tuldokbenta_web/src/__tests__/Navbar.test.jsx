@@ -66,7 +66,7 @@ const renderAt = (path = "/open-sales") =>
         <Navbar />
         <Routes>
           {/* "/login" is here because logout navigates there. */}
-          {["/login", "/open-sales", "/closed-sales", "/inventory", "/reporting", "/financial-report"].map(
+          {["/login", "/open-sales", "/closed-sales", "/inventory", "/reporting", "/financial-report", "/payroll"].map(
             (p) => (
               <Route key={p} path={p} element={<main />} />
             )
@@ -97,6 +97,7 @@ describe("sections follow the role", () => {
 
     expect(screen.getByRole("button", { name: /Sales/ })).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: /Manage/ })).toBeNull();
+    expect(screen.queryByRole("link", { name: "Workforce" })).toBeNull();
     expect(screen.queryByRole("link", { name: "Reporting" })).toBeNull();
     expect(screen.queryByRole("button", { name: /Admin/ })).toBeNull();
 
@@ -113,6 +114,10 @@ describe("sections follow the role", () => {
 
     expect(screen.getByRole("button", { name: /Sales/ })).toBeInTheDocument();
     expect(screen.getByRole("button", { name: /Manage/ })).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: "Workforce" })).toHaveAttribute(
+      "href",
+      "/payroll"
+    );
     expect(screen.getByRole("button", { name: /Reporting/ })).toBeInTheDocument();
     // The console is the one group a manager must not see, and unlike Reporting
     // that is a control: every route under it is refused by the server too.
@@ -124,6 +129,10 @@ describe("sections follow the role", () => {
     renderAt();
 
     expect(screen.getByRole("button", { name: /Manage/ })).toBeInTheDocument();
+    expect(screen.getByRole("link", { name: "Workforce" })).toHaveAttribute(
+      "href",
+      "/payroll"
+    );
     expect(screen.getByRole("button", { name: /Reporting/ })).toBeInTheDocument();
     expect(screen.getByRole("button", { name: /Admin/ })).toBeInTheDocument();
   });

@@ -73,6 +73,7 @@ const Services = () => {
 
   const withFreebies = services.filter((s) => (s.freebies || []).length > 0)
     .length;
+  const withFolds = services.filter((s) => Number(s.fold_count) > 0).length;
 
   // ▲/▼ swap positions in the *full* list, so they can only be offered when
   // what is on screen is the full list.
@@ -146,6 +147,14 @@ const Services = () => {
                 {" · "}
                 <span className="font-semibold text-green-700 dark:text-green-400">
                   {withFreebies} with freebies
+                </span>
+              </>
+            )}
+            {withFolds > 0 && (
+              <>
+                {" · "}
+                <span className="font-semibold text-indigo-700 dark:text-indigo-400">
+                  {withFolds} with folds
                 </span>
               </>
             )}

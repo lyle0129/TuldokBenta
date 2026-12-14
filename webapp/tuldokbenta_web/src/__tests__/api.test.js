@@ -815,4 +815,43 @@ describe('v2 permissions & team workers API helpers', () => {
       ],
     ])
   })
+
+  it('payroll profile helpers hit /payroll/profiles* with X-Shop-Id', async () => {
+    const mod = await import('../api.js')
+    setSession(SESSION)
+    setActiveShopId(8)
+    const fetchMock = mockFetchByPath(() => Promise.resolve(jsonResponse(200, [])))
+
+    await mod.getPayProfiles()
+    await mod.upsertPayProfile(15, {
+      daily_rate: 550,
+      ot_hourly_rate: 85,
+      fold_rate: 12,
+      standard_shift_hours: 8,
+      half_day_threshold_hours: 4,
+    })
+
+    expect(
+      fetchMock.mock.calls.map(([u, o]) => [
+        String(u).split('/api')[1],
+        o.method,
+        o.headers['X-Shop-Id'],
+        o.body ? JSON.parse(o.body) : undefined,
+      ])
+    ).toEqual([
+      ['/payroll/profiles', 'GET', '8', undefined],
+      [
+        '/payroll/profiles/15',
+        'PUT',
+        '8',
+        {
+          daily_rate: 550,
+          ot_hourly_rate: 85,
+          fold_rate: 12,
+          standard_shift_hours: 8,
+          half_day_threshold_hours: 4,
+        },
+      ],
+    ])
+  })
 })

@@ -50,6 +50,7 @@ const applyAll = (shop, day, from, to) => [
   ["expenseCategories", queryKeys.expenseCategories(shop)],
   ["expenses", queryKeys.expenses(shop)],
   ["expensesList", queryKeys.expensesList(shop, { from, to })],
+  ["payProfiles", queryKeys.payProfiles(shop)],
 ];
 
 /**

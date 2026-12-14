@@ -131,6 +131,26 @@ describe("buildSaleItems", () => {
   it("skips cart entries of an unknown type", () => {
     expect(buildSaleItems([{ type: "mystery", name: "?" }])).toEqual([]);
   });
+
+  it("carries fold_count when defined on the cart service item", () => {
+    expect(
+      buildSaleItems([
+        cartFullService({ fold_count: 2, freebies: [] }),
+        cartFullService({ name: "Wash", fold_count: 0, freebies: [] }),
+      ])
+    ).toEqual([
+      { type: "service", service_name: "Full Service", qty: 1, price: 170, fold_count: 2 },
+      { type: "service", service_name: "Wash", qty: 1, price: 170, fold_count: 0 },
+    ]);
+  });
+
+  it("preserves fold_count across hydrateSaleItems and flattenSaleItems", () => {
+    const stored = [
+      { type: "service", service_name: "Full Service", qty: 1, price: 170, fold_count: 1 },
+      { type: "item", item_name: "Plastic", qty: 1, price: 0 },
+    ];
+    expect(flattenSaleItems(hydrateSaleItems(stored, CATALOG))).toEqual(stored);
+  });
 });
 
 // ---------------------------------------------------------------------------

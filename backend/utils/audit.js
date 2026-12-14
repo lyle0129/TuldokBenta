@@ -82,6 +82,19 @@ export const ACTIONS = Object.freeze({
     restore: "expense_category.restore",
     reorder: "expense_category.reorder",
   }),
+  payroll: Object.freeze({
+    profileUpdated: "payroll.profile_updated",
+    scheduleUpdated: "payroll.schedule_updated",
+    attendanceLogged: "payroll.attendance_logged",
+    attendanceUpdated: "payroll.attendance_updated",
+    attendanceDeleted: "payroll.attendance_deleted",
+    adjustmentCreated: "payroll.adjustment_created",
+    adjustmentDeleted: "payroll.adjustment_deleted",
+    payslipCreated: "payroll.payslip_created",
+    payslipFinalized: "payroll.payslip_finalized",
+    payslipPaid: "payroll.payslip_paid",
+    payslipDeleted: "payroll.payslip_deleted",
+  }),
   // Written here rather than in ticket 06 so the vocabulary stays in one place
   // and the read endpoint's filter list is complete before the routes exist.
   user: Object.freeze({

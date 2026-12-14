@@ -81,6 +81,9 @@ export function useCart() {
           name: service.service_name,
           price: service.price,
           quantity: 1,
+          ...(service.fold_count !== undefined
+            ? { fold_count: Number(service.fold_count) || 0 }
+            : {}),
           // `freebies` is JSONB on the server and can come back null, so don't
           // assume the array the hardcoded catalog always provided.
           freebies: (service.freebies || []).map((cls) => ({

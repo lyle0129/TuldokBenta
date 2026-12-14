@@ -19,6 +19,7 @@ import FinancialReport from "./pages/FinancialReport";
 import Trash from "./pages/Trash";
 import ShopAudit from "./pages/ShopAudit";
 import TeamWorkers from "./pages/TeamWorkers";
+import Payroll from "./pages/Payroll";
 import Login from "./pages/Login";
 import ChangePassword from "./pages/ChangePassword";
 import SelectShop from "./pages/SelectShop";
@@ -100,6 +101,7 @@ function App() {
             {guarded("/expenses", <Expenses />)}
             {guarded("/shop-settings", <ShopSettings />)}
             {guarded("/team", <TeamWorkers />)}
+            {guarded("/payroll", <Payroll />)}
             {guarded("/trash", <Trash />)}
             {guarded("/audit", <ShopAudit />)}
             {guarded("/reporting", <Reporting />)}
