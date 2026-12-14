@@ -1,10 +1,11 @@
 // pages/Expenses.jsx
 import { useMemo, useState } from "react";
-import { Pencil, Plus, Trash2 } from "lucide-react";
+import { Pencil, Plus, Trash2, Upload } from "lucide-react";
 import { useExpenseCategories, useExpenses } from "../hooks/useExpenses";
 import SearchInput from "../components/shared/SearchInput";
 import ExpenseFormModal from "../components/expenses/ExpenseFormModal";
 import DeleteExpenseModal from "../components/expenses/DeleteExpenseModal";
+import CsvImportModal from "../components/expenses/CsvImportModal";
 import ExpenseCategoriesPanel, {
   StarterTemplateBanner,
 } from "../components/expenses/ExpenseCategoriesPanel";
@@ -90,6 +91,7 @@ const Expenses = () => {
   const [isAddingExpense, setIsAddingExpense] = useState(false);
   const [editingExpense, setEditingExpense] = useState(null);
   const [deletingExpense, setDeletingExpense] = useState(null);
+  const [isImportingCsv, setIsImportingCsv] = useState(false);
 
   const {
     categories,
@@ -114,6 +116,8 @@ const Expenses = () => {
     createExpense,
     updateExpense,
     deleteExpense,
+    checkImportHashes,
+    importExpenses,
   } = useExpenses({
     from: fromDate,
     to: toDate,
@@ -203,7 +207,14 @@ const Expenses = () => {
         </div>
 
         <div className="flex flex-wrap items-center gap-2.5">
-          {/* Chunk 12: Import CSV button & CsvImportModal hook point */}
+          <button
+            type="button"
+            onClick={() => setIsImportingCsv(true)}
+            className="flex items-center justify-center gap-2 px-4 min-h-11 rounded-md border border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-800 hover:bg-gray-100 dark:hover:bg-gray-700 text-gray-800 dark:text-gray-100 font-semibold transition flex-shrink-0"
+          >
+            <Upload size={18} aria-hidden="true" />
+            Import CSV
+          </button>
           <button
             type="button"
             onClick={() => setIsAddingExpense(true)}
@@ -445,7 +456,8 @@ const Expenses = () => {
           <div className="bg-white dark:bg-gray-800 border border-gray-200 dark:border-gray-700 rounded-xl shadow-sm p-4 sm:p-6">
             {expenseMutationError &&
               !isExpenseModalOpen &&
-              !deletingExpense && (
+              !deletingExpense &&
+              !isImportingCsv && (
                 <div role="alert" className={`${alertClass} mb-4`}>
                   {expenseMutationError}
                 </div>
@@ -592,6 +604,14 @@ const Expenses = () => {
         errorMessage={expenseMutationError}
         onConfirm={handleDeleteExpenseConfirm}
         onClose={() => setDeletingExpense(null)}
+      />
+
+      <CsvImportModal
+        open={isImportingCsv}
+        existingCategories={categories}
+        onCheckHashes={checkImportHashes}
+        onImport={importExpenses}
+        onClose={() => setIsImportingCsv(false)}
       />
     </div>
   );

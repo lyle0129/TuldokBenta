@@ -5,6 +5,9 @@ import fc from "fast-check";
 import {
   CATEGORY_CODE_MAX,
   MAX_EXPENSE_LIST_LIMIT,
+  MAX_IMPORT_CHECK_HASHES,
+  MAX_IMPORT_ROWS,
+  IMPORT_HASH_MAX,
   STARTER_CATEGORY_TEMPLATES,
   resolveStarterTemplate,
   slugifyCategoryCode,
@@ -19,6 +22,11 @@ import {
   assertExpenseCategoryExists,
   parseExpenseListQuery,
   escapeLikePattern,
+  parseImportCheckHashes,
+  parseRecordedAt,
+  parseOptionalImportHash,
+  allocateUniqueCategoryCode,
+  parseBulkImportRows,
   toExpenseErrorResponse,
 } from "./expenses.js";
 
@@ -257,6 +265,18 @@ describe("notes, source, category, and query helpers", () => {
       { status: 409, message: "Duplicate" }
     );
     assert.deepEqual(
+      toExpenseErrorResponse(
+        Object.assign(new Error("dup hash"), {
+          code: "23505",
+          constraint: "expenses_shop_import_hash_active_unique",
+        })
+      ),
+      {
+        status: 409,
+        message: "One or more rows have already been imported into this shop",
+      }
+    );
+    assert.deepEqual(
       toExpenseErrorResponse(Object.assign(new Error("fk"), { code: "23503" })),
       { status: 400, message: "Invalid expense reference or constraint" }
     );
@@ -264,5 +284,184 @@ describe("notes, source, category, and query helpers", () => {
       status: 500,
       message: "Internal Server Error",
     });
+  });
+});
+
+describe("CSV bulk import validation helpers", () => {
+  test("parseImportCheckHashes validates, trims, and deduplicates hashes", () => {
+    const h1 = "a".repeat(64);
+    const h2 = "b".repeat(64);
+    assert.deepEqual(parseImportCheckHashes([`  ${h1} `, h2, h1]), [h1, h2]);
+
+    for (const bad of [
+      null,
+      undefined,
+      [],
+      [""],
+      ["   "],
+      [123],
+      ["x".repeat(IMPORT_HASH_MAX + 1)],
+      Array.from({ length: MAX_IMPORT_CHECK_HASHES + 1 }, (_, i) => `h-${i}`),
+    ]) {
+      assert.throws(
+        () => parseImportCheckHashes(bad),
+        (err) => err.status === 400
+      );
+    }
+  });
+
+  test("parseRecordedAt and parseOptionalImportHash handle optional and invalid inputs", () => {
+    assert.equal(parseRecordedAt(undefined), null);
+    assert.equal(parseRecordedAt("   "), null);
+    assert.equal(
+      parseRecordedAt("2025-04-24T08:30:00Z"),
+      "2025-04-24T08:30:00.000Z"
+    );
+    assert.throws(() => parseRecordedAt("not-a-date"), (err) => err.status === 400);
+    assert.throws(() => parseRecordedAt(12345), (err) => err.status === 400);
+
+    assert.equal(parseOptionalImportHash(null), null);
+    assert.equal(parseOptionalImportHash("  "), null);
+    assert.equal(parseOptionalImportHash(" abc123 "), "abc123");
+    assert.throws(
+      () => parseOptionalImportHash("z".repeat(IMPORT_HASH_MAX + 1)),
+      (err) => err.status === 400
+    );
+  });
+
+  test("allocateUniqueCategoryCode avoids collisions and enforces max length", () => {
+    const used = new Set(["detergent-fabcon", "category"]);
+    assert.equal(
+      allocateUniqueCategoryCode("Detergent / Fabcon", used),
+      "detergent-fabcon-2"
+    );
+    assert.equal(
+      allocateUniqueCategoryCode("Detergent + Fabcon", used),
+      "detergent-fabcon-3"
+    );
+    assert.equal(allocateUniqueCategoryCode("!!!", used), "category-2");
+
+    fc.assert(
+      fc.property(
+        fc.array(fc.string({ minLength: 1, maxLength: 80 }), {
+          minLength: 1,
+          maxLength: 30,
+        }),
+        (names) => {
+          const seen = new Set();
+          for (const name of names) {
+            const code = allocateUniqueCategoryCode(name, seen);
+            assert.ok(code.length >= 1 && code.length <= CATEGORY_CODE_MAX);
+          }
+          assert.equal(seen.size, names.length);
+        }
+      ),
+      { numRuns: 150 }
+    );
+  });
+
+  test("parseBulkImportRows validates rows, auto-tags negatives as adjustments, and computes totals/dateRange", () => {
+    const parsed = parseBulkImportRows([
+      {
+        expense_date: "2025-04-24",
+        recorded_at: "2025-04-24T09:15:00Z",
+        category_name: "  Government Fees ",
+        amount: 1500.555,
+        notes: "Monthly\nMaintenance BIR",
+        import_hash: "h".repeat(64),
+      },
+      {
+        expense_date: "2025-05-08",
+        category_name: "Gas",
+        amount: -7398.5,
+        is_adjustment: false,
+        notes: "  For balancing  ",
+        import_hash: "g".repeat(64),
+      },
+    ]);
+
+    assert.equal(parsed.rows.length, 2);
+    assert.equal(parsed.rows[0].category_name, "Government Fees");
+    assert.equal(parsed.rows[0].amount, 1500.56);
+    assert.equal(parsed.rows[0].is_adjustment, false);
+    assert.equal(parsed.rows[0].notes, "Monthly\nMaintenance BIR");
+    assert.equal(parsed.rows[1].amount, -7398.5);
+    assert.equal(parsed.rows[1].is_adjustment, true);
+    assert.equal(parsed.rows[1].recorded_at, null);
+    assert.equal(parsed.totalAmount, -5897.94);
+    assert.deepEqual(parsed.dateRange, { from: "2025-04-24", to: "2025-05-08" });
+
+    // Rejects duplicate import_hash within the same batch with 409
+    assert.throws(
+      () =>
+        parseBulkImportRows([
+          {
+            expense_date: "2025-05-01",
+            category_name: "Gas",
+            amount: 100,
+            import_hash: "dup",
+          },
+          {
+            expense_date: "2025-05-01",
+            category_name: "Gas",
+            amount: 100,
+            import_hash: "dup",
+          },
+        ]),
+      (err) => err.status === 409
+    );
+
+    // Rejects empty batch, oversized batch, zero amount, invalid date, blank category
+    for (const bad of [
+      null,
+      [],
+      Array.from({ length: MAX_IMPORT_ROWS + 1 }, () => ({
+        expense_date: "2025-05-01",
+        category_name: "Gas",
+        amount: 10,
+      })),
+      [{ expense_date: "05/01/2025", category_name: "Gas", amount: 10 }],
+      [{ expense_date: "2025-05-01", category_name: "  ", amount: 10 }],
+      [{ expense_date: "2025-05-01", category_name: "Gas", amount: 0 }],
+    ]) {
+      assert.throws(
+        () => parseBulkImportRows(bad),
+        (err) => err.status === 400
+      );
+    }
+  });
+
+  test("P4: parseBulkImportRows preserves exact sum and min/max date invariants", () => {
+    fc.assert(
+      fc.property(
+        fc.array(
+          fc.record({
+            day: fc.integer({ min: 1, max: 28 }),
+            month: fc.integer({ min: 1, max: 12 }),
+            cents: fc.integer({ min: 1, max: 500_000 }),
+            neg: fc.boolean(),
+          }),
+          { minLength: 1, maxLength: 25 }
+        ),
+        (items) => {
+          const input = items.map((it, idx) => ({
+            expense_date: `2025-${String(it.month).padStart(2, "0")}-${String(it.day).padStart(2, "0")}`,
+            category_name: `Cat ${idx % 4}`,
+            amount: (it.neg ? -1 : 1) * (it.cents / 100),
+          }));
+          const res = parseBulkImportRows(input);
+          const expectedSum = Number(
+            res.rows.reduce((acc, r) => acc + r.amount, 0).toFixed(2)
+          ) || 0;
+          assert.equal(res.totalAmount, expectedSum);
+          for (const row of res.rows) {
+            assert.ok(row.expense_date >= res.dateRange.from);
+            assert.ok(row.expense_date <= res.dateRange.to);
+            if (row.amount < 0) assert.equal(row.is_adjustment, true);
+          }
+        }
+      ),
+      { numRuns: 100 }
+    );
   });
 });

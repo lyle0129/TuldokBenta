@@ -1,5 +1,11 @@
 import { sql as defaultSql } from "../config/db.js";
-import { recordAudit as defaultRecordAudit, diff, ACTIONS } from "../utils/audit.js";
+import {
+  recordAudit as defaultRecordAudit,
+  auditQuery as defaultAuditQuery,
+  makeAuditQuery,
+  diff,
+  ACTIONS,
+} from "../utils/audit.js";
 import { badRequest } from "../utils/saleItems.js";
 import { normalizeDeleteReason } from "../utils/softDelete.js";
 import {
@@ -14,6 +20,9 @@ import {
   assertExpenseCategoryExists,
   parseExpenseListQuery,
   escapeLikePattern,
+  parseImportCheckHashes,
+  allocateUniqueCategoryCode,
+  parseBulkImportRows,
   toExpenseErrorResponse,
 } from "../utils/expenses.js";
 
@@ -33,10 +42,15 @@ const toAuditSnapshot = (row) => ({
 });
 
 /**
- * Builds expense ledger route handlers around injected `sql` and `recordAudit`
- * dependencies so routes and controllers can be unit-tested without a live DB.
+ * Builds expense ledger route handlers around injected `sql`, `recordAudit`,
+ * and `auditQuery` dependencies so routes and controllers can be unit-tested
+ * without a live DB.
  */
-export const makeExpenseHandlers = (sql, recordAudit) => {
+export const makeExpenseHandlers = (
+  sql,
+  recordAudit,
+  auditQuery = sql === defaultSql ? defaultAuditQuery : makeAuditQuery(sql)
+) => {
   // GET /api/expenses
   const getExpenses = async (req, res) => {
     try {
@@ -400,11 +414,212 @@ export const makeExpenseHandlers = (sql, recordAudit) => {
     }
   };
 
+  // POST /api/expenses/import/check
+  const checkExpenseImportHashes = async (req, res) => {
+    try {
+      const hashes = parseImportCheckHashes(req.body?.hashes);
+      const rows = await sql`
+        SELECT import_hash
+        FROM expenses
+        WHERE shop_id = ${req.shopId}
+          AND import_hash = ANY(${hashes})
+          AND deleted_at IS NULL
+      `;
+
+      res.status(200).json({
+        existingHashes: rows.map((r) => r.import_hash).filter(Boolean),
+      });
+    } catch (error) {
+      const { status, message } = toExpenseErrorResponse(error);
+      if (status === 500) console.error("Error checking import hashes", error);
+      res.status(status).json({ message });
+    }
+  };
+
+  // POST /api/expenses/import
+  const importExpenses = async (req, res) => {
+    try {
+      const { rows, totalAmount, dateRange } = parseBulkImportRows(
+        req.body?.rows
+      );
+
+      const existingCategories = await sql`
+        SELECT id, code, name, sort_order
+        FROM expense_categories
+        WHERE shop_id = ${req.shopId} AND deleted_at IS NULL
+        ORDER BY sort_order ASC, id ASC
+      `;
+
+      const byLowerName = new Map();
+      const usedCodes = new Set();
+      let maxSortOrder = 0;
+
+      for (const cat of existingCategories) {
+        const key = String(cat.name || "").trim().toLowerCase();
+        if (key && !byLowerName.has(key)) {
+          byLowerName.set(key, { id: Number(cat.id), name: cat.name });
+        }
+        if (cat.code) usedCodes.add(cat.code);
+        const sortOrder = Number(cat.sort_order) || 0;
+        if (sortOrder > maxSortOrder) maxSortOrder = sortOrder;
+      }
+
+      const missingSpecs = [];
+      const pendingByLowerName = new Map();
+
+      for (const row of rows) {
+        const lower = row.category_name.toLowerCase();
+        if (byLowerName.has(lower) || pendingByLowerName.has(lower)) {
+          continue;
+        }
+        const code = allocateUniqueCategoryCode(row.category_name, usedCodes);
+        maxSortOrder += 1;
+        const spec = {
+          lower,
+          code,
+          name: row.category_name,
+          sort_order: maxSortOrder,
+          id: null,
+        };
+        missingSpecs.push(spec);
+        pendingByLowerName.set(lower, spec);
+      }
+
+      if (missingSpecs.length > 0) {
+        const allocated = await sql`
+          SELECT nextval(pg_get_serial_sequence('expense_categories', 'id'))::int AS id
+          FROM generate_series(1, ${missingSpecs.length})
+        `;
+        for (let i = 0; i < missingSpecs.length; i += 1) {
+          const id = Number(allocated[i]?.id);
+          if (!Number.isSafeInteger(id) || id <= 0) {
+            throw new Error("Failed to allocate expense category id");
+          }
+          missingSpecs[i].id = id;
+          byLowerName.set(missingSpecs[i].lower, {
+            id,
+            name: missingSpecs[i].name,
+          });
+        }
+      }
+
+      const categoryInsertQueries = missingSpecs.map(
+        (cat) => sql`
+          INSERT INTO expense_categories (
+            id, shop_id, code, name, sort_order, is_active
+          )
+          VALUES (
+            ${cat.id},
+            ${req.shopId},
+            ${cat.code},
+            ${cat.name},
+            ${cat.sort_order},
+            TRUE
+          )
+          RETURNING id, shop_id, code, name, sort_order, is_active, created_at
+        `
+      );
+
+      const expenseInsertQueries = rows.map((row) => {
+        const resolved = byLowerName.get(row.category_name.toLowerCase());
+        return sql`
+          INSERT INTO expenses (
+            shop_id,
+            expense_date,
+            recorded_at,
+            category_id,
+            category_name,
+            amount,
+            notes,
+            is_adjustment,
+            source,
+            import_hash,
+            created_by
+          )
+          VALUES (
+            ${req.shopId},
+            ${row.expense_date}::date,
+            COALESCE(${row.recorded_at}::timestamp, NOW()),
+            ${resolved.id},
+            ${resolved.name},
+            ${row.amount},
+            ${row.notes},
+            ${row.is_adjustment},
+            'csv_import',
+            ${row.import_hash},
+            ${req.user?.id ?? null}
+          )
+          RETURNING
+            id,
+            shop_id,
+            TO_CHAR(expense_date, 'YYYY-MM-DD') AS expense_date,
+            recorded_at,
+            category_id,
+            category_name,
+            amount,
+            notes,
+            is_adjustment,
+            source,
+            import_hash,
+            created_by,
+            created_at,
+            updated_at
+        `;
+      });
+
+      const categoriesCreatedNames = missingSpecs.map((c) => c.name);
+      const auditInsert = auditQuery(req, {
+        action: ACTIONS.expense.bulkImport,
+        entity_type: "expense",
+        entity_id: null,
+        entity_label: `CSV import (${rows.length} ${rows.length === 1 ? "row" : "rows"})`,
+        changes: {
+          count: rows.length,
+          total_amount: totalAmount,
+          date_range: dateRange,
+          categories_created: categoriesCreatedNames,
+        },
+      });
+
+      const results = await sql.transaction([
+        ...categoryInsertQueries,
+        ...expenseInsertQueries,
+        auditInsert,
+      ]);
+
+      const createdCategories = results
+        .slice(0, missingSpecs.length)
+        .map((r) => (Array.isArray(r) ? r[0] : r))
+        .filter(Boolean);
+      const createdExpenses = results
+        .slice(missingSpecs.length, missingSpecs.length + rows.length)
+        .map((r) => (Array.isArray(r) ? r[0] : r))
+        .filter(Boolean);
+
+      res.status(201).json({
+        importedCount: createdExpenses.length || rows.length,
+        totalAmount,
+        dateRange,
+        categoriesCreated: createdCategories,
+        expenses: createdExpenses,
+      });
+    } catch (error) {
+      const { status, message } = toExpenseErrorResponse(
+        error,
+        "One or more rows have already been imported into this shop"
+      );
+      if (status === 500) console.error("Error importing expenses", error);
+      res.status(status).json({ message });
+    }
+  };
+
   return {
     getExpenses,
     createExpense,
     updateExpense,
     deleteExpense,
+    checkExpenseImportHashes,
+    importExpenses,
   };
 };
 
@@ -413,4 +628,6 @@ export const {
   createExpense,
   updateExpense,
   deleteExpense,
-} = makeExpenseHandlers(defaultSql, defaultRecordAudit);
+  checkExpenseImportHashes,
+  importExpenses,
+} = makeExpenseHandlers(defaultSql, defaultRecordAudit, defaultAuditQuery);

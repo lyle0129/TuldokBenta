@@ -6,6 +6,8 @@ import {
   createExpense,
   updateExpense,
   deleteExpense,
+  checkExpenseImportHashes,
+  importExpenses,
 } from "../controllers/expensesController.js";
 
 const router = express.Router();
@@ -19,6 +21,16 @@ router.post(
   "/",
   requirePermission(PERMISSIONS.EXPENSES_MANAGE),
   createExpense
+);
+router.post(
+  "/import/check",
+  requirePermission(PERMISSIONS.EXPENSES_MANAGE),
+  checkExpenseImportHashes
+);
+router.post(
+  "/import",
+  requirePermission(PERMISSIONS.EXPENSES_MANAGE),
+  importExpenses
 );
 router.put(
   "/:id",

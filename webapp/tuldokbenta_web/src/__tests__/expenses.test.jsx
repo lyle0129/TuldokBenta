@@ -184,6 +184,40 @@ const stubExpensesFetch = ({
         };
       }
 
+      if (u.endsWith("/expenses/import/check") && method === "POST") {
+        return {
+          ok: true,
+          status: 200,
+          json: async () => ({ existingHashes: [] }),
+        };
+      }
+
+      if (u.endsWith("/expenses/import") && method === "POST") {
+        const importedRows = parsedBody?.rows ?? [];
+        const created = importedRows.map((row, idx) => ({
+          id: 300 + idx,
+          expense_date: row.expense_date,
+          category_id: 99,
+          category_name: row.category_name,
+          amount: String(row.amount),
+          notes: row.notes ?? null,
+          is_adjustment: Boolean(row.is_adjustment),
+          source: "csv_import",
+          import_hash: row.import_hash ?? null,
+        }));
+        currentExpenses = [...created, ...currentExpenses];
+        return {
+          ok: true,
+          status: 201,
+          json: async () => ({
+            importedCount: created.length,
+            totalAmount: importedRows.reduce((s, r) => s + Number(r.amount), 0),
+            categoriesCreated: [],
+            expenses: created,
+          }),
+        };
+      }
+
       if (u.endsWith("/expenses") && method === "POST") {
         const cat = currentCategories.find(
           (c) => Number(c.id) === Number(parsedBody.category_id)
@@ -475,6 +509,64 @@ describe("Expenses page — ledger filters, summary, CRUD & adjustment rules", (
 
     const invalidated = invalidateSpy.mock.calls.map((c) => c[0].queryKey);
     expect(invalidated).toContainEqual(queryKeys.trash(1));
+    expect(invalidated).toContainEqual(queryKeys.expenses(1));
+    expect(invalidated).toContainEqual(queryKeys.expenseCategories(1));
+  });
+
+  it("opens CsvImportModal from Import CSV button, checks hashes, commits, and invalidates expenses & categories", async () => {
+    const calls = stubExpensesFetch();
+    const client = createTestQueryClient({ gcTime: 60_000 });
+    const invalidateSpy = vi.spyOn(client, "invalidateQueries");
+    renderWithQuery(<Expenses />, { client });
+
+    await waitFor(() =>
+      expect(screen.getByText("December shop rent")).toBeInTheDocument()
+    );
+
+    fireEvent.click(screen.getByRole("button", { name: "Import CSV" }));
+    const dialog = screen.getByRole("dialog", {
+      name: "Import Expenses from CSV",
+    });
+
+    fireEvent.change(within(dialog).getByLabelText("Paste CSV content"), {
+      target: {
+        value: [
+          "Timestamp,Date of Expense,Type of Expense,Amount,Notes",
+          "12/14/2026,12/14/2026,Water,425,CSV water bill",
+        ].join("\n"),
+      },
+    });
+    fireEvent.click(within(dialog).getByRole("button", { name: "Parse CSV" }));
+
+    await waitFor(() =>
+      expect(
+        calls.some(
+          (c) =>
+            c.method === "POST" && c.url.endsWith("/expenses/import/check")
+        )
+      ).toBe(true)
+    );
+
+    const importBtn = await within(dialog).findByRole("button", {
+      name: "Import Selected Rows (1)",
+    });
+    fireEvent.click(importBtn);
+
+    await waitFor(() =>
+      expect(
+        calls.some(
+          (c) => c.method === "POST" && c.url.endsWith("/expenses/import")
+        )
+      ).toBe(true)
+    );
+
+    await waitFor(() =>
+      expect(
+        within(dialog).getByText(/Imported 1 expense/i)
+      ).toBeInTheDocument()
+    );
+
+    const invalidated = invalidateSpy.mock.calls.map((c) => c[0].queryKey);
     expect(invalidated).toContainEqual(queryKeys.expenses(1));
     expect(invalidated).toContainEqual(queryKeys.expenseCategories(1));
   });

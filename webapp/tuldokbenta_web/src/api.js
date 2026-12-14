@@ -436,3 +436,17 @@ export const deleteExpense = (id, reason) => {
     ...(body ? { body } : {}),
   });
 };
+
+/** Checks which CSV import hashes already exist in the active shop. */
+export const checkExpenseImportHashes = (hashes) =>
+  apiRequest("/expenses/import/check", {
+    method: "POST",
+    body: { hashes },
+  });
+
+/** Bulk-imports validated CSV expense rows into the active shop. */
+export const importExpenses = (rows) =>
+  apiRequest("/expenses/import", {
+    method: "POST",
+    body: { rows },
+  });

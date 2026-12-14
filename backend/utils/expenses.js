@@ -8,6 +8,9 @@ export const CATEGORY_CODE_MAX = 60;
 export const CATEGORY_NAME_MAX = 100;
 export const MAX_EXPENSE_AMOUNT = 9_999_999_999.99;
 export const MAX_EXPENSE_LIST_LIMIT = 1000;
+export const MAX_IMPORT_CHECK_HASHES = 2000;
+export const MAX_IMPORT_ROWS = 500;
+export const IMPORT_HASH_MAX = 64;
 
 export const VALID_EXPENSE_SOURCES = Object.freeze([
   "manual",
@@ -336,6 +339,199 @@ export const escapeLikePattern = (value) =>
   String(value).replace(/[!%_]/g, "!$&");
 
 /**
+ * Validates and deduplicates `{ hashes }` for `POST /api/expenses/import/check`.
+ */
+export const parseImportCheckHashes = (raw) => {
+  if (!Array.isArray(raw) || raw.length === 0) {
+    throw badRequest("hashes must be a non-empty array");
+  }
+  if (raw.length > MAX_IMPORT_CHECK_HASHES) {
+    throw badRequest(
+      `Too many hashes — ${MAX_IMPORT_CHECK_HASHES} at most per check`
+    );
+  }
+
+  const unique = new Set();
+  for (let i = 0; i < raw.length; i += 1) {
+    const val = raw[i];
+    if (typeof val !== "string") {
+      throw badRequest(`hashes[${i}] must be a non-empty string`);
+    }
+    const trimmed = val.trim();
+    if (!trimmed || trimmed.length > IMPORT_HASH_MAX) {
+      throw badRequest(
+        `hashes[${i}] must be between 1 and ${IMPORT_HASH_MAX} characters`
+      );
+    }
+    unique.add(trimmed);
+  }
+
+  return Array.from(unique);
+};
+
+/**
+ * Parses an optional `recorded_at` ISO/date timestamp string into an ISO UTC
+ * string, returning `null` when omitted so Postgres defaults to `NOW()`.
+ */
+export const parseRecordedAt = (value, fieldName = "recorded_at") => {
+  if (value === undefined || value === null) return null;
+  if (typeof value !== "string") {
+    throw badRequest(`${fieldName} must be a valid timestamp string`);
+  }
+  const trimmed = value.trim();
+  if (!trimmed) return null;
+
+  const parsed = new Date(trimmed);
+  if (Number.isNaN(parsed.getTime())) {
+    throw badRequest(`${fieldName} is not a valid timestamp`);
+  }
+  return parsed.toISOString();
+};
+
+/**
+ * Validates an optional `import_hash` string (max 64 chars, blank -> `null`).
+ */
+export const parseOptionalImportHash = (value, fieldName = "import_hash") => {
+  if (value === undefined || value === null) return null;
+  if (typeof value !== "string") {
+    throw badRequest(`${fieldName} must be a string`);
+  }
+  const trimmed = value.trim();
+  if (!trimmed) return null;
+  if (trimmed.length > IMPORT_HASH_MAX) {
+    throw badRequest(
+      `${fieldName} is too long — ${IMPORT_HASH_MAX} characters at most`
+    );
+  }
+  return trimmed;
+};
+
+/**
+ * Allocates a unique category `code` (`<= 60` chars) against `usedCodes`
+ * so distinct category names whose slugs collide never trigger a 23505 error.
+ */
+export const allocateUniqueCategoryCode = (name, usedCodes) => {
+  const base = slugifyCategoryCode(name) || "category";
+  if (!usedCodes.has(base)) {
+    usedCodes.add(base);
+    return base;
+  }
+
+  let suffixIndex = 2;
+  while (true) {
+    const suffix = `-${suffixIndex}`;
+    const stem = base.slice(0, CATEGORY_CODE_MAX - suffix.length).replace(/-+$/g, "");
+    const candidate = `${stem || "cat"}${suffix}`;
+    if (!usedCodes.has(candidate)) {
+      usedCodes.add(candidate);
+      return candidate;
+    }
+    suffixIndex += 1;
+  }
+};
+
+/**
+ * Validates a bulk CSV import payload (`rows`), returning normalized rows plus
+ * batch summary `{ rows, totalAmount, dateRange }`.
+ * Negative amounts automatically tag `is_adjustment = true`.
+ */
+export const parseBulkImportRows = (rawRows) => {
+  if (!Array.isArray(rawRows) || rawRows.length === 0) {
+    throw badRequest("rows must be a non-empty array");
+  }
+  if (rawRows.length > MAX_IMPORT_ROWS) {
+    throw badRequest(
+      `Too many rows — ${MAX_IMPORT_ROWS} rows at most per import batch`
+    );
+  }
+
+  const normalized = [];
+  const seenHashes = new Set();
+  let totalAmount = 0;
+  let minDate = null;
+  let maxDate = null;
+
+  for (let i = 0; i < rawRows.length; i += 1) {
+    const row = rawRows[i];
+    const rowLabel = `Row ${i + 1}`;
+    if (!row || typeof row !== "object" || Array.isArray(row)) {
+      throw badRequest(`${rowLabel} must be an object`);
+    }
+
+    const expenseDate = parseExpenseDate(
+      row.expense_date,
+      `${rowLabel} expense_date`
+    );
+    const recordedAt = parseRecordedAt(
+      row.recorded_at,
+      `${rowLabel} recorded_at`
+    );
+    const categoryName = normalizeCategoryName(
+      row.category_name,
+      `${rowLabel} category_name`
+    );
+
+    const requestedAdjustment =
+      row.is_adjustment === undefined
+        ? false
+        : parseIsAdjustment(row.is_adjustment, false);
+
+    let amount;
+    try {
+      // Allow negative amounts on import; negative values auto-tag is_adjustment.
+      amount = parseExpenseAmount(row.amount, { isAdjustment: true });
+    } catch (err) {
+      throw badRequest(`${rowLabel}: ${err.message}`);
+    }
+
+    const isAdjustment = amount < 0 ? true : requestedAdjustment;
+
+    let notes;
+    try {
+      notes = normalizeExpenseNotes(row.notes);
+    } catch (err) {
+      throw badRequest(`${rowLabel}: ${err.message}`);
+    }
+
+    const importHash = parseOptionalImportHash(
+      row.import_hash,
+      `${rowLabel} import_hash`
+    );
+
+    if (importHash) {
+      if (seenHashes.has(importHash)) {
+        const dupErr = new Error(
+          `${rowLabel} duplicates an import_hash already present in this batch`
+        );
+        dupErr.status = 409;
+        throw dupErr;
+      }
+      seenHashes.add(importHash);
+    }
+
+    totalAmount += amount;
+    if (minDate === null || expenseDate < minDate) minDate = expenseDate;
+    if (maxDate === null || expenseDate > maxDate) maxDate = expenseDate;
+
+    normalized.push({
+      expense_date: expenseDate,
+      recorded_at: recordedAt,
+      category_name: categoryName,
+      amount,
+      notes,
+      is_adjustment: isAdjustment,
+      import_hash: importHash,
+    });
+  }
+
+  return {
+    rows: normalized,
+    totalAmount: Number(totalAmount.toFixed(2)) || 0,
+    dateRange: { from: minDate, to: maxDate },
+  };
+};
+
+/**
  * Converts validation/Postgres errors thrown in expense controllers into
  * `{ status, message }` HTTP responses.
  */
@@ -347,6 +543,16 @@ export const toExpenseErrorResponse = (
     return { status: error.status, message: error.message };
   }
   if (error?.code === "23505") {
+    const constraint = String(error?.constraint || "");
+    if (
+      constraint === "expenses_shop_import_hash_active_unique" ||
+      String(error?.message || "").includes("expenses_shop_import_hash_active_unique")
+    ) {
+      return {
+        status: 409,
+        message: "One or more rows have already been imported into this shop",
+      };
+    }
     return { status: 409, message: duplicateMessage };
   }
   if (error?.code === "23514" || error?.code === "23503") {

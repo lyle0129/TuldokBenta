@@ -165,6 +165,8 @@ describe("expense-categories & expenses route guards", () => {
 
     for (const [method, path] of [
       ["post", "/"],
+      ["post", "/import/check"],
+      ["post", "/import"],
       ["put", "/:id"],
       ["delete", "/:id"],
     ]) {
@@ -195,6 +197,21 @@ describe("expense-categories & expenses route guards", () => {
     assert.ok(
       paths.indexOf("put:/reorder") < paths.indexOf("put:/:id"),
       "PUT /reorder must precede PUT /:id"
+    );
+  });
+
+  test("POST /import/check and POST /import are mounted BEFORE /:id on expenses", () => {
+    const paths = expensesRouter.stack
+      .filter((layer) => layer.route)
+      .map((layer) => `${Object.keys(layer.route.methods)[0]}:${layer.route.path}`);
+
+    assert.ok(
+      paths.indexOf("post:/import/check") < paths.indexOf("put:/:id"),
+      "POST /import/check must precede /:id"
+    );
+    assert.ok(
+      paths.indexOf("post:/import") < paths.indexOf("put:/:id"),
+      "POST /import must precede /:id"
     );
   });
 });
@@ -606,5 +623,207 @@ describe("expensesController", () => {
     assert.equal(listRes.body.items[0].label, "Water (2026-04-11)");
     assert.equal(listRes.body.items[1].entity_type, "expense_categories");
     assert.equal(listRes.body.items[1].label, "Water (water)");
+  });
+});
+
+describe("expensesController CSV import endpoints", () => {
+  test("checkExpenseImportHashes scopes to req.shopId and deleted_at IS NULL", async () => {
+    const { recordAudit } = createAuditRecorder();
+    const h1 = "a".repeat(64);
+    const h2 = "b".repeat(64);
+
+    const badRes = await invokeHandler(
+      makeExpenseHandlers(createMockSql(), recordAudit, mockAuditQuery)
+        .checkExpenseImportHashes,
+      { shopId: 5, body: { hashes: [] } }
+    );
+    assert.equal(badRes.statusCode, 400);
+
+    const sql = createMockSql([[{ import_hash: h1 }]]);
+    const res = await invokeHandler(
+      makeExpenseHandlers(sql, recordAudit, mockAuditQuery)
+        .checkExpenseImportHashes,
+      { shopId: 5, body: { hashes: [h1, h2] } }
+    );
+    assert.equal(res.statusCode, 200);
+    assert.deepEqual(res.body, { existingHashes: [h1] });
+    assert.match(sql.calls[0].queryText, /deleted_at IS NULL/);
+    assert.equal(sql.calls[0].values[0], 5);
+    assert.deepEqual(sql.calls[0].values[1], [h1, h2]);
+  });
+
+  test("importExpenses matches existing categories case-insensitively, creates missing ones atomically, and writes one transactional audit entry", async () => {
+    const { recordAudit } = createAuditRecorder();
+    const auditEvents = [];
+    const trackingAuditQuery = (req, event) => {
+      auditEvents.push({ shopId: req.shopId, event });
+      return Promise.resolve({ __audit: true });
+    };
+
+    const sql = createMockSql([
+      // 1. Existing active categories for shop 7
+      [{ id: 10, code: "rent", name: "Rent", sort_order: 2 }],
+      // 2. Allocated IDs for 1 missing category ("Government Fees")
+      [{ id: 25 }],
+      // 3. Transaction query 1: INSERT INTO expense_categories
+      [
+        {
+          id: 25,
+          shop_id: 7,
+          code: "government-fees",
+          name: "Government Fees",
+          sort_order: 3,
+          is_active: true,
+        },
+      ],
+      // 4. Transaction query 2: INSERT INTO expenses (Rent)
+      [
+        {
+          id: 301,
+          shop_id: 7,
+          expense_date: "2025-04-24",
+          category_id: 10,
+          category_name: "Rent",
+          amount: "5000.00",
+          notes: null,
+          is_adjustment: false,
+          source: "csv_import",
+          import_hash: "h1",
+        },
+      ],
+      // 5. Transaction query 3: INSERT INTO expenses (Government Fees reversal)
+      [
+        {
+          id: 302,
+          shop_id: 7,
+          expense_date: "2025-05-08",
+          category_id: 25,
+          category_name: "Government Fees",
+          amount: "-450.00",
+          notes: "Wrong encoding",
+          is_adjustment: true,
+          source: "csv_import",
+          import_hash: "h2",
+        },
+      ],
+    ]);
+
+    const { importExpenses } = makeExpenseHandlers(
+      sql,
+      recordAudit,
+      trackingAuditQuery
+    );
+
+    const res = await invokeHandler(importExpenses, {
+      shopId: 7,
+      user: { id: 12 },
+      body: {
+        rows: [
+          {
+            expense_date: "2025-04-24",
+            category_name: "rent",
+            amount: 5000,
+            import_hash: "h1",
+          },
+          {
+            expense_date: "2025-05-08",
+            recorded_at: "2025-05-09T10:00:00Z",
+            category_name: "Government Fees",
+            amount: -450,
+            notes: "Wrong encoding",
+            import_hash: "h2",
+          },
+        ],
+      },
+    });
+
+    assert.equal(res.statusCode, 201);
+    assert.equal(res.body.importedCount, 2);
+    assert.equal(res.body.totalAmount, 4550);
+    assert.deepEqual(res.body.dateRange, {
+      from: "2025-04-24",
+      to: "2025-05-08",
+    });
+    assert.equal(res.body.categoriesCreated.length, 1);
+    assert.equal(res.body.categoriesCreated[0].id, 25);
+    assert.equal(res.body.categoriesCreated[0].sort_order, 3);
+    assert.equal(res.body.expenses[0].category_id, 10);
+    assert.equal(res.body.expenses[0].category_name, "Rent");
+    assert.equal(res.body.expenses[1].is_adjustment, true);
+
+    // Exactly one transactional bulkImport audit entry
+    assert.equal(auditEvents.length, 1);
+    assert.equal(auditEvents[0].shopId, 7);
+    assert.equal(auditEvents[0].event.action, ACTIONS.expense.bulkImport);
+    assert.deepEqual(auditEvents[0].event.changes, {
+      count: 2,
+      total_amount: 4550,
+      date_range: { from: "2025-04-24", to: "2025-05-08" },
+      categories_created: ["Government Fees"],
+    });
+  });
+
+  test("importExpenses maps 23505 on expenses_shop_import_hash_active_unique to 409", async () => {
+    const { recordAudit } = createAuditRecorder();
+    const dupError = Object.assign(new Error("duplicate key"), {
+      code: "23505",
+      constraint: "expenses_shop_import_hash_active_unique",
+    });
+
+    const sql = createMockSql(
+      [[{ id: 10, code: "rent", name: "Rent", sort_order: 1 }], []],
+      dupError
+    );
+
+    const { importExpenses } = makeExpenseHandlers(
+      sql,
+      recordAudit,
+      mockAuditQuery
+    );
+
+    const res = await invokeHandler(importExpenses, {
+      shopId: 7,
+      user: { id: 12 },
+      body: {
+        rows: [
+          {
+            expense_date: "2025-04-24",
+            category_name: "Rent",
+            amount: 5000,
+            import_hash: "already-there",
+          },
+        ],
+      },
+    });
+
+    assert.equal(res.statusCode, 409);
+    assert.match(res.body.message, /already been imported/i);
+  });
+
+  test("importExpenses returns 400 on invalid batch payload before opening transaction", async () => {
+    const { recordAudit } = createAuditRecorder();
+    const sql = createMockSql();
+    const { importExpenses } = makeExpenseHandlers(
+      sql,
+      recordAudit,
+      mockAuditQuery
+    );
+
+    const res = await invokeHandler(importExpenses, {
+      shopId: 7,
+      user: { id: 12 },
+      body: {
+        rows: [
+          {
+            expense_date: "04/24/2025",
+            category_name: "Rent",
+            amount: 500,
+          },
+        ],
+      },
+    });
+
+    assert.equal(res.statusCode, 400);
+    assert.equal(sql.calls.length, 0);
   });
 });

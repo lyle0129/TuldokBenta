@@ -2,12 +2,14 @@
 import { useMemo } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
+  checkExpenseImportHashes as checkExpenseImportHashesApi,
   createExpense as createExpenseApi,
   createExpenseCategory as createExpenseCategoryApi,
   deleteExpense as deleteExpenseApi,
   deleteExpenseCategory as deleteExpenseCategoryApi,
   getExpenseCategories,
   getExpenses,
+  importExpenses as importExpensesApi,
   reorderExpenseCategories as reorderExpenseCategoriesApi,
   seedExpenseCategories as seedExpenseCategoriesApi,
   updateExpense as updateExpenseApi,
@@ -21,6 +23,17 @@ const normalizeCategories = (data) =>
 
 const normalizeExpenses = (data) =>
   Array.isArray(data) ? data : (data?.expenses ?? data?.items ?? []);
+
+const IMPORT_CHECK_BATCH_SIZE = 2000;
+const IMPORT_COMMIT_BATCH_SIZE = 200;
+
+const chunkArray = (items, size) => {
+  const chunks = [];
+  for (let i = 0; i < items.length; i += size) {
+    chunks.push(items.slice(i, i + size));
+  }
+  return chunks;
+};
 
 /**
  * Expense categories for the active shop, including inactive categories so
@@ -245,7 +258,22 @@ export const useExpenses = (filters = {}) => {
       ]),
   });
 
-  const mutations = [createMutation, updateMutation, deleteMutation];
+  const checkHashesMutation = useMutation({
+    mutationFn: (hashes) => checkExpenseImportHashesApi(hashes),
+  });
+
+  const importMutation = useMutation({
+    mutationFn: (rows) => importExpensesApi(rows),
+    onSuccess: invalidateExpensesAndCategories,
+  });
+
+  const mutations = [
+    createMutation,
+    updateMutation,
+    deleteMutation,
+    checkHashesMutation,
+    importMutation,
+  ];
   const resetErrors = () => mutations.forEach((m) => m.reset());
 
   const createExpense = async (expense) => {
@@ -281,6 +309,54 @@ export const useExpenses = (filters = {}) => {
     }
   };
 
+  const checkImportHashes = async (hashes) => {
+    resetErrors();
+    if (!Array.isArray(hashes) || hashes.length === 0) return [];
+    const existing = [];
+    for (const batch of chunkArray(hashes, IMPORT_CHECK_BATCH_SIZE)) {
+      const res = await checkHashesMutation.mutateAsync(batch);
+      if (Array.isArray(res?.existingHashes)) {
+        existing.push(...res.existingHashes);
+      }
+    }
+    return existing;
+  };
+
+  const importExpenses = async (rows, { onProgress } = {}) => {
+    resetErrors();
+    if (!Array.isArray(rows) || rows.length === 0) {
+      return { importedCount: 0, totalAmount: 0, categoriesCreated: [] };
+    }
+    const batches = chunkArray(rows, IMPORT_COMMIT_BATCH_SIZE);
+    let importedCount = 0;
+    let totalAmount = 0;
+    const categoriesCreated = [];
+    const seenCategoryIds = new Set();
+
+    for (let i = 0; i < batches.length; i += 1) {
+      const res = await importMutation.mutateAsync(batches[i]);
+      importedCount += res?.importedCount ?? batches[i].length;
+      totalAmount += Number(res?.totalAmount) || 0;
+      for (const cat of res?.categoriesCreated || []) {
+        if (!seenCategoryIds.has(cat.id ?? cat.name)) {
+          seenCategoryIds.add(cat.id ?? cat.name);
+          categoriesCreated.push(cat);
+        }
+      }
+      onProgress?.({
+        completedBatches: i + 1,
+        totalBatches: batches.length,
+        importedCount,
+      });
+    }
+
+    return {
+      importedCount,
+      totalAmount: Number(totalAmount.toFixed(2)) || 0,
+      categoriesCreated,
+    };
+  };
+
   return {
     expenses,
     isLoading,
@@ -291,5 +367,7 @@ export const useExpenses = (filters = {}) => {
     createExpense,
     updateExpense,
     deleteExpense,
+    checkImportHashes,
+    importExpenses,
   };
 };

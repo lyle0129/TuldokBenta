@@ -753,6 +753,15 @@ describe('v2 permissions & team workers API helpers', () => {
     })
     await mod.updateExpense(22, { amount: -150, is_adjustment: true })
     await mod.deleteExpense(22, 'Wrong posting')
+    await mod.checkExpenseImportHashes(['hash1', 'hash2'])
+    await mod.importExpenses([
+      {
+        expense_date: '2026-12-14',
+        category_name: 'Rent',
+        amount: 5000,
+        import_hash: 'hash1',
+      },
+    ])
 
     expect(
       fetchMock.mock.calls.map(([u, o]) => [
@@ -788,6 +797,22 @@ describe('v2 permissions & team workers API helpers', () => {
       ],
       ['/expenses/22', 'PUT', '6', { amount: -150, is_adjustment: true }],
       ['/expenses/22', 'DELETE', '6', { reason: 'Wrong posting' }],
+      ['/expenses/import/check', 'POST', '6', { hashes: ['hash1', 'hash2'] }],
+      [
+        '/expenses/import',
+        'POST',
+        '6',
+        {
+          rows: [
+            {
+              expense_date: '2026-12-14',
+              category_name: 'Rent',
+              amount: 5000,
+              import_hash: 'hash1',
+            },
+          ],
+        },
+      ],
     ])
   })
 })
