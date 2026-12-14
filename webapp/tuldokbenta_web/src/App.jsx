@@ -15,6 +15,7 @@ import OpenSales from "./pages/OpenSales";
 import ClosedSales from "./pages/ClosedSales";
 import DailyOverview from "./pages/DailyOverview";
 import Reporting from "./pages/Reporting";
+import FinancialReport from "./pages/FinancialReport";
 import Trash from "./pages/Trash";
 import ShopAudit from "./pages/ShopAudit";
 import TeamWorkers from "./pages/TeamWorkers";
@@ -102,6 +103,7 @@ function App() {
             {guarded("/trash", <Trash />)}
             {guarded("/audit", <ShopAudit />)}
             {guarded("/reporting", <Reporting />)}
+            {guarded("/financial-report", <FinancialReport />)}
 
             {/* The console. Guarded by the same rolesForPath lookup as every
                 route above — the Admin group in navItems.js is what makes

@@ -10,6 +10,7 @@ import {
   ShoppingCart,
   Store,
   Trash2,
+  TrendingUp,
   Users,
   Wallet,
   WifiOff,
@@ -115,7 +116,16 @@ export const NAV_GROUPS = [
     id: "report",
     label: "Reporting",
     roles: MANAGERS,
-    items: [{ to: "/reporting", label: "Reporting", icon: BarChart3 }],
+    items: [
+      { to: "/reporting", label: "Reporting", icon: BarChart3 },
+      {
+        to: "/financial-report",
+        label: "Financial P&L",
+        icon: TrendingUp,
+        roles: MANAGERS,
+        permission: PERMISSIONS.REPORTS_PNL,
+      },
+    ],
   },
   {
     // The console. Unlike Reporting above, this group's roles ARE a control:

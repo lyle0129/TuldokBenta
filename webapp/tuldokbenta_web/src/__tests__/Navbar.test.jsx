@@ -66,7 +66,7 @@ const renderAt = (path = "/open-sales") =>
         <Navbar />
         <Routes>
           {/* "/login" is here because logout navigates there. */}
-          {["/login", "/open-sales", "/closed-sales", "/inventory", "/reporting"].map(
+          {["/login", "/open-sales", "/closed-sales", "/inventory", "/reporting", "/financial-report"].map(
             (p) => (
               <Route key={p} path={p} element={<main />} />
             )
@@ -113,7 +113,7 @@ describe("sections follow the role", () => {
 
     expect(screen.getByRole("button", { name: /Sales/ })).toBeInTheDocument();
     expect(screen.getByRole("button", { name: /Manage/ })).toBeInTheDocument();
-    expect(screen.getByRole("link", { name: "Reporting" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /Reporting/ })).toBeInTheDocument();
     // The console is the one group a manager must not see, and unlike Reporting
     // that is a control: every route under it is refused by the server too.
     expect(screen.queryByRole("button", { name: /Admin/ })).toBeNull();
@@ -124,7 +124,7 @@ describe("sections follow the role", () => {
     renderAt();
 
     expect(screen.getByRole("button", { name: /Manage/ })).toBeInTheDocument();
-    expect(screen.getByRole("link", { name: "Reporting" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /Reporting/ })).toBeInTheDocument();
     expect(screen.getByRole("button", { name: /Admin/ })).toBeInTheDocument();
   });
 
@@ -198,6 +198,25 @@ describe("desktop grouping", () => {
     // trash.view and expenses.manage were not in the explicit permissions array, so both are hidden.
     expect(within(menu).queryByRole("menuitem", { name: "Recently Deleted" })).toBeNull();
     expect(within(menu).queryByRole("menuitem", { name: "Expenses" })).toBeNull();
+    // reports.pnl is also absent, so Reporting collapses back to a single direct link.
+    expect(screen.getByRole("link", { name: "Reporting" })).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /Reporting/ })).toBeNull();
+  });
+
+  it("shows Financial P&L inside the Reporting menu when reports.pnl is granted", () => {
+    signIn(ROLES.MANAGER, "Ada Reyes", ["reports.pnl"]);
+    renderAt();
+
+    fireEvent.click(screen.getByRole("button", { name: /Reporting/ }));
+    const menu = screen.getByRole("menu", { name: "Reporting" });
+    expect(within(menu).getByRole("menuitem", { name: "Reporting" })).toHaveAttribute(
+      "href",
+      "/reporting"
+    );
+    expect(within(menu).getByRole("menuitem", { name: "Financial P&L" })).toHaveAttribute(
+      "href",
+      "/financial-report"
+    );
   });
 
   it("opens a menu listing that group's pages and closes on Escape", () => {
