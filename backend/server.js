@@ -31,6 +31,8 @@ import trashRouter from "./routes/trash.js";
 import auditRouter from "./routes/audit.js";
 import salesDatesRouter from "./routes/salesDates.js";
 import teamRouter from "./routes/team.js";
+import expenseCategoriesRouter from "./routes/expenseCategories.js";
+import expensesRouter from "./routes/expenses.js";
 import authRouter from "./routes/auth.js";
 import adminRouter from "./routes/admin.js";
 
@@ -80,6 +82,8 @@ app.use("/api/trash", requireAuth, resolveShop, trashRouter);
 app.use("/api/audit", requireAuth, resolveShop, auditRouter);
 app.use("/api/sales", requireAuth, resolveShop, salesDatesRouter);
 app.use("/api/team", requireAuth, resolveShop, teamRouter);
+app.use("/api/expense-categories", requireAuth, resolveShop, expenseCategoriesRouter);
+app.use("/api/expenses", requireAuth, resolveShop, expensesRouter);
 
 // Last of the six. Its paths (/open-sales, /pay-sale/:id, …) are not under a
 // prefix of their own, so it has to mount on bare /api — which matches every

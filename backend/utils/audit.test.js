@@ -265,6 +265,16 @@ describe("ACTIONS", () => {
     assert.equal(ACTIONS.inventory.restore, "inventory.restore");
     assert.equal(ACTIONS.service.restore, "service.restore");
     assert.equal(ACTIONS.paymentMethod.restore, "payment_method.restore");
+    assert.equal(ACTIONS.expense.create, "expense.create");
+    assert.equal(ACTIONS.expense.update, "expense.update");
+    assert.equal(ACTIONS.expense.delete, "expense.delete");
+    assert.equal(ACTIONS.expense.restore, "expense.restore");
+    assert.equal(ACTIONS.expense.bulkImport, "expense.bulk_import");
+    assert.equal(ACTIONS.expenseCategory.create, "expense_category.create");
+    assert.equal(ACTIONS.expenseCategory.update, "expense_category.update");
+    assert.equal(ACTIONS.expenseCategory.delete, "expense_category.delete");
+    assert.equal(ACTIONS.expenseCategory.restore, "expense_category.restore");
+    assert.equal(ACTIONS.expenseCategory.reorder, "expense_category.reorder");
     assert.equal(ACTIONS.user.permissionsChanged, "user.permissions_changed");
     for (const group of Object.values(ACTIONS)) {
       assert.equal(Object.isFrozen(group), true);

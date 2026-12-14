@@ -161,6 +161,64 @@ const querySingleTypeTrash = async (sql, shopId, type, limit, offset) => {
       `;
       return { total: countRow?.total ?? 0, rows };
     }
+    case "expenses": {
+      const [countRow] = await sql`
+        SELECT COUNT(*)::int AS total
+        FROM expenses
+        WHERE shop_id = ${shopId} AND deleted_at IS NOT NULL
+      `;
+      const rows = await sql`
+        SELECT
+          'expenses'::text AS entity_type,
+          t.id,
+          t.deleted_at,
+          t.deleted_by,
+          u.username AS deleted_by_username,
+          t.delete_reason,
+          jsonb_build_object(
+            'expense_date', TO_CHAR(t.expense_date, 'YYYY-MM-DD'),
+            'category_id', t.category_id,
+            'category_name', t.category_name,
+            'amount', t.amount,
+            'notes', t.notes,
+            'is_adjustment', t.is_adjustment,
+            'source', t.source
+          ) AS row_data
+        FROM expenses t
+        LEFT JOIN users u ON u.id = t.deleted_by
+        WHERE t.shop_id = ${shopId} AND t.deleted_at IS NOT NULL
+        ORDER BY t.deleted_at DESC, t.id DESC
+        LIMIT ${limit} OFFSET ${offset}
+      `;
+      return { total: countRow?.total ?? 0, rows };
+    }
+    case "expense_categories": {
+      const [countRow] = await sql`
+        SELECT COUNT(*)::int AS total
+        FROM expense_categories
+        WHERE shop_id = ${shopId} AND deleted_at IS NOT NULL
+      `;
+      const rows = await sql`
+        SELECT
+          'expense_categories'::text AS entity_type,
+          t.id,
+          t.deleted_at,
+          t.deleted_by,
+          u.username AS deleted_by_username,
+          t.delete_reason,
+          jsonb_build_object(
+            'code', t.code,
+            'name', t.name,
+            'is_active', t.is_active
+          ) AS row_data
+        FROM expense_categories t
+        LEFT JOIN users u ON u.id = t.deleted_by
+        WHERE t.shop_id = ${shopId} AND t.deleted_at IS NOT NULL
+        ORDER BY t.deleted_at DESC, t.id DESC
+        LIMIT ${limit} OFFSET ${offset}
+      `;
+      return { total: countRow?.total ?? 0, rows };
+    }
   }
 };
 
@@ -171,7 +229,9 @@ const queryAllTrash = async (sql, shopId, limit, offset) => {
       (SELECT COUNT(*)::int FROM closed_sales WHERE shop_id = ${shopId} AND deleted_at IS NOT NULL) +
       (SELECT COUNT(*)::int FROM inventory WHERE shop_id = ${shopId} AND deleted_at IS NOT NULL) +
       (SELECT COUNT(*)::int FROM services WHERE shop_id = ${shopId} AND deleted_at IS NOT NULL) +
-      (SELECT COUNT(*)::int FROM payment_methods WHERE shop_id = ${shopId} AND deleted_at IS NOT NULL)
+      (SELECT COUNT(*)::int FROM payment_methods WHERE shop_id = ${shopId} AND deleted_at IS NOT NULL) +
+      (SELECT COUNT(*)::int FROM expenses WHERE shop_id = ${shopId} AND deleted_at IS NOT NULL) +
+      (SELECT COUNT(*)::int FROM expense_categories WHERE shop_id = ${shopId} AND deleted_at IS NOT NULL)
     ) AS total
   `;
 
@@ -272,6 +332,46 @@ const queryAllTrash = async (sql, shopId, limit, offset) => {
       FROM payment_methods t
       LEFT JOIN users u ON u.id = t.deleted_by
       WHERE t.shop_id = ${shopId} AND t.deleted_at IS NOT NULL
+
+      UNION ALL
+
+      SELECT
+        'expenses'::text AS entity_type,
+        t.id,
+        t.deleted_at,
+        t.deleted_by,
+        u.username AS deleted_by_username,
+        t.delete_reason,
+        jsonb_build_object(
+          'expense_date', TO_CHAR(t.expense_date, 'YYYY-MM-DD'),
+          'category_id', t.category_id,
+          'category_name', t.category_name,
+          'amount', t.amount,
+          'notes', t.notes,
+          'is_adjustment', t.is_adjustment,
+          'source', t.source
+        ) AS row_data
+      FROM expenses t
+      LEFT JOIN users u ON u.id = t.deleted_by
+      WHERE t.shop_id = ${shopId} AND t.deleted_at IS NOT NULL
+
+      UNION ALL
+
+      SELECT
+        'expense_categories'::text AS entity_type,
+        t.id,
+        t.deleted_at,
+        t.deleted_by,
+        u.username AS deleted_by_username,
+        t.delete_reason,
+        jsonb_build_object(
+          'code', t.code,
+          'name', t.name,
+          'is_active', t.is_active
+        ) AS row_data
+      FROM expense_categories t
+      LEFT JOIN users u ON u.id = t.deleted_by
+      WHERE t.shop_id = ${shopId} AND t.deleted_at IS NOT NULL
     ) combined
     ORDER BY deleted_at DESC, id DESC
     LIMIT ${limit} OFFSET ${offset}
@@ -305,6 +405,34 @@ const fetchDeletedRow = async (sql, entityType, id, shopId) => {
     case "payment_methods":
       return sql`
         SELECT * FROM payment_methods
+        WHERE id = ${id} AND shop_id = ${shopId} AND deleted_at IS NOT NULL
+      `;
+    case "expenses":
+      return sql`
+        SELECT
+          id,
+          shop_id,
+          TO_CHAR(expense_date, 'YYYY-MM-DD') AS expense_date,
+          recorded_at,
+          category_id,
+          category_name,
+          amount,
+          notes,
+          is_adjustment,
+          source,
+          import_hash,
+          created_by,
+          created_at,
+          updated_at,
+          deleted_at,
+          deleted_by,
+          delete_reason
+        FROM expenses
+        WHERE id = ${id} AND shop_id = ${shopId} AND deleted_at IS NOT NULL
+      `;
+    case "expense_categories":
+      return sql`
+        SELECT * FROM expense_categories
         WHERE id = ${id} AND shop_id = ${shopId} AND deleted_at IS NOT NULL
       `;
   }
@@ -375,6 +503,38 @@ const assertNoRestoreConflict = async (sql, entityType, shopId, row) => {
         throw conflictError(
           `Cannot restore payment method: code "${row.code}" already exists.`
         );
+      }
+      return;
+    }
+    case "expense_categories": {
+      const conflicts = await sql`
+        SELECT 1 FROM expense_categories
+        WHERE shop_id = ${shopId}
+          AND code = ${row.code}
+          AND deleted_at IS NULL
+        LIMIT 1
+      `;
+      if (conflicts.length > 0) {
+        throw conflictError(
+          `Cannot restore expense category: code "${row.code}" already exists.`
+        );
+      }
+      return;
+    }
+    case "expenses": {
+      if (row.import_hash) {
+        const conflicts = await sql`
+          SELECT 1 FROM expenses
+          WHERE shop_id = ${shopId}
+            AND import_hash = ${row.import_hash}
+            AND deleted_at IS NULL
+          LIMIT 1
+        `;
+        if (conflicts.length > 0) {
+          throw conflictError(
+            "Cannot restore expense: an active imported expense with the same import hash already exists."
+          );
+        }
       }
       return;
     }
@@ -595,6 +755,75 @@ export const makeTrashHandlers = (sql, auditQuery) => {
                 code: row.code,
                 label: row.label,
                 icon: row.icon ?? null,
+                is_active: Boolean(row.is_active),
+                previous_delete_reason: row.delete_reason ?? null,
+              },
+            }),
+          ];
+          break;
+        }
+        case "expenses": {
+          txQueries = [
+            sql`
+              UPDATE expenses
+              SET deleted_at = NULL,
+                  deleted_by = NULL,
+                  delete_reason = NULL
+              WHERE id = ${id} AND shop_id = ${req.shopId} AND deleted_at IS NOT NULL
+              RETURNING
+                id,
+                shop_id,
+                TO_CHAR(expense_date, 'YYYY-MM-DD') AS expense_date,
+                recorded_at,
+                category_id,
+                category_name,
+                amount,
+                notes,
+                is_adjustment,
+                source,
+                import_hash,
+                created_by,
+                created_at,
+                updated_at,
+                deleted_at
+            `,
+            auditQuery(req, {
+              action: ACTIONS.expense.restore,
+              entity_type: "expense",
+              entity_id: row.id,
+              entity_label: `${row.category_name} (₱${Number(row.amount).toFixed(2)})`,
+              changes: {
+                expense_date: row.expense_date,
+                category_id: row.category_id ?? null,
+                category_name: row.category_name,
+                amount: Number(row.amount),
+                notes: row.notes ?? null,
+                is_adjustment: Boolean(row.is_adjustment),
+                source: row.source,
+                previous_delete_reason: row.delete_reason ?? null,
+              },
+            }),
+          ];
+          break;
+        }
+        case "expense_categories": {
+          txQueries = [
+            sql`
+              UPDATE expense_categories
+              SET deleted_at = NULL,
+                  deleted_by = NULL,
+                  delete_reason = NULL
+              WHERE id = ${id} AND shop_id = ${req.shopId} AND deleted_at IS NOT NULL
+              RETURNING *
+            `,
+            auditQuery(req, {
+              action: ACTIONS.expenseCategory.restore,
+              entity_type: "expense_category",
+              entity_id: row.id,
+              entity_label: row.code,
+              changes: {
+                code: row.code,
+                name: row.name,
                 is_active: Boolean(row.is_active),
                 previous_delete_reason: row.delete_reason ?? null,
               },

@@ -501,4 +501,112 @@ describe("trashController.restoreTrashItem", () => {
     assert.equal(pmRes.statusCode, 200);
     assert.equal(auditEvents[1].action, ACTIONS.paymentMethod.restore);
   });
+
+  test("restores expenses and expense_categories and detects 409 uniqueness conflicts", async () => {
+    const auditEvents = [];
+    const trackingAudit = (req, event) => {
+      auditEvents.push(event);
+      return mockAuditQuery(req, event);
+    };
+
+    // expense_categories restore success
+    const catSql = createMockSql([
+      [
+        {
+          id: 40,
+          shop_id: 1,
+          code: "rent",
+          name: "Rent",
+          is_active: true,
+          delete_reason: "Mistake",
+          deleted_at: "2026-12-12T10:00:00.000Z",
+        },
+      ],
+      [],
+      [{ id: 40, code: "rent", name: "Rent", deleted_at: null }],
+    ]);
+    const catRes = await invokeHandler(
+      makeTrashHandlers(catSql, trackingAudit).restoreTrashItem,
+      { shopId: 1, params: { entityType: "expense_categories", id: "40" } }
+    );
+    assert.equal(catRes.statusCode, 200);
+    assert.equal(auditEvents[0].action, ACTIONS.expenseCategory.restore);
+
+    // expense_categories conflict 409
+    const catConflictSql = createMockSql([
+      [
+        {
+          id: 41,
+          shop_id: 1,
+          code: "rent",
+          name: "Rent",
+          deleted_at: "2026-12-12T10:00:00.000Z",
+        },
+      ],
+      [{ 1: 1 }],
+    ]);
+    const catConflictRes = await invokeHandler(
+      makeTrashHandlers(catConflictSql, trackingAudit).restoreTrashItem,
+      { shopId: 1, params: { entityType: "expense_categories", id: "41" } }
+    );
+    assert.equal(catConflictRes.statusCode, 409);
+
+    // expenses restore success (manual, no import_hash)
+    const expSql = createMockSql([
+      [
+        {
+          id: 50,
+          shop_id: 1,
+          expense_date: "2026-04-12",
+          category_id: 40,
+          category_name: "Rent",
+          amount: "5000.00",
+          notes: "April rent",
+          is_adjustment: false,
+          source: "manual",
+          import_hash: null,
+          delete_reason: null,
+          deleted_at: "2026-12-12T10:00:00.000Z",
+        },
+      ],
+      [
+        {
+          id: 50,
+          expense_date: "2026-04-12",
+          category_name: "Rent",
+          amount: "5000.00",
+          deleted_at: null,
+        },
+      ],
+    ]);
+    const expRes = await invokeHandler(
+      makeTrashHandlers(expSql, trackingAudit).restoreTrashItem,
+      { shopId: 1, params: { entityType: "expenses", id: "50" } }
+    );
+    assert.equal(expRes.statusCode, 200);
+    assert.equal(auditEvents[1].action, ACTIONS.expense.restore);
+
+    // expenses conflict 409 when import_hash collides with active row
+    const expHashConflictSql = createMockSql([
+      [
+        {
+          id: 51,
+          shop_id: 1,
+          expense_date: "2026-04-12",
+          category_name: "Gas",
+          amount: "1200.00",
+          source: "csv_import",
+          import_hash: "abc123hash",
+          deleted_at: "2026-12-12T10:00:00.000Z",
+        },
+      ],
+      [{ 1: 1 }],
+    ]);
+    const expHashConflictRes = await invokeHandler(
+      makeTrashHandlers(expHashConflictSql, trackingAudit).restoreTrashItem,
+      { shopId: 1, params: { entityType: "expenses", id: "51" } }
+    );
+    assert.equal(expHashConflictRes.statusCode, 409);
+    assert.match(expHashConflictRes.body.message, /import hash/i);
+  });
 });

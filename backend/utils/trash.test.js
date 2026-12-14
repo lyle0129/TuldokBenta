@@ -18,7 +18,7 @@ import {
 } from "./trash.js";
 
 describe("parseEntityTypeParam", () => {
-  test("accepts all 5 canonical entity types", () => {
+  test("accepts all 7 canonical entity types", () => {
     for (const type of TRASH_ENTITY_TYPES) {
       assert.equal(parseEntityTypeParam(type), type);
       assert.equal(parseEntityTypeParam(`  ${type}  `), type);
@@ -26,7 +26,7 @@ describe("parseEntityTypeParam", () => {
   });
 
   test("rejects unknown or non-string entity types with 400", () => {
-    for (const bad of ["", "all", "open_sale", "expenses", "users", null, 123]) {
+    for (const bad of ["", "all", "open_sale", "expense", "unknown_table", "users", null, 123]) {
       assert.throws(
         () => parseEntityTypeParam(bad),
         (err) => err.status === 400
@@ -91,10 +91,14 @@ describe("parseTrashQuery", () => {
     assert.equal(parseTrashQuery({ type: "service" }).type, "services");
     assert.equal(parseTrashQuery({ type: "payment_method" }).type, "payment_methods");
     assert.equal(parseTrashQuery({ type: "inventory" }).type, "inventory");
+    assert.equal(parseTrashQuery({ type: "expenses" }).type, "expenses");
+    assert.equal(parseTrashQuery({ type: "expense" }).type, "expenses");
+    assert.equal(parseTrashQuery({ type: "expense_categories" }).type, "expense_categories");
+    assert.equal(parseTrashQuery({ type: "expense_category" }).type, "expense_categories");
   });
 
-  test("rejects unknown type filters (including future tables like expenses) with 400", () => {
-    for (const bad of ["expenses", "users", "shops", "unknown"]) {
+  test("rejects unknown type filters with 400", () => {
+    for (const bad of ["unknown_table", "users", "shops", "unknown"]) {
       assert.throws(
         () => parseTrashQuery({ type: bad }),
         (err) => err.status === 400
@@ -267,6 +271,57 @@ describe("normalizeTrashRow", () => {
       label: "Maya QR",
       icon: "QrCode",
       is_active: false,
+    });
+  });
+
+  test("normalizes expenses and expense_categories rows", () => {
+    const exp = normalizeTrashRow({
+      entity_type: "expenses",
+      id: 51,
+      ...baseAudit,
+      row_data: {
+        expense_date: "2026-04-10",
+        category_id: 3,
+        category_name: "Electricity",
+        amount: "-450.00",
+        notes: "Wrong encoding",
+        is_adjustment: true,
+        source: "csv_import",
+      },
+    });
+    assert.equal(exp.entity_type, "expenses");
+    assert.equal(exp.label, "Electricity (2026-04-10)");
+    assert.match(exp.summary, /-₱450\.00/);
+    assert.match(exp.summary, /Adjustment/);
+    assert.match(exp.summary, /Wrong encoding/);
+    assert.deepEqual(exp.metadata, {
+      expense_date: "2026-04-10",
+      category_id: 3,
+      category_name: "Electricity",
+      amount: -450,
+      notes: "Wrong encoding",
+      is_adjustment: true,
+      source: "csv_import",
+    });
+
+    const cat = normalizeTrashRow({
+      entity_type: "expense_categories",
+      id: 61,
+      ...baseAudit,
+      row_data: {
+        code: "gas",
+        name: "Gas",
+        is_active: true,
+      },
+    });
+    assert.equal(cat.entity_type, "expense_categories");
+    assert.equal(cat.label, "Gas (gas)");
+    assert.match(cat.summary, /gas/);
+    assert.match(cat.summary, /Active/);
+    assert.deepEqual(cat.metadata, {
+      code: "gas",
+      name: "Gas",
+      is_active: true,
     });
   });
 });

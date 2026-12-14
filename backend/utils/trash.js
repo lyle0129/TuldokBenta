@@ -5,13 +5,15 @@
 import { badRequest } from "./saleItems.js";
 import { computeSaleTotal } from "./softDelete.js";
 
-/** Canonical soft-delete entity types supported by /api/trash in Phase 1. */
+/** Canonical soft-delete entity types supported by /api/trash. */
 export const TRASH_ENTITY_TYPES = Object.freeze([
   "open_sales",
   "closed_sales",
   "inventory",
   "services",
   "payment_methods",
+  "expenses",
+  "expense_categories",
 ]);
 
 /** Accepted `GET /api/trash?type=...` values mapped to canonical entity types. */
@@ -25,6 +27,10 @@ const TRASH_TYPE_ALIASES = Object.freeze({
   service: "services",
   payment_methods: "payment_methods",
   payment_method: "payment_methods",
+  expenses: "expenses",
+  expense: "expenses",
+  expense_categories: "expense_categories",
+  expense_category: "expense_categories",
 });
 
 export const DEFAULT_TRASH_LIMIT = 50;
@@ -199,6 +205,45 @@ export const normalizeTrashRow = (row) => {
         code,
         label: rawLabel,
         icon,
+        is_active: isActive,
+      };
+      break;
+    }
+    case "expenses": {
+      const amount = Number(data.amount ?? 0);
+      const categoryName = data.category_name ?? "Expense";
+      const expenseDate = data.expense_date ?? null;
+      const isAdjustment = Boolean(data.is_adjustment);
+      const source = data.source ?? "manual";
+      const notes = data.notes ?? null;
+      const signedAmount = `${amount < 0 ? "-" : ""}₱${formatMoney(Math.abs(amount))}`;
+      label = expenseDate ? `${categoryName} (${expenseDate})` : categoryName;
+      summary = `${signedAmount}${isAdjustment ? " · Adjustment" : ""}${
+        notes ? ` · ${notes}` : ""
+      }`;
+      metadata = {
+        expense_date: expenseDate,
+        category_id:
+          data.category_id === undefined || data.category_id === null
+            ? null
+            : Number(data.category_id),
+        category_name: categoryName,
+        amount,
+        notes,
+        is_adjustment: isAdjustment,
+        source,
+      };
+      break;
+    }
+    case "expense_categories": {
+      const code = data.code ?? "";
+      const name = data.name ?? code;
+      const isActive = Boolean(data.is_active);
+      label = code ? `${name} (${code})` : name;
+      summary = `Code: ${code || "—"} · ${isActive ? "Active" : "Inactive"}`;
+      metadata = {
+        code,
+        name,
         is_active: isActive,
       };
       break;

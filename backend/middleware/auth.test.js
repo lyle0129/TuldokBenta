@@ -215,4 +215,42 @@ describe("requirePermission", () => {
     assert.equal(missing.nexted, false);
     assert.equal(missing.res.statusCode, 403);
   });
+
+  test("accepts multiple permissions via .some(...) matching requireRole(...roles)", async () => {
+    const guard = requirePermission(PERMISSIONS.EXPENSES_MANAGE, PERMISSIONS.REPORTS_PNL);
+
+    const firstOnly = fakeReq();
+    firstOnly.user = { id: 10, role: "manager", permissions: [PERMISSIONS.EXPENSES_MANAGE] };
+    assert.equal((await run(guard, firstOnly)).nexted, true);
+
+    const secondOnly = fakeReq();
+    secondOnly.user = { id: 11, role: "manager", permissions: [PERMISSIONS.REPORTS_PNL] };
+    assert.equal((await run(guard, secondOnly)).nexted, true);
+
+    const neither = fakeReq();
+    neither.user = { id: 12, role: "manager", permissions: [PERMISSIONS.TRASH_VIEW] };
+    const denied = await run(guard, neither);
+    assert.equal(denied.nexted, false);
+    assert.equal(denied.res.statusCode, 403);
+
+    const legacyMatch = fakeReq();
+    legacyMatch.user = { id: 13, role: "manager" };
+    assert.equal(
+      (await run(requirePermission(PERMISSIONS.AUDIT_VIEW, PERMISSIONS.EXPENSES_MANAGE), legacyMatch))
+        .nexted,
+      true
+    );
+
+    const legacyNoMatch = fakeReq();
+    legacyNoMatch.user = { id: 14, role: "manager" };
+    assert.equal(
+      (await run(requirePermission(PERMISSIONS.AUDIT_VIEW, PERMISSIONS.TRASH_RESTORE), legacyNoMatch))
+        .nexted,
+      false
+    );
+
+    const worker = fakeReq();
+    worker.user = { id: 15, role: "worker", permissions: [PERMISSIONS.EXPENSES_MANAGE] };
+    assert.equal((await run(guard, worker)).nexted, false);
+  });
 });

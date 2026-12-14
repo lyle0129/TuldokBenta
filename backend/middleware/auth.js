@@ -58,20 +58,25 @@ export const requireRole =
  * - legacy pre-v2 manager JWT without permissions claim: fall back to MANAGER_DEFAULT_PERMISSIONS
  * - everyone else (workers, missing user): 403
  */
-export const requirePermission = (permission) => (req, res, next) => {
-  if (req.user?.role === "super_admin") {
-    return next();
-  }
-  if (Array.isArray(req.user?.permissions)) {
-    if (req.user.permissions.includes(permission)) {
+export const requirePermission =
+  (...permissions) =>
+  (req, res, next) => {
+    if (req.user?.role === "super_admin") {
       return next();
+    }
+    if (req.user?.role !== "manager") {
+      return res.status(403).json({ message: "You do not have permission for this action" });
+    }
+    if (Array.isArray(req.user.permissions)) {
+      if (permissions.some((permission) => req.user.permissions.includes(permission))) {
+        return next();
+      }
+      return res.status(403).json({ message: "You do not have permission for this action" });
+    }
+    if (req.user.permissions === undefined) {
+      if (permissions.some((permission) => MANAGER_DEFAULT_PERMISSIONS.includes(permission))) {
+        return next();
+      }
     }
     return res.status(403).json({ message: "You do not have permission for this action" });
-  }
-  if (req.user?.role === "manager" && req.user?.permissions === undefined) {
-    if (MANAGER_DEFAULT_PERMISSIONS.includes(permission)) {
-      return next();
-    }
-  }
-  return res.status(403).json({ message: "You do not have permission for this action" });
-};
+  };

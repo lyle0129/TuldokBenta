@@ -68,6 +68,20 @@ export const ACTIONS = Object.freeze({
     restore: "payment_method.restore",
     reorder: "payment_method.reorder",
   }),
+  expense: Object.freeze({
+    create: "expense.create",
+    update: "expense.update",
+    delete: "expense.delete",
+    restore: "expense.restore",
+    bulkImport: "expense.bulk_import",
+  }),
+  expenseCategory: Object.freeze({
+    create: "expense_category.create",
+    update: "expense_category.update",
+    delete: "expense_category.delete",
+    restore: "expense_category.restore",
+    reorder: "expense_category.reorder",
+  }),
   // Written here rather than in ticket 06 so the vocabulary stays in one place
   // and the read endpoint's filter list is complete before the routes exist.
   user: Object.freeze({

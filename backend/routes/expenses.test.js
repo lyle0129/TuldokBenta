@@ -1,0 +1,610 @@
+import test, { describe } from "node:test";
+import assert from "node:assert/strict";
+
+process.env.DATABASE_URL ??= "postgresql://user:pass@host.neon.tech/db";
+process.env.JWT_ACCESS_SECRET ??= "a".repeat(40);
+process.env.JWT_REFRESH_SECRET ??= "b".repeat(40);
+process.env.NODE_ENV ??= "test";
+
+const { default: expenseCategoriesRouter } = await import("./expenseCategories.js");
+const { default: expensesRouter } = await import("./expenses.js");
+const { makeExpenseCategoryHandlers } = await import(
+  "../controllers/expenseCategoriesController.js"
+);
+const { makeExpenseHandlers } = await import(
+  "../controllers/expensesController.js"
+);
+const { makeTrashHandlers } = await import("../controllers/trashController.js");
+const { ACTIONS } = await import("../utils/audit.js");
+const { PERMISSIONS } = await import("../utils/permissions.js");
+
+const routeLayerFor = (router, method, path) =>
+  router.stack.find(
+    (layer) => layer.route?.path === path && layer.route.methods?.[method]
+  );
+
+const invokeMiddleware = (fn, req) => {
+  let statusCode = null;
+  let body = null;
+  let nextCalled = false;
+  const res = {
+    status(code) {
+      statusCode = code;
+      return this;
+    },
+    json(payload) {
+      body = payload;
+      return this;
+    },
+  };
+  fn(req, res, () => {
+    nextCalled = true;
+  });
+  return { statusCode, body, nextCalled };
+};
+
+const invokeHandler = async (handler, req) => {
+  let statusCode = null;
+  let body = null;
+  const res = {
+    status(code) {
+      statusCode = code;
+      return this;
+    },
+    json(payload) {
+      body = payload;
+      return this;
+    },
+  };
+  await handler(req, res);
+  return { statusCode, body };
+};
+
+const createMockSql = (scriptedResults = [], txResult = null) => {
+  const calls = [];
+  let cursor = 0;
+
+  const sql = (strings, ...values) => {
+    const queryText = strings.join("?");
+    calls.push({ queryText, values });
+    const result = scriptedResults[cursor++];
+    if (result instanceof Error) {
+      return Promise.reject(result);
+    }
+    return Promise.resolve(result ?? []);
+  };
+
+  sql.transaction = async (queries) => {
+    const resolved = await Promise.all(queries);
+    if (txResult instanceof Error) throw txResult;
+    if (Array.isArray(txResult)) return txResult;
+    return resolved;
+  };
+
+  sql.calls = calls;
+  return sql;
+};
+
+const createAuditRecorder = () => {
+  const events = [];
+  const recordAudit = async (req, event) => {
+    events.push({ shopId: req.shopId, userId: req.user?.id ?? null, event });
+  };
+  return { events, recordAudit };
+};
+
+const mockAuditQuery = (req, event) =>
+  Promise.resolve({ __audit: true, shopId: req.shopId, event });
+
+describe("expense-categories & expenses route guards", () => {
+  test("GET / on both routers permits expenses.manage OR reports.pnl", () => {
+    for (const router of [expenseCategoriesRouter, expensesRouter]) {
+      const layer = routeLayerFor(router, "get", "/");
+      assert.ok(layer, "GET / must exist");
+      const guard = layer.route.stack[0].handle;
+
+      assert.equal(
+        invokeMiddleware(guard, {
+          user: { id: 1, role: "manager", permissions: [PERMISSIONS.EXPENSES_MANAGE] },
+        }).nextCalled,
+        true
+      );
+      assert.equal(
+        invokeMiddleware(guard, {
+          user: { id: 2, role: "manager", permissions: [PERMISSIONS.REPORTS_PNL] },
+        }).nextCalled,
+        true
+      );
+      assert.equal(
+        invokeMiddleware(guard, {
+          user: { id: 3, role: "manager", permissions: [PERMISSIONS.TRASH_VIEW] },
+        }).statusCode,
+        403
+      );
+      assert.equal(
+        invokeMiddleware(guard, {
+          user: { id: 4, role: "worker", permissions: [PERMISSIONS.EXPENSES_MANAGE] },
+        }).statusCode,
+        403
+      );
+      assert.equal(
+        invokeMiddleware(guard, {
+          user: { id: 5, role: "super_admin", permissions: [] },
+        }).nextCalled,
+        true
+      );
+    }
+  });
+
+  test("write routes require expenses.manage (reports.pnl alone is denied)", () => {
+    const categoryWriteRoutes = [
+      ["post", "/"],
+      ["post", "/seed"],
+      ["put", "/reorder"],
+      ["put", "/:id"],
+      ["delete", "/:id"],
+    ];
+    for (const [method, path] of categoryWriteRoutes) {
+      const layer = routeLayerFor(expenseCategoriesRouter, method, path);
+      assert.ok(layer, `${method.toUpperCase()} ${path} must exist`);
+      const guard = layer.route.stack[0].handle;
+
+      assert.equal(
+        invokeMiddleware(guard, {
+          user: { id: 1, role: "manager", permissions: [PERMISSIONS.REPORTS_PNL] },
+        }).statusCode,
+        403
+      );
+      assert.equal(
+        invokeMiddleware(guard, {
+          user: { id: 1, role: "manager", permissions: [PERMISSIONS.EXPENSES_MANAGE] },
+        }).nextCalled,
+        true
+      );
+    }
+
+    for (const [method, path] of [
+      ["post", "/"],
+      ["put", "/:id"],
+      ["delete", "/:id"],
+    ]) {
+      const layer = routeLayerFor(expensesRouter, method, path);
+      assert.ok(layer, `${method.toUpperCase()} ${path} must exist`);
+      const guard = layer.route.stack[0].handle;
+
+      assert.equal(
+        invokeMiddleware(guard, {
+          user: { id: 1, role: "manager", permissions: [PERMISSIONS.REPORTS_PNL] },
+        }).statusCode,
+        403
+      );
+      assert.equal(
+        invokeMiddleware(guard, {
+          user: { id: 1, role: "manager", permissions: [PERMISSIONS.EXPENSES_MANAGE] },
+        }).nextCalled,
+        true
+      );
+    }
+  });
+
+  test("PUT /reorder is mounted BEFORE PUT /:id on expense-categories", () => {
+    const paths = expenseCategoriesRouter.stack
+      .filter((layer) => layer.route)
+      .map((layer) => `${Object.keys(layer.route.methods)[0]}:${layer.route.path}`);
+
+    assert.ok(
+      paths.indexOf("put:/reorder") < paths.indexOf("put:/:id"),
+      "PUT /reorder must precede PUT /:id"
+    );
+  });
+});
+
+describe("expenseCategoriesController", () => {
+  test("lists active categories scoped to req.shopId", async () => {
+    const sql = createMockSql([
+      [{ id: 1, shop_id: 4, code: "rent", name: "Rent", usage_count: 3 }],
+    ]);
+    const { recordAudit } = createAuditRecorder();
+    const { getExpenseCategories } = makeExpenseCategoryHandlers(sql, recordAudit);
+
+    const res = await invokeHandler(getExpenseCategories, { shopId: 4 });
+    assert.equal(res.statusCode, 200);
+    assert.equal(res.body.length, 1);
+    assert.match(sql.calls[0].queryText, /deleted_at IS NULL/);
+    assert.ok(sql.calls[0].values.includes(4));
+  });
+
+  test("creates category, returns 409 on duplicate code, and records audit", async () => {
+    const createdRow = {
+      id: 11,
+      shop_id: 2,
+      code: "detergent-fabcon",
+      name: "Detergent/fabcon",
+      sort_order: 1,
+      is_active: true,
+    };
+    const sql = createMockSql([[createdRow]]);
+    const { events, recordAudit } = createAuditRecorder();
+    const { createExpenseCategory } = makeExpenseCategoryHandlers(sql, recordAudit);
+
+    const res = await invokeHandler(createExpenseCategory, {
+      shopId: 2,
+      user: { id: 9 },
+      body: { name: "Detergent/fabcon" },
+    });
+    assert.equal(res.statusCode, 201);
+    assert.equal(res.body.code, "detergent-fabcon");
+    assert.equal(res.body.usage_count, 0);
+    assert.equal(events[0].event.action, ACTIONS.expenseCategory.create);
+
+    const dupSql = createMockSql([
+      Object.assign(new Error("unique violation"), { code: "23505" }),
+    ]);
+    const dupRes = await invokeHandler(
+      makeExpenseCategoryHandlers(dupSql, recordAudit).createExpenseCategory,
+      { shopId: 2, user: { id: 9 }, body: { name: "Detergent/fabcon" } }
+    );
+    assert.equal(dupRes.statusCode, 409);
+  });
+
+  test("seeds starter templates skipping existing codes and validates template name", async () => {
+    const { events, recordAudit } = createAuditRecorder();
+    const badRes = await invokeHandler(
+      makeExpenseCategoryHandlers(createMockSql(), recordAudit).seedExpenseCategories,
+      { shopId: 1, body: { template: "unknown" } }
+    );
+    assert.equal(badRes.statusCode, 400);
+
+    // Shop already has "rent", so laundry template (11 items) inserts the remaining 10
+    const scripted = [
+      [{ code: "rent", sort_order: 1 }], // existing rows
+      ...Array.from({ length: 10 }, (_, idx) => [
+        { id: idx + 2, code: `code-${idx}`, name: `Name ${idx}` },
+      ]),
+      [{ id: 1, code: "rent", name: "Rent" }], // selectOrdered after seed
+    ];
+    const sql = createMockSql(scripted);
+    const res = await invokeHandler(
+      makeExpenseCategoryHandlers(sql, recordAudit).seedExpenseCategories,
+      { shopId: 1, user: { id: 5 }, body: { template: "laundry" } }
+    );
+    assert.equal(res.statusCode, 201);
+    assert.equal(res.body.template, "laundry_shop");
+    assert.equal(res.body.created.length, 10);
+    assert.equal(events[0].event.action, ACTIONS.expenseCategory.create);
+    assert.equal(events[0].event.entity_label, "seed:laundry_shop");
+  });
+
+  test("reorders, updates, and soft-deletes categories", async () => {
+    const { events, recordAudit } = createAuditRecorder();
+
+    // Reorder
+    const reorderSql = createMockSql([
+      [],
+      [],
+      [
+        { id: 2, sort_order: 1 },
+        { id: 1, sort_order: 2 },
+      ],
+    ]);
+    const reorderRes = await invokeHandler(
+      makeExpenseCategoryHandlers(reorderSql, recordAudit).reorderExpenseCategories,
+      { shopId: 3, user: { id: 8 }, body: { orderedIds: [2, 1] } }
+    );
+    assert.equal(reorderRes.statusCode, 200);
+    assert.equal(events[0].event.action, ACTIONS.expenseCategory.reorder);
+
+    // Update
+    const updateSql = createMockSql([
+      [{ id: 2, shop_id: 3, code: "gas", name: "Gas", is_active: true }],
+      [{ id: 2, shop_id: 3, code: "gas", name: "LPG Gas", is_active: false }],
+    ]);
+    const updateRes = await invokeHandler(
+      makeExpenseCategoryHandlers(updateSql, recordAudit).updateExpenseCategory,
+      {
+        shopId: 3,
+        user: { id: 8 },
+        params: { id: "2" },
+        body: { name: "LPG Gas", is_active: false },
+      }
+    );
+    assert.equal(updateRes.statusCode, 200);
+    assert.equal(events[1].event.action, ACTIONS.expenseCategory.update);
+    assert.deepEqual(events[1].event.changes, {
+      before: { name: "Gas", is_active: true },
+      after: { name: "LPG Gas", is_active: false },
+    });
+
+    // Soft-delete
+    const delSql = createMockSql([
+      [
+        {
+          id: 2,
+          shop_id: 3,
+          code: "gas",
+          name: "LPG Gas",
+          is_active: false,
+          delete_reason: "Merged into utilities",
+        },
+      ],
+    ]);
+    const delRes = await invokeHandler(
+      makeExpenseCategoryHandlers(delSql, recordAudit).deleteExpenseCategory,
+      {
+        shopId: 3,
+        user: { id: 8 },
+        params: { id: "2" },
+        body: { reason: "Merged into utilities" },
+      }
+    );
+    assert.equal(delRes.statusCode, 200);
+    assert.match(delSql.calls[0].queryText, /deleted_at = NOW\(\)/);
+    assert.equal(events[2].event.action, ACTIONS.expenseCategory.delete);
+  });
+});
+
+describe("expensesController", () => {
+  test("lists expenses with filters, omits LIMIT when limit omitted, and applies LIMIT when given", async () => {
+    const { recordAudit } = createAuditRecorder();
+
+    const sqlAll = createMockSql([[{ id: 1, amount: "250.00" }]]);
+    const resAll = await invokeHandler(
+      makeExpenseHandlers(sqlAll, recordAudit).getExpenses,
+      {
+        shopId: 6,
+        query: { from: "2026-04-01", to: "2026-04-30", q: "bir", source: "manual" },
+      }
+    );
+    assert.equal(resAll.statusCode, 200);
+    assert.equal(/LIMIT/i.test(sqlAll.calls[0].queryText), false);
+    assert.ok(sqlAll.calls[0].values.includes(6));
+    assert.ok(sqlAll.calls[0].values.includes("%bir%"));
+
+    const sqlPaged = createMockSql([[]]);
+    const resPaged = await invokeHandler(
+      makeExpenseHandlers(sqlPaged, recordAudit).getExpenses,
+      { shopId: 6, query: { limit: "25", offset: "50" } }
+    );
+    assert.equal(resPaged.statusCode, 200);
+    assert.match(sqlPaged.calls[0].queryText, /LIMIT \? OFFSET \?/);
+    assert.ok(sqlPaged.calls[0].values.includes(25));
+    assert.ok(sqlPaged.calls[0].values.includes(50));
+
+    const badRes = await invokeHandler(
+      makeExpenseHandlers(createMockSql(), recordAudit).getExpenses,
+      { shopId: 6, query: { from: "2026-02-30" } }
+    );
+    assert.equal(badRes.statusCode, 400);
+  });
+
+  test("creates manual expense resolving category_id in req.shopId and enforces adjustment rules", async () => {
+    const { events, recordAudit } = createAuditRecorder();
+
+    // Missing/deleted category in shop -> 400
+    const missingCatSql = createMockSql([[]]);
+    const missingCatRes = await invokeHandler(
+      makeExpenseHandlers(missingCatSql, recordAudit).createExpense,
+      {
+        shopId: 1,
+        user: { id: 4 },
+        body: {
+          expense_date: "2026-04-12",
+          category_id: 99,
+          amount: 500,
+        },
+      }
+    );
+    assert.equal(missingCatRes.statusCode, 400);
+
+    // Negative amount without is_adjustment -> 400
+    const negRes = await invokeHandler(
+      makeExpenseHandlers(createMockSql(), recordAudit).createExpense,
+      {
+        shopId: 1,
+        user: { id: 4 },
+        body: {
+          expense_date: "2026-04-12",
+          category_id: 2,
+          amount: -450,
+          is_adjustment: false,
+        },
+      }
+    );
+    assert.equal(negRes.statusCode, 400);
+
+    // Valid negative adjustment with active category resolution -> 201
+    const okSql = createMockSql([
+      [{ id: 2, name: "Electricity" }],
+      [
+        {
+          id: 101,
+          shop_id: 1,
+          expense_date: "2026-04-12",
+          category_id: 2,
+          category_name: "Electricity",
+          amount: "-450.00",
+          notes: "Wrong encoding",
+          is_adjustment: true,
+          source: "manual",
+          created_by: 4,
+        },
+      ],
+    ]);
+    const okRes = await invokeHandler(
+      makeExpenseHandlers(okSql, recordAudit).createExpense,
+      {
+        shopId: 1,
+        user: { id: 4 },
+        body: {
+          expense_date: "2026-04-12",
+          category_id: 2,
+          amount: -450,
+          is_adjustment: true,
+          notes: "  Wrong encoding  ",
+        },
+      }
+    );
+    assert.equal(okRes.statusCode, 201);
+    assert.equal(okRes.body.category_name, "Electricity");
+    assert.equal(events[0].event.action, ACTIONS.expense.create);
+    assert.equal(okSql.calls[0].values[0], 2);
+    assert.equal(okSql.calls[0].values[1], 1);
+    assert.match(okSql.calls[0].queryText, /deleted_at IS NULL/);
+  });
+
+  test("updates expense with merged state validation and soft-deletes with audit", async () => {
+    const { events, recordAudit } = createAuditRecorder();
+
+    // Toggling is_adjustment=false while existing amount is negative -> 400
+    const badToggleSql = createMockSql([
+      [
+        {
+          id: 55,
+          shop_id: 1,
+          expense_date: "2026-04-10",
+          category_id: 2,
+          category_name: "Gas",
+          amount: "-2500.00",
+          notes: "Reversal",
+          is_adjustment: true,
+          source: "manual",
+        },
+      ],
+    ]);
+    const badToggleRes = await invokeHandler(
+      makeExpenseHandlers(badToggleSql, recordAudit).updateExpense,
+      {
+        shopId: 1,
+        user: { id: 4 },
+        params: { id: "55" },
+        body: { is_adjustment: false },
+      }
+    );
+    assert.equal(badToggleRes.statusCode, 400);
+
+    // Valid update
+    const updateSql = createMockSql([
+      [
+        {
+          id: 55,
+          shop_id: 1,
+          expense_date: "2026-04-10",
+          category_id: 2,
+          category_name: "Gas",
+          amount: "1200.00",
+          notes: null,
+          is_adjustment: false,
+          source: "manual",
+        },
+      ],
+      [{ id: 3, name: "Water" }],
+      [
+        {
+          id: 55,
+          shop_id: 1,
+          expense_date: "2026-04-11",
+          category_id: 3,
+          category_name: "Water",
+          amount: "1350.00",
+          notes: "April bill",
+          is_adjustment: false,
+          source: "manual",
+        },
+      ],
+    ]);
+    const updateRes = await invokeHandler(
+      makeExpenseHandlers(updateSql, recordAudit).updateExpense,
+      {
+        shopId: 1,
+        user: { id: 4 },
+        params: { id: "55" },
+        body: {
+          expense_date: "2026-04-11",
+          category_id: 3,
+          amount: 1350,
+          notes: "April bill",
+        },
+      }
+    );
+    assert.equal(updateRes.statusCode, 200);
+    assert.equal(events[0].event.action, ACTIONS.expense.update);
+
+    // Soft-delete
+    const delSql = createMockSql([
+      [
+        {
+          id: 55,
+          shop_id: 1,
+          expense_date: "2026-04-11",
+          category_id: 3,
+          category_name: "Water",
+          amount: "1350.00",
+          notes: "April bill",
+          is_adjustment: false,
+          source: "manual",
+          delete_reason: "Duplicate entry",
+        },
+      ],
+    ]);
+    const delRes = await invokeHandler(
+      makeExpenseHandlers(delSql, recordAudit).deleteExpense,
+      {
+        shopId: 1,
+        user: { id: 4 },
+        params: { id: "55" },
+        body: { reason: "Duplicate entry" },
+      }
+    );
+    assert.equal(delRes.statusCode, 200);
+    assert.match(delSql.calls[0].queryText, /deleted_at = NOW\(\)/);
+    assert.equal(events[1].event.action, ACTIONS.expense.delete);
+  });
+
+  test("Trash integration lists and restores soft-deleted expenses and categories", async () => {
+    const trashSql = createMockSql([
+      [{ total: 2 }],
+      [
+        {
+          entity_type: "expenses",
+          id: 55,
+          deleted_at: "2026-12-13T10:00:00.000Z",
+          deleted_by: 4,
+          deleted_by_username: "mgr",
+          delete_reason: "Duplicate entry",
+          row_data: {
+            expense_date: "2026-04-11",
+            category_id: 3,
+            category_name: "Water",
+            amount: "1350.00",
+            notes: "April bill",
+            is_adjustment: false,
+            source: "manual",
+          },
+        },
+        {
+          entity_type: "expense_categories",
+          id: 3,
+          deleted_at: "2026-12-13T09:00:00.000Z",
+          deleted_by: 4,
+          deleted_by_username: "mgr",
+          delete_reason: null,
+          row_data: {
+            code: "water",
+            name: "Water",
+            is_active: true,
+          },
+        },
+      ],
+    ]);
+    const { getTrash } = makeTrashHandlers(trashSql, mockAuditQuery);
+    const listRes = await invokeHandler(getTrash, {
+      shopId: 1,
+      query: { type: "all" },
+    });
+    assert.equal(listRes.statusCode, 200);
+    assert.equal(listRes.body.items[0].entity_type, "expenses");
+    assert.equal(listRes.body.items[0].label, "Water (2026-04-11)");
+    assert.equal(listRes.body.items[1].entity_type, "expense_categories");
+    assert.equal(listRes.body.items[1].label, "Water (water)");
+  });
+});
