@@ -18,6 +18,13 @@ import React from "react";
 import { screen, fireEvent, waitFor, within } from "@testing-library/react";
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import ReportSalesList from "../components/reporting/ReportSalesList";
+
+const mockExportSalesReportXlsx = vi.hoisted(() =>
+  vi.fn(async () => "shop-sales-report.xlsx")
+);
+vi.mock("../utils/exportXlsx", () => ({
+  exportSalesReportXlsx: mockExportSalesReportXlsx,
+}));
 // Imported statically: pulled in lazily inside a test, the recharts dependency
 // costs more than the per-test timeout allows.
 import Reporting from "../pages/Reporting";
@@ -217,6 +224,8 @@ describe("Reporting page", () => {
   };
 
   beforeEach(() => {
+    mockExportSalesReportXlsx.mockReset();
+    mockExportSalesReportXlsx.mockResolvedValue("shop-sales-report.xlsx");
     requestedUrls = [];
     vi.stubGlobal(
       "fetch",
@@ -399,5 +408,50 @@ describe("Reporting page", () => {
     renderPage();
     await waitFor(() => expect(screen.getByRole("alert")).toBeInTheDocument());
     expect(screen.queryByText("Collected")).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /Export XLSX/i })).toBeDisabled();
+  });
+
+  it("exports the active sales dataset via Export XLSX button and shows loading/error feedback", async () => {
+    let resolveExport;
+    mockExportSalesReportXlsx.mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          resolveExport = resolve;
+        })
+    );
+
+    renderPage();
+    await screen.findByText("Collected");
+
+    const exportBtn = screen.getByRole("button", { name: /Export XLSX/i });
+    expect(exportBtn).toBeEnabled();
+    fireEvent.click(exportBtn);
+
+    expect(
+      screen.getByRole("button", { name: /Exporting…/i })
+    ).toBeDisabled();
+    expect(mockExportSalesReportXlsx).toHaveBeenCalledTimes(1);
+    expect(mockExportSalesReportXlsx).toHaveBeenCalledWith(
+      expect.objectContaining({
+        from: today,
+        to: today,
+        booked: [],
+        carriedOver: [paidTodayOpenedYesterday],
+        analytics: expect.objectContaining({
+          collected: expect.objectContaining({ count: 1, total: 100 }),
+        }),
+      })
+    );
+
+    resolveExport("shop-sales-report.xlsx");
+    await waitFor(() =>
+      expect(screen.getByRole("button", { name: /Export XLSX/i })).toBeEnabled()
+    );
+
+    mockExportSalesReportXlsx.mockRejectedValueOnce(new Error("Export failed"));
+    fireEvent.click(screen.getByRole("button", { name: /Export XLSX/i }));
+    await waitFor(() =>
+      expect(screen.getByRole("alert")).toHaveTextContent("Export failed")
+    );
   });
 });

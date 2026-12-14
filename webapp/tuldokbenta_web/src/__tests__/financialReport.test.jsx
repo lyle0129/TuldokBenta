@@ -6,6 +6,13 @@ import React from "react";
 import { screen, fireEvent, waitFor, within } from "@testing-library/react";
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import FinancialReport from "../pages/FinancialReport";
+
+const mockExportPnlReportXlsx = vi.hoisted(() =>
+  vi.fn(async () => "shop-pnl-cash.xlsx")
+);
+vi.mock("../utils/exportXlsx", () => ({
+  exportPnlReportXlsx: mockExportPnlReportXlsx,
+}));
 import { ROLES, accessForPath } from "../components/shared/navItems";
 import { PERMISSIONS } from "../utils/permissions";
 import { renderWithQuery } from "./utils/renderWithQuery.jsx";
@@ -88,6 +95,8 @@ describe("FinancialReport page", () => {
   let requestedUrls;
 
   beforeEach(() => {
+    mockExportPnlReportXlsx.mockReset();
+    mockExportPnlReportXlsx.mockResolvedValue("shop-pnl-cash.xlsx");
     requestedUrls = [];
     vi.stubGlobal(
       "fetch",
@@ -269,5 +278,63 @@ describe("FinancialReport page", () => {
     await waitFor(() => expect(screen.getByRole("alert")).toBeInTheDocument());
     expect(screen.getByRole("alert")).toHaveTextContent("Database unavailable");
     expect(screen.queryByText("Gross Sales")).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /Export XLSX/i })).toBeDisabled();
+  });
+
+  it("exports the active P&L dataset via Export XLSX button and shows loading/error feedback", async () => {
+    let resolveExport;
+    mockExportPnlReportXlsx.mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          resolveExport = resolve;
+        })
+    );
+
+    renderWithQuery(<FinancialReport />);
+    await screen.findByText("Gross Sales");
+
+    // Switch to Accrual and Monthly so we verify active basis & granularity pass through
+    fireEvent.click(screen.getByRole("button", { name: "Accrual (Booked)" }));
+    fireEvent.click(screen.getByRole("tab", { name: "Monthly" }));
+
+    const exportBtn = screen.getByRole("button", { name: /Export XLSX/i });
+    expect(exportBtn).toBeEnabled();
+    fireEvent.click(exportBtn);
+
+    expect(
+      screen.getByRole("button", { name: /Exporting…/i })
+    ).toBeDisabled();
+    expect(mockExportPnlReportXlsx).toHaveBeenCalledTimes(1);
+    expect(mockExportPnlReportXlsx).toHaveBeenCalledWith(
+      expect.objectContaining({
+        basis: "accrual",
+        from: monthStart,
+        to: today,
+        granularity: "monthly",
+        filteredSales: [openBookedInRange],
+        filteredExpenses: expect.arrayContaining([
+          expect.objectContaining({ id: 101 }),
+          expect.objectContaining({ id: 102 }),
+          expect.objectContaining({ id: 103 }),
+        ]),
+        pnl: expect.objectContaining({
+          basis: "accrual",
+          grossSales: 2500,
+          totalExpenses: 900,
+          netProfit: 1600,
+        }),
+      })
+    );
+
+    resolveExport("shop-pnl-accrual.xlsx");
+    await waitFor(() =>
+      expect(screen.getByRole("button", { name: /Export XLSX/i })).toBeEnabled()
+    );
+
+    mockExportPnlReportXlsx.mockRejectedValueOnce(new Error("XLSX write failed"));
+    fireEvent.click(screen.getByRole("button", { name: /Export XLSX/i }));
+    await waitFor(() =>
+      expect(screen.getByRole("alert")).toHaveTextContent("XLSX write failed")
+    );
   });
 });

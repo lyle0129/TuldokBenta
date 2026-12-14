@@ -3,6 +3,7 @@ import { useEffect, useMemo, useState } from "react";
 import {
   Banknote,
   ChevronDown,
+  Download,
   Percent,
   Receipt,
   TrendingDown,
@@ -22,6 +23,7 @@ import {
 } from "recharts";
 import { useClosedSalesWindow, useOpenSales } from "../hooks/useSales";
 import { useExpenseCategories, useExpenses } from "../hooks/useExpenses";
+import { useActiveShop } from "../hooks/useActiveShop";
 import RangeStepper from "../components/reporting/RangeStepper";
 import ReportSalesList from "../components/reporting/ReportSalesList";
 import ChartTooltip from "../components/charts/ChartTooltip";
@@ -39,6 +41,7 @@ import {
   normalizeExpenseDate,
   pnlPresetRange,
 } from "../utils/pnlMetrics";
+import { exportPnlReportXlsx } from "../utils/exportXlsx";
 
 const GRANULARITIES = [
   { id: "daily", label: "Daily" },
@@ -174,12 +177,15 @@ const formatPct = (val) => (val === null || val === undefined ? "—" : `${val.t
 
 const FinancialReport = () => {
   const today = todayISODate();
+  const { shop } = useActiveShop();
   const [filters, setFilters] = useState(initialFilters);
   const [basis, setBasis] = useState(PNL_BASIS.CASH);
   const [granularity, setGranularity] = useState("daily");
   const [salesOpen, setSalesOpen] = useState(false);
   const [expensesOpen, setExpensesOpen] = useState(false);
   const [expensePage, setExpensePage] = useState(1);
+  const [exporting, setExporting] = useState(false);
+  const [exportError, setExportError] = useState(null);
 
   const { from, to } = filters;
 
@@ -276,6 +282,27 @@ const FinancialReport = () => {
     setExpensePage(1);
   };
 
+  const handleExportXlsx = async () => {
+    setExporting(true);
+    setExportError(null);
+    try {
+      await exportPnlReportXlsx({
+        pnl,
+        basis,
+        from,
+        to,
+        shop,
+        granularity,
+        filteredSales: pnl.activeSales,
+        filteredExpenses: pnl.filteredExpenses,
+      });
+    } catch (err) {
+      setExportError(err?.message || "Failed to export P&L report.");
+    } finally {
+      setExporting(false);
+    }
+  };
+
   const tabClass = (active) =>
     `px-4 min-h-11 rounded-md border text-sm font-medium whitespace-nowrap flex-shrink-0 transition-colors ${
       active
@@ -339,9 +366,23 @@ const FinancialReport = () => {
           >
             {pnl.basisLabel}
           </span>
-          {/* Chunk 14: Export XLSX button hook (wire exportXlsx.js here) */}
+          <button
+            type="button"
+            onClick={handleExportXlsx}
+            disabled={isLoading || Boolean(error) || exporting}
+            className="inline-flex items-center justify-center gap-2 px-4 min-h-11 rounded-md bg-emerald-600 hover:bg-emerald-700 disabled:opacity-50 disabled:cursor-not-allowed text-white text-sm font-medium transition-colors"
+          >
+            <Download size={16} aria-hidden="true" />
+            {exporting ? "Exporting…" : "Export XLSX"}
+          </button>
         </div>
       </div>
+
+      {exportError && (
+        <p role="alert" className={`${alertClass} mb-4`}>
+          {exportError}
+        </p>
+      )}
 
       {/* ── Toolbar ── */}
       <div className="bg-white dark:bg-gray-800 border border-gray-200 dark:border-gray-700 rounded-xl shadow-sm p-4 sm:p-6 mb-6 transition-colors space-y-4">

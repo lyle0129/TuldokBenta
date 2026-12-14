@@ -1,7 +1,8 @@
 // pages/Reporting.jsx
 import { useMemo, useState } from "react";
-import { Banknote, Clock, FileText } from "lucide-react";
+import { Banknote, Clock, Download, FileText } from "lucide-react";
 import { useOpenSales, useClosedSalesWindow } from "../hooks/useSales";
+import { useActiveShop } from "../hooks/useActiveShop";
 import { useReportAnalytics } from "../hooks/useReportAnalytics";
 import ReportToolbar from "../components/reporting/ReportToolbar";
 import ReportSalesList from "../components/reporting/ReportSalesList";
@@ -15,6 +16,7 @@ import { filterSales } from "../utils/filterSales";
 import { formatCurrency, formatDayLabel } from "../utils/format";
 import { presetRange } from "../utils/dateRange";
 import { isPaidAsOf } from "../utils/reportMetrics";
+import { exportSalesReportXlsx } from "../utils/exportXlsx";
 
 const GRANULARITIES = [
   { id: "daily", label: "Daily" },
@@ -49,11 +51,14 @@ const initialFilters = () => ({
  * failure than being wrong: nothing looks broken.
  */
 const Reporting = () => {
+  const { shop } = useActiveShop();
   const [filters, setFilters] = useState(initialFilters);
   const [granularity, setGranularity] = useState("daily");
   const [chartsOpen, setChartsOpen] = useState(false);
   const [bookedOpen, setBookedOpen] = useState(false);
   const [carriedOpen, setCarriedOpen] = useState(false);
+  const [exporting, setExporting] = useState(false);
+  const [exportError, setExportError] = useState(null);
 
   const { from, to } = filters;
 
@@ -118,6 +123,25 @@ const Reporting = () => {
   const { rangeEnd } = analytics;
   const asOfLabel = `as of ${formatDayLabel(to)}`;
 
+  const handleExportXlsx = async () => {
+    setExporting(true);
+    setExportError(null);
+    try {
+      await exportSalesReportXlsx({
+        analytics,
+        booked: analytics.booked.sales,
+        carriedOver: analytics.carriedOver.sales,
+        from,
+        to,
+        shop,
+      });
+    } catch (err) {
+      setExportError(err?.message || "Failed to export sales report.");
+    } finally {
+      setExporting(false);
+    }
+  };
+
   const tabClass = (active) =>
     `px-4 min-h-11 rounded-md border text-sm font-medium whitespace-nowrap flex-shrink-0 transition-colors ${
       active
@@ -145,9 +169,30 @@ const Reporting = () => {
 
   return (
     <div className="max-w-6xl mx-auto px-4 sm:px-6 py-6 sm:py-8">
-      <h1 className="text-2xl sm:text-3xl font-bold mb-5 text-gray-800 dark:text-gray-100">
-        Reporting
-      </h1>
+      <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 mb-5">
+        <h1 className="text-2xl sm:text-3xl font-bold text-gray-800 dark:text-gray-100">
+          Reporting
+        </h1>
+
+        <button
+          type="button"
+          onClick={handleExportXlsx}
+          disabled={isLoading || Boolean(error) || exporting}
+          className="inline-flex items-center justify-center gap-2 px-4 min-h-11 rounded-md bg-emerald-600 hover:bg-emerald-700 disabled:opacity-50 disabled:cursor-not-allowed text-white text-sm font-medium transition-colors self-start sm:self-auto"
+        >
+          <Download size={16} aria-hidden="true" />
+          {exporting ? "Exporting…" : "Export XLSX"}
+        </button>
+      </div>
+
+      {exportError && (
+        <p
+          role="alert"
+          className="mb-4 rounded-md border border-red-200 dark:border-red-800 bg-red-50 dark:bg-red-900/30 px-4 py-3 text-sm text-red-700 dark:text-red-300"
+        >
+          {exportError}
+        </p>
+      )}
 
       <ReportToolbar
         value={filters}

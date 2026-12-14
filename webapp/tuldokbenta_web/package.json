@@ -17,6 +17,7 @@
     "@tanstack/query-sync-storage-persister": "^5.101.4",
     "@tanstack/react-query": "^5.101.4",
     "@tanstack/react-query-persist-client": "^5.101.4",
+    "exceljs": "^4.4.0",
     "lucide-react": "^0.577.0",
     "papaparse": "^5.7.1",
     "react": "^19.1.1",
