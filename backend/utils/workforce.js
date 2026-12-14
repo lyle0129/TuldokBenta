@@ -4,6 +4,9 @@
 
 export const MAX_FOLD_COUNT = 1000;
 export const MAX_MONEY_RATE = 99999999.99;
+export const MAX_SHIFT_LABEL_LENGTH = 50;
+export const MAX_SCHEDULE_NOTES_LENGTH = 500;
+export const MAX_SCHEDULE_BULK_ENTRIES = 2000;
 
 export const DEFAULT_PAY_PROFILE = Object.freeze({
   daily_rate: 0,
@@ -12,6 +15,11 @@ export const DEFAULT_PAY_PROFILE = Object.freeze({
   standard_shift_hours: 8,
   half_day_threshold_hours: 4,
 });
+
+const badRequest = (message) => Object.assign(new Error(message), { status: 400 });
+
+const daysInYearMonth = (year, monthNum) =>
+  new Date(Date.UTC(year, monthNum, 0)).getUTCDate();
 
 const round2 = (n) => Math.round(n * 100) / 100;
 
@@ -108,9 +116,9 @@ export function parsePositiveIntId(raw) {
 }
 
 /**
- * ADR-004 Section 1 worker scoping rule (shop assignment is verified separately):
+ * ADR-004 Section 1 worker scoping rule (independent of `user_shops`):
  * - Target must have `role === 'worker'`.
- * - `super_admin` may manage any worker in the shop.
+ * - `super_admin` may manage any active worker on the selected shop.
  * - `manager` may manage workers with `manager_id IS NULL` or `manager_id === req.user.id`.
  */
 export function canActorManageWorker(actor, worker) {
@@ -168,6 +176,195 @@ export function formatPayProfileRow(row) {
       row.updated_by === null || row.updated_by === undefined
         ? null
         : Number(row.updated_by),
+    updated_at: row.updated_at ?? null,
+  };
+}
+
+/**
+ * Strictly validates a `YYYY-MM` month parameter and returns its calendar bounds.
+ * Throws a 400 Error on invalid input.
+ */
+export function parseMonthParam(month) {
+  if (typeof month !== "string") {
+    throw badRequest("month must be a valid YYYY-MM value");
+  }
+  const match = /^(\d{4})-(\d{2})$/.exec(month);
+  if (!match) {
+    throw badRequest("month must be in YYYY-MM format");
+  }
+  const year = Number(match[1]);
+  const monthNum = Number(match[2]);
+  if (year < 1900 || year > 2100 || monthNum < 1 || monthNum > 12) {
+    throw badRequest("month must be a valid calendar month (YYYY-MM)");
+  }
+
+  const daysInMonth = daysInYearMonth(year, monthNum);
+  return {
+    month,
+    startDate: `${month}-01`,
+    endDate: `${month}-${String(daysInMonth).padStart(2, "0")}`,
+    daysInMonth,
+  };
+}
+
+/**
+ * Checks whether a value is a strict valid calendar `YYYY-MM-DD` date string.
+ */
+export function isValidIsoDate(value) {
+  if (typeof value !== "string") return false;
+  const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(value);
+  if (!match) return false;
+  const year = Number(match[1]);
+  const monthNum = Number(match[2]);
+  const day = Number(match[3]);
+  if (year < 1900 || year > 2100 || monthNum < 1 || monthNum > 12) {
+    return false;
+  }
+  return day >= 1 && day <= daysInYearMonth(year, monthNum);
+}
+
+const normalizeScheduleTime = (raw, fieldName) => {
+  if (raw === undefined || raw === null || raw === "") return null;
+  if (typeof raw !== "string") {
+    throw badRequest(`${fieldName} must be in HH:MM or HH:MM:SS format`);
+  }
+  const trimmed = raw.trim();
+  if (!trimmed) return null;
+  if (!/^([01]\d|2[0-3]):([0-5]\d)(?::([0-5]\d))?$/.test(trimmed)) {
+    throw badRequest(`${fieldName} must be in HH:MM or HH:MM:SS format`);
+  }
+  return trimmed;
+};
+
+/**
+ * Validates and deduplicates bulk `duty_schedules` entries for ADR-004.
+ * Duplicate `(user_id, duty_date)` pairs resolve with last-write-wins semantics
+ * after validating every entry in the payload.
+ */
+export function parseScheduleEntries(entries, monthInfo = null) {
+  if (!Array.isArray(entries) || entries.length === 0) {
+    throw badRequest("entries must be a non-empty array");
+  }
+  if (entries.length > MAX_SCHEDULE_BULK_ENTRIES) {
+    throw badRequest(
+      `Cannot update more than ${MAX_SCHEDULE_BULK_ENTRIES} schedule entries at once`
+    );
+  }
+
+  const hasMonthBounds = Boolean(monthInfo?.startDate && monthInfo?.endDate);
+  const byCell = new Map();
+
+  for (const entry of entries) {
+    if (!entry || typeof entry !== "object" || Array.isArray(entry)) {
+      throw badRequest("Each schedule entry must be an object");
+    }
+
+    const userId = parsePositiveIntId(entry.user_id);
+    if (!userId) {
+      throw badRequest("Each schedule entry must have a valid user_id");
+    }
+
+    if (!isValidIsoDate(entry.duty_date)) {
+      throw badRequest("Each schedule entry must have a valid YYYY-MM-DD duty_date");
+    }
+
+    if (
+      hasMonthBounds &&
+      (entry.duty_date < monthInfo.startDate || entry.duty_date > monthInfo.endDate)
+    ) {
+      throw badRequest(
+        `duty_date ${entry.duty_date} must fall within ${monthInfo.month ?? `${monthInfo.startDate} to ${monthInfo.endDate}`}`
+      );
+    }
+
+    const action = entry.action === undefined ? "upsert" : entry.action;
+    if (action !== "upsert" && action !== "delete") {
+      throw badRequest("Schedule entry action must be 'upsert' or 'delete'");
+    }
+
+    const cellKey = `${userId}:${entry.duty_date}`;
+
+    if (action === "delete") {
+      byCell.set(cellKey, {
+        user_id: userId,
+        duty_date: entry.duty_date,
+        action: "delete",
+      });
+      continue;
+    }
+
+    if (typeof entry.shift_label !== "string") {
+      throw badRequest("shift_label must be a non-empty string");
+    }
+    const shiftLabel = entry.shift_label.trim();
+    if (!shiftLabel || shiftLabel.length > MAX_SHIFT_LABEL_LENGTH) {
+      throw badRequest(
+        `shift_label must be between 1 and ${MAX_SHIFT_LABEL_LENGTH} characters`
+      );
+    }
+
+    const startTime = normalizeScheduleTime(entry.start_time, "start_time");
+    const endTime = normalizeScheduleTime(entry.end_time, "end_time");
+
+    let notes = null;
+    if (entry.notes !== undefined && entry.notes !== null) {
+      if (typeof entry.notes !== "string") {
+        throw badRequest("notes must be a string or null");
+      }
+      const trimmedNotes = entry.notes.trim();
+      if (trimmedNotes.length > MAX_SCHEDULE_NOTES_LENGTH) {
+        throw badRequest(
+          `notes must be at most ${MAX_SCHEDULE_NOTES_LENGTH} characters`
+        );
+      }
+      notes = trimmedNotes || null;
+    }
+
+    byCell.set(cellKey, {
+      user_id: userId,
+      duty_date: entry.duty_date,
+      action: "upsert",
+      shift_label: shiftLabel,
+      start_time: startTime,
+      end_time: endTime,
+      notes,
+    });
+  }
+
+  const deduped = [...byCell.values()];
+  return {
+    entries: deduped,
+    upserts: deduped.filter((item) => item.action === "upsert"),
+    deletes: deduped.filter((item) => item.action === "delete"),
+  };
+}
+
+/**
+ * Formats a `duty_schedules` database row into a clean JSON response object.
+ */
+export function formatScheduleRow(row) {
+  const dutyDate =
+    typeof row.duty_date === "string"
+      ? row.duty_date.slice(0, 10)
+      : row.duty_date instanceof Date
+        ? row.duty_date.toISOString().slice(0, 10)
+        : String(row.duty_date);
+
+  return {
+    id: row.id !== undefined && row.id !== null ? Number(row.id) : null,
+    shop_id: row.shop_id !== undefined && row.shop_id !== null ? Number(row.shop_id) : null,
+    shop_name: row.shop_name ?? null,
+    user_id: Number(row.user_id),
+    duty_date: dutyDate,
+    shift_label: row.shift_label,
+    start_time: row.start_time ? String(row.start_time).slice(0, 8) : null,
+    end_time: row.end_time ? String(row.end_time).slice(0, 8) : null,
+    notes: row.notes ?? null,
+    created_by:
+      row.created_by !== undefined && row.created_by !== null
+        ? Number(row.created_by)
+        : null,
+    created_at: row.created_at ?? null,
     updated_at: row.updated_at ?? null,
   };
 }

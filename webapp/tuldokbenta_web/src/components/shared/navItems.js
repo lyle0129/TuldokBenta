@@ -2,6 +2,8 @@
 import {
   Banknote,
   BarChart3,
+  Calendar,
+  CalendarDays,
   CheckCircle2,
   ClipboardCheck,
   CreditCard,
@@ -65,6 +67,14 @@ export const NAV_GROUPS = [
     ],
   },
   {
+    id: "my-work",
+    label: "My Work",
+    roles: ALL,
+    items: [
+      { to: "/my-schedule", label: "My Schedule", icon: Calendar },
+    ],
+  },
+  {
     id: "manage",
     label: "Manage",
     roles: MANAGERS,
@@ -111,6 +121,7 @@ export const NAV_GROUPS = [
     label: "Workforce",
     roles: MANAGERS,
     items: [
+      { to: "/schedules", label: "Duty Schedule", icon: CalendarDays },
       { to: "/payroll", label: "Payroll & Profiles", icon: Banknote },
     ],
   },

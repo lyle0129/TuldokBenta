@@ -854,4 +854,43 @@ describe('v2 permissions & team workers API helpers', () => {
       ],
     ])
   })
+
+  it('schedule helpers hit /schedules* with X-Shop-Id', async () => {
+    const mod = await import('../api.js')
+    setSession(SESSION)
+    setActiveShopId(5)
+    const fetchMock = mockFetchByPath(() => Promise.resolve(jsonResponse(200, {})))
+
+    await mod.getSchedules({ month: '2026-12' })
+    await mod.getMySchedules('2026-12')
+    await mod.bulkUpdateSchedules({
+      month: '2026-12',
+      entries: [
+        { user_id: 10, duty_date: '2026-12-01', action: 'upsert', shift_label: 'Full Day' },
+      ],
+    })
+
+    expect(
+      fetchMock.mock.calls.map(([u, o]) => [
+        String(u).split('/api')[1],
+        o.method,
+        o.headers['X-Shop-Id'],
+        o.body ? JSON.parse(o.body) : undefined,
+      ])
+    ).toEqual([
+      ['/schedules?month=2026-12', 'GET', '5', undefined],
+      ['/schedules/mine?month=2026-12', 'GET', '5', undefined],
+      [
+        '/schedules/bulk',
+        'PUT',
+        '5',
+        {
+          month: '2026-12',
+          entries: [
+            { user_id: 10, duty_date: '2026-12-01', action: 'upsert', shift_label: 'Full Day' },
+          ],
+        },
+      ],
+    ])
+  })
 })

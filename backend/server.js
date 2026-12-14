@@ -34,6 +34,7 @@ import teamRouter from "./routes/team.js";
 import expenseCategoriesRouter from "./routes/expenseCategories.js";
 import expensesRouter from "./routes/expenses.js";
 import payrollRouter from "./routes/payroll.js";
+import schedulesRouter from "./routes/schedules.js";
 import authRouter from "./routes/auth.js";
 import adminRouter from "./routes/admin.js";
 
@@ -86,6 +87,7 @@ app.use("/api/team", requireAuth, resolveShop, teamRouter);
 app.use("/api/expense-categories", requireAuth, resolveShop, expenseCategoriesRouter);
 app.use("/api/expenses", requireAuth, resolveShop, expensesRouter);
 app.use("/api/payroll", requireAuth, resolveShop, payrollRouter);
+app.use("/api/schedules", requireAuth, resolveShop, schedulesRouter);
 
 // Last of the six. Its paths (/open-sales, /pay-sale/:id, …) are not under a
 // prefix of their own, so it has to mount on bare /api — which matches every

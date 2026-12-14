@@ -461,3 +461,48 @@ export const upsertPayProfile = (userId, profile) =>
     method: "PUT",
     body: profile,
   });
+
+const scheduleQueryPath = (basePath, monthOrOptions, maybeOptions) => {
+  const month =
+    typeof monthOrOptions === "string"
+      ? monthOrOptions
+      : monthOrOptions?.month;
+  const signal =
+    typeof monthOrOptions === "string"
+      ? maybeOptions?.signal
+      : monthOrOptions?.signal;
+  const qs = new URLSearchParams();
+  if (month) qs.set("month", month);
+  const query = qs.toString();
+  return {
+    path: query ? `${basePath}?${query}` : basePath,
+    signal,
+  };
+};
+
+/** Lists active workers in scope and monthly duty schedules for the active shop. */
+export const getSchedules = (monthOrOptions = {}, maybeOptions = {}) => {
+  const { path, signal } = scheduleQueryPath(
+    "/schedules",
+    monthOrOptions,
+    maybeOptions
+  );
+  return apiRequest(path, { signal });
+};
+
+/** Bulk upserts and deletes monthly duty schedule cells in the active shop. */
+export const bulkUpdateSchedules = (payload) =>
+  apiRequest("/schedules/bulk", {
+    method: "PUT",
+    body: payload,
+  });
+
+/** Lists the signed-in user's own duty schedules for the active shop. */
+export const getMySchedules = (monthOrOptions = {}, maybeOptions = {}) => {
+  const { path, signal } = scheduleQueryPath(
+    "/schedules/mine",
+    monthOrOptions,
+    maybeOptions
+  );
+  return apiRequest(path, { signal });
+};

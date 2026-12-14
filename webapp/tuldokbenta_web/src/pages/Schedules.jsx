@@ -1,0 +1,703 @@
+// pages/Schedules.jsx
+import { useMemo, useState } from "react";
+import { CalendarDays, ChevronLeft, ChevronRight, Save, Trash2, Wand2 } from "lucide-react";
+import Modal from "../components/shared/Modal";
+import {
+  alertClass,
+  cancelButtonClass,
+  inputClass,
+  labelClass,
+  submitButtonClass,
+} from "../components/shared/fieldStyles";
+import {
+  buildMonthDays,
+  currentMonthString,
+  formatMonthHeading,
+  formatTimeRange,
+  shiftMonth,
+  todayIsoString,
+  useSchedules,
+} from "../hooks/useSchedules";
+
+const SHIFT_PRESETS = [
+  { label: "Full Day", start_time: "08:00", end_time: "17:00", short: "Full" },
+  { label: "Half Day", start_time: "08:00", end_time: "12:00", short: "Half" },
+  { label: "Opening", start_time: "07:00", end_time: "15:00", short: "Open" },
+  { label: "Closing", start_time: "13:00", end_time: "21:00", short: "Close" },
+  { label: "Off", start_time: "", end_time: "", short: "Off" },
+];
+
+const shiftBadgeClass = (label) => {
+  switch ((label || "").toLowerCase()) {
+    case "full day":
+      return "bg-blue-100 text-blue-800 dark:bg-blue-900/60 dark:text-blue-200 border-blue-200 dark:border-blue-700";
+    case "half day":
+      return "bg-yellow-100 text-yellow-800 dark:bg-yellow-900/60 dark:text-yellow-200 border-yellow-200 dark:border-yellow-700";
+    case "opening":
+      return "bg-green-100 text-green-800 dark:bg-green-900/60 dark:text-green-200 border-green-200 dark:border-green-700";
+    case "closing":
+      return "bg-purple-100 text-purple-800 dark:bg-purple-900/60 dark:text-purple-200 border-purple-200 dark:border-purple-700";
+    case "off":
+      return "bg-gray-100 text-gray-700 dark:bg-gray-700 dark:text-gray-300 border-gray-200 dark:border-gray-600";
+    default:
+      return "bg-indigo-100 text-indigo-800 dark:bg-indigo-900/60 dark:text-indigo-200 border-indigo-200 dark:border-indigo-700";
+  }
+};
+
+const shortLabel = (label) => {
+  const found = SHIFT_PRESETS.find(
+    (preset) => preset.label.toLowerCase() === (label || "").toLowerCase()
+  );
+  if (found) return found.short;
+  if (!label) return "";
+  return label.length > 6 ? `${label.slice(0, 5)}…` : label;
+};
+
+const cellKey = (userId, dutyDate) => `${userId}:${dutyDate}`;
+
+const normalizeTimeInput = (raw) => (raw ? String(raw).slice(0, 5) : "");
+
+const Schedules = () => {
+  const [month, setMonth] = useState(() => currentMonthString());
+  const today = useMemo(() => todayIsoString(), []);
+  const days = useMemo(() => buildMonthDays(month), [month]);
+
+  const {
+    workers,
+    schedules,
+    isLoading,
+    isFetching,
+    error,
+    mutationError,
+    isSaving,
+    resetError,
+    saveSchedules,
+  } = useSchedules(month);
+
+  // Staged edits keyed by month -> cellKey -> entry payload
+  const [draftsByMonth, setDraftsByMonth] = useState({});
+  const [selectedQuickWorkerId, setSelectedQuickWorkerId] = useState("");
+  const [editingCell, setEditingCell] = useState(null);
+  const [editorForm, setEditorForm] = useState(null);
+  const [editorError, setEditorError] = useState(null);
+  const [statusMessage, setStatusMessage] = useState(null);
+
+  const monthDrafts = draftsByMonth[month] ?? {};
+
+  const savedByCell = useMemo(() => {
+    const map = new Map();
+    for (const row of schedules) {
+      map.set(cellKey(row.user_id, row.duty_date), row);
+    }
+    return map;
+  }, [schedules]);
+
+  const dirtyEntries = useMemo(() => Object.values(monthDrafts), [monthDrafts]);
+
+  const resolvedQuickWorkerId = useMemo(() => {
+    if (
+      selectedQuickWorkerId &&
+      workers.some((w) => String(w.user_id) === String(selectedQuickWorkerId))
+    ) {
+      return String(selectedQuickWorkerId);
+    }
+    return workers[0] ? String(workers[0].user_id) : "";
+  }, [selectedQuickWorkerId, workers]);
+
+  const getEffectiveCell = (userId, dutyDate) => {
+    const key = cellKey(userId, dutyDate);
+    if (Object.prototype.hasOwnProperty.call(monthDrafts, key)) {
+      const draft = monthDrafts[key];
+      return {
+        row: draft.action === "delete" ? null : draft,
+        isDirty: true,
+        isDeleted: draft.action === "delete",
+      };
+    }
+    return {
+      row: savedByCell.get(key) ?? null,
+      isDirty: false,
+      isDeleted: false,
+    };
+  };
+
+  const setMonthDraft = (updater) => {
+    setStatusMessage(null);
+    resetError();
+    setDraftsByMonth((prev) => {
+      const current = prev[month] ?? {};
+      const nextMonthDraft = updater(current);
+      if (Object.keys(nextMonthDraft).length === 0) {
+        const copy = { ...prev };
+        delete copy[month];
+        return copy;
+      }
+      return { ...prev, [month]: nextMonthDraft };
+    });
+  };
+
+  const openCellEditor = (worker, day) => {
+    const { row } = getEffectiveCell(worker.user_id, day.date);
+    setEditorError(null);
+    setEditingCell({ worker, day });
+    setEditorForm({
+      shift_label: row?.shift_label ?? "Full Day",
+      start_time: normalizeTimeInput(row?.start_time),
+      end_time: normalizeTimeInput(row?.end_time),
+      notes: row?.notes ?? "",
+    });
+  };
+
+  const closeCellEditor = () => {
+    setEditingCell(null);
+    setEditorForm(null);
+    setEditorError(null);
+  };
+
+  const handleApplyCell = () => {
+    if (!editingCell || !editorForm) return;
+    const trimmedLabel = editorForm.shift_label.trim();
+    if (!trimmedLabel || trimmedLabel.length > 50) {
+      setEditorError("Shift label must be between 1 and 50 characters.");
+      return;
+    }
+    const trimmedNotes = editorForm.notes.trim();
+    if (trimmedNotes.length > 500) {
+      setEditorError("Notes must be at most 500 characters.");
+      return;
+    }
+
+    const key = cellKey(editingCell.worker.user_id, editingCell.day.date);
+    setMonthDraft((current) => ({
+      ...current,
+      [key]: {
+        user_id: editingCell.worker.user_id,
+        duty_date: editingCell.day.date,
+        action: "upsert",
+        shift_label: trimmedLabel,
+        start_time: editorForm.start_time || null,
+        end_time: editorForm.end_time || null,
+        notes: trimmedNotes || null,
+      },
+    }));
+    closeCellEditor();
+  };
+
+  const handleClearCell = () => {
+    if (!editingCell) return;
+    const key = cellKey(editingCell.worker.user_id, editingCell.day.date);
+    const hasSaved = savedByCell.has(key);
+
+    setMonthDraft((current) => {
+      const next = { ...current };
+      if (hasSaved) {
+        next[key] = {
+          user_id: editingCell.worker.user_id,
+          duty_date: editingCell.day.date,
+          action: "delete",
+        };
+      } else {
+        delete next[key];
+      }
+      return next;
+    });
+    closeCellEditor();
+  };
+
+  const handleFillWeekdaysFullDay = () => {
+    const workerId = Number(resolvedQuickWorkerId);
+    if (!workerId) return;
+
+    setMonthDraft((current) => {
+      const next = { ...current };
+      for (const day of days) {
+        if (day.isWeekend) continue;
+        const key = cellKey(workerId, day.date);
+        next[key] = {
+          user_id: workerId,
+          duty_date: day.date,
+          action: "upsert",
+          shift_label: "Full Day",
+          start_time: "08:00",
+          end_time: "17:00",
+          notes: null,
+        };
+      }
+      return next;
+    });
+  };
+
+  const handleClearWorkerMonth = () => {
+    const workerId = Number(resolvedQuickWorkerId);
+    if (!workerId) return;
+
+    setMonthDraft((current) => {
+      const next = { ...current };
+      for (const day of days) {
+        const key = cellKey(workerId, day.date);
+        if (savedByCell.has(key)) {
+          next[key] = {
+            user_id: workerId,
+            duty_date: day.date,
+            action: "delete",
+          };
+        } else {
+          delete next[key];
+        }
+      }
+      return next;
+    });
+  };
+
+  const handleDiscard = () => {
+    setMonthDraft(() => ({}));
+  };
+
+  const handleSave = async () => {
+    if (dirtyEntries.length === 0 || isSaving) return;
+    const res = await saveSchedules({
+      month,
+      entries: dirtyEntries,
+    });
+    if (res.ok) {
+      setDraftsByMonth((prev) => {
+        const copy = { ...prev };
+        delete copy[month];
+        return copy;
+      });
+      const upsertedCount = res.data?.upserted_count ?? 0;
+      const deletedCount = res.data?.deleted_count ?? 0;
+      setStatusMessage(
+        `Saved ${formatMonthHeading(month)} schedule (${upsertedCount} updated, ${deletedCount} cleared).`
+      );
+    }
+  };
+
+  const handleMonthChange = (nextMonth) => {
+    if (!nextMonth || !/^\d{4}-\d{2}$/.test(nextMonth)) return;
+    setStatusMessage(null);
+    resetError();
+    setMonth(nextMonth);
+  };
+
+  return (
+    <div className="max-w-7xl mx-auto px-2 sm:px-4 py-4 sm:py-6 space-y-5">
+      <div className="flex flex-col lg:flex-row lg:items-center lg:justify-between gap-4">
+        <div>
+          <h1 className="text-2xl sm:text-3xl font-bold text-gray-800 dark:text-gray-100 flex items-center gap-2">
+            <CalendarDays size={26} className="text-blue-600 dark:text-blue-400" aria-hidden="true" />
+            Duty Schedule
+          </h1>
+          <p className="text-sm text-gray-600 dark:text-gray-300 mt-1">
+            Plan monthly worker shifts. Click any day cell to assign, edit, or clear a shift, then save changes.
+          </p>
+        </div>
+
+        <div className="flex flex-wrap items-center gap-2">
+          <button
+            type="button"
+            onClick={() => handleMonthChange(shiftMonth(month, -1))}
+            aria-label="Previous month"
+            className="min-h-11 px-3 rounded-md border border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-800 text-gray-700 dark:text-gray-200 hover:bg-gray-100 dark:hover:bg-gray-700 flex items-center gap-1 text-sm font-medium"
+          >
+            <ChevronLeft size={16} aria-hidden="true" />
+            Prev
+          </button>
+
+          <input
+            type="month"
+            aria-label="Schedule month"
+            value={month}
+            onChange={(e) => handleMonthChange(e.target.value)}
+            className="min-h-11 px-3 py-2 rounded-md border border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-800 text-gray-800 dark:text-gray-100 text-sm font-medium"
+          />
+
+          <button
+            type="button"
+            onClick={() => handleMonthChange(shiftMonth(month, 1))}
+            aria-label="Next month"
+            className="min-h-11 px-3 rounded-md border border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-800 text-gray-700 dark:text-gray-200 hover:bg-gray-100 dark:hover:bg-gray-700 flex items-center gap-1 text-sm font-medium"
+          >
+            Next
+            <ChevronRight size={16} aria-hidden="true" />
+          </button>
+        </div>
+      </div>
+
+      {/* Quick-fill & Save bar */}
+      <div className="bg-white dark:bg-gray-800 border border-gray-200 dark:border-gray-700 rounded-xl shadow-sm p-4 flex flex-col lg:flex-row lg:items-center lg:justify-between gap-4">
+        <div className="flex flex-wrap items-center gap-2">
+          <label
+            htmlFor="quick-fill-worker"
+            className="text-sm font-medium text-gray-700 dark:text-gray-300"
+          >
+            Quick fill:
+          </label>
+          <select
+            id="quick-fill-worker"
+            aria-label="Quick-fill worker"
+            value={resolvedQuickWorkerId}
+            onChange={(e) => setSelectedQuickWorkerId(e.target.value)}
+            disabled={workers.length === 0}
+            className="min-h-11 px-3 py-2 rounded-md border border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-800 text-sm text-gray-800 dark:text-gray-100"
+          >
+            {workers.length === 0 ? (
+              <option value="">No active workers</option>
+            ) : (
+              workers.map((w) => (
+                <option key={w.user_id} value={w.user_id}>
+                  {w.full_name || w.username}
+                </option>
+              ))
+            )}
+          </select>
+
+          <button
+            type="button"
+            onClick={handleFillWeekdaysFullDay}
+            disabled={!resolvedQuickWorkerId || days.length === 0}
+            className="min-h-11 px-3 py-2 rounded-md border border-blue-200 dark:border-blue-700 bg-blue-50 dark:bg-blue-900/40 text-blue-700 dark:text-blue-200 hover:bg-blue-100 dark:hover:bg-blue-900/60 text-sm font-medium flex items-center gap-1.5 disabled:opacity-50"
+          >
+            <Wand2 size={16} aria-hidden="true" />
+            Fill Weekdays Full Day
+          </button>
+
+          <button
+            type="button"
+            onClick={handleClearWorkerMonth}
+            disabled={!resolvedQuickWorkerId || days.length === 0}
+            className="min-h-11 px-3 py-2 rounded-md border border-gray-200 dark:border-gray-600 bg-gray-100 dark:bg-gray-700 text-gray-700 dark:text-gray-200 hover:bg-gray-200 dark:hover:bg-gray-600 text-sm font-medium flex items-center gap-1.5 disabled:opacity-50"
+          >
+            <Trash2 size={16} aria-hidden="true" />
+            Clear Worker Month
+          </button>
+        </div>
+
+        <div className="flex flex-wrap items-center gap-3">
+          {dirtyEntries.length > 0 && (
+            <>
+              <span className="px-2.5 py-1 rounded-full text-xs font-semibold bg-amber-100 text-amber-800 dark:bg-amber-900/60 dark:text-amber-200">
+                {dirtyEntries.length} unsaved {dirtyEntries.length === 1 ? "change" : "changes"}
+              </span>
+              <button
+                type="button"
+                onClick={handleDiscard}
+                disabled={isSaving}
+                className={cancelButtonClass}
+              >
+                Discard
+              </button>
+            </>
+          )}
+
+          <button
+            type="button"
+            onClick={handleSave}
+            disabled={dirtyEntries.length === 0 || isSaving}
+            className={`${submitButtonClass("bg-blue-600 hover:bg-blue-700")} flex items-center gap-2`}
+          >
+            <Save size={16} aria-hidden="true" />
+            {isSaving ? "Saving…" : "Save Schedule"}
+          </button>
+        </div>
+      </div>
+
+      {statusMessage && (
+        <div
+          role="status"
+          className="rounded-md border border-green-300 dark:border-green-800 bg-green-50 dark:bg-green-950 px-4 py-2 text-sm text-green-800 dark:text-green-200"
+        >
+          {statusMessage}
+        </div>
+      )}
+
+      {(error || mutationError) && (
+        <div role="alert" className={alertClass}>
+          {mutationError || error}
+        </div>
+      )}
+
+      {/* Monthly Roster Grid */}
+      <div className="bg-white dark:bg-gray-800 border border-gray-200 dark:border-gray-700 rounded-xl shadow-sm overflow-hidden">
+        <div className="px-4 py-3 border-b border-gray-200 dark:border-gray-700 flex items-center justify-between">
+          <h2 className="font-semibold text-gray-800 dark:text-gray-100">
+            {formatMonthHeading(month)}
+          </h2>
+          {isFetching && !isLoading && (
+            <span className="text-xs text-gray-500 dark:text-gray-400">
+              Refreshing…
+            </span>
+          )}
+        </div>
+
+        {isLoading ? (
+          <p className="py-12 text-center text-gray-500 dark:text-gray-400 animate-pulse">
+            Loading monthly duty schedule…
+          </p>
+        ) : workers.length === 0 ? (
+          <p className="py-12 text-center text-gray-500 dark:text-gray-400 italic">
+            No active workers in your scope for this shop.
+          </p>
+        ) : (
+          <div className="overflow-x-auto">
+            <table className="min-w-full border-collapse text-xs">
+              <thead>
+                <tr className="bg-gray-50 dark:bg-gray-900/70 border-b border-gray-200 dark:border-gray-700">
+                  <th
+                    scope="col"
+                    className="sticky left-0 z-10 bg-gray-50 dark:bg-gray-900 px-3 py-2.5 text-left font-semibold text-gray-700 dark:text-gray-200 border-r border-gray-200 dark:border-gray-700 min-w-40"
+                  >
+                    Worker
+                  </th>
+                  {days.map((day) => {
+                    const isToday = day.date === today;
+                    return (
+                      <th
+                        key={day.date}
+                        scope="col"
+                        className={`px-1.5 py-2 text-center font-medium border-r border-gray-200 dark:border-gray-700 min-w-14 ${
+                          isToday
+                            ? "bg-blue-100/80 dark:bg-blue-900/50 text-blue-800 dark:text-blue-200"
+                            : day.isWeekend
+                              ? "bg-gray-100 dark:bg-gray-800/90 text-gray-500 dark:text-gray-400"
+                              : "text-gray-700 dark:text-gray-200"
+                        }`}
+                      >
+                        <div className="font-bold">{day.day}</div>
+                        <div className="text-[10px] uppercase">{day.weekdayShort}</div>
+                      </th>
+                    );
+                  })}
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-gray-200 dark:divide-gray-700">
+                {workers.map((worker) => {
+                  const displayName = worker.full_name || worker.username;
+                  return (
+                    <tr key={worker.user_id} className="hover:bg-gray-50/50 dark:hover:bg-gray-700/30">
+                      <th
+                        scope="row"
+                        className="sticky left-0 z-10 bg-white dark:bg-gray-800 px-3 py-2 text-left border-r border-gray-200 dark:border-gray-700"
+                      >
+                        <div className="font-semibold text-sm text-gray-900 dark:text-gray-100 truncate max-w-36">
+                          {displayName}
+                        </div>
+                        <div className="text-[11px] font-normal text-gray-500 dark:text-gray-400">
+                          @{worker.username}
+                        </div>
+                      </th>
+
+                      {days.map((day) => {
+                        const { row, isDirty, isDeleted } = getEffectiveCell(
+                          worker.user_id,
+                          day.date
+                        );
+                        const isToday = day.date === today;
+                        const timeRange = row
+                          ? formatTimeRange(row.start_time, row.end_time)
+                          : "";
+
+                        return (
+                          <td
+                            key={day.date}
+                            className={`p-1 border-r border-gray-200 dark:border-gray-700 text-center align-middle ${
+                              isToday
+                                ? "bg-blue-50/60 dark:bg-blue-950/30"
+                                : day.isWeekend
+                                  ? "bg-gray-50 dark:bg-gray-900/40"
+                                  : ""
+                            }`}
+                          >
+                            <button
+                              type="button"
+                              onClick={() => openCellEditor(worker, day)}
+                              aria-label={`${displayName} on ${day.date}: ${
+                                row ? row.shift_label : "Unassigned"
+                              }`}
+                              className={`w-full min-h-11 px-1 py-1 rounded border transition flex flex-col items-center justify-center gap-0.5 ${
+                                row
+                                  ? shiftBadgeClass(row.shift_label)
+                                  : isDeleted
+                                    ? "border-dashed border-red-300 dark:border-red-700 text-red-400 dark:text-red-500 hover:bg-red-50 dark:hover:bg-red-950/40"
+                                    : "border-transparent text-gray-400 dark:text-gray-500 hover:border-gray-300 dark:hover:border-gray-600 hover:bg-gray-100 dark:hover:bg-gray-700/60"
+                              } ${isDirty ? "ring-2 ring-amber-400 dark:ring-amber-500" : ""}`}
+                            >
+                              {row ? (
+                                <>
+                                  <span className="font-semibold leading-tight">
+                                    {shortLabel(row.shift_label)}
+                                  </span>
+                                  {timeRange && (
+                                    <span className="text-[9px] opacity-80 leading-none">
+                                      {timeRange}
+                                    </span>
+                                  )}
+                                </>
+                              ) : (
+                                <span className="text-xs leading-none">+</span>
+                              )}
+                            </button>
+                          </td>
+                        );
+                      })}
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
+        )}
+      </div>
+
+      {/* Shift Cell Editor Modal */}
+      <Modal
+        open={Boolean(editingCell && editorForm)}
+        onClose={closeCellEditor}
+        title={
+          editingCell
+            ? `${editingCell.worker.full_name || editingCell.worker.username} · ${editingCell.day.date}`
+            : "Edit Shift"
+        }
+        accent="blue"
+        size="md"
+        footer={
+          <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
+            <button
+              type="button"
+              onClick={handleClearCell}
+              className="px-4 py-2.5 min-h-11 rounded-md border border-red-200 dark:border-red-800 bg-red-50 dark:bg-red-950 text-red-700 dark:text-red-300 hover:bg-red-100 dark:hover:bg-red-900/50 font-medium transition-colors"
+            >
+              Clear / Remove Shift
+            </button>
+
+            <div className="flex flex-col-reverse sm:flex-row gap-2">
+              <button
+                type="button"
+                onClick={closeCellEditor}
+                className={cancelButtonClass}
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                onClick={handleApplyCell}
+                className={submitButtonClass("bg-blue-600 hover:bg-blue-700")}
+              >
+                Apply Shift
+              </button>
+            </div>
+          </div>
+        }
+      >
+        {editorError && (
+          <div role="alert" className={`${alertClass} mb-4`}>
+            {editorError}
+          </div>
+        )}
+
+        {editorForm && (
+          <div className="space-y-4">
+            <div>
+              <span className={labelClass}>Quick Presets</span>
+              <div className="flex flex-wrap gap-2">
+                {SHIFT_PRESETS.map((preset) => (
+                  <button
+                    key={preset.label}
+                    type="button"
+                    onClick={() => {
+                      setEditorError(null);
+                      setEditorForm((prev) => ({
+                        ...prev,
+                        shift_label: preset.label,
+                        start_time: preset.start_time,
+                        end_time: preset.end_time,
+                      }));
+                    }}
+                    className={`px-3 min-h-10 rounded-md border text-xs font-semibold transition ${
+                      editorForm.shift_label.trim().toLowerCase() ===
+                      preset.label.toLowerCase()
+                        ? "ring-2 ring-blue-500 " + shiftBadgeClass(preset.label)
+                        : shiftBadgeClass(preset.label)
+                    }`}
+                  >
+                    {preset.label}
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            <div>
+              <label className={labelClass} htmlFor="schedule-shift-label">
+                Shift Label
+              </label>
+              <input
+                id="schedule-shift-label"
+                type="text"
+                maxLength={50}
+                value={editorForm.shift_label}
+                onChange={(e) => {
+                  setEditorError(null);
+                  setEditorForm({ ...editorForm, shift_label: e.target.value });
+                }}
+                placeholder="e.g. Full Day, Half Day, Opening"
+                className={inputClass}
+              />
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+              <div>
+                <label className={labelClass} htmlFor="schedule-start-time">
+                  Start Time (optional)
+                </label>
+                <input
+                  id="schedule-start-time"
+                  type="time"
+                  value={editorForm.start_time}
+                  onChange={(e) =>
+                    setEditorForm({ ...editorForm, start_time: e.target.value })
+                  }
+                  className={inputClass}
+                />
+              </div>
+
+              <div>
+                <label className={labelClass} htmlFor="schedule-end-time">
+                  End Time (optional)
+                </label>
+                <input
+                  id="schedule-end-time"
+                  type="time"
+                  value={editorForm.end_time}
+                  onChange={(e) =>
+                    setEditorForm({ ...editorForm, end_time: e.target.value })
+                  }
+                  className={inputClass}
+                />
+              </div>
+            </div>
+
+            <div>
+              <label className={labelClass} htmlFor="schedule-notes">
+                Notes (optional)
+              </label>
+              <input
+                id="schedule-notes"
+                type="text"
+                maxLength={500}
+                value={editorForm.notes}
+                onChange={(e) => {
+                  setEditorError(null);
+                  setEditorForm({ ...editorForm, notes: e.target.value });
+                }}
+                placeholder="Shift instructions or branch notes"
+                className={inputClass}
+              />
+            </div>
+          </div>
+        )}
+      </Modal>
+    </div>
+  );
+};
+
+export default Schedules;

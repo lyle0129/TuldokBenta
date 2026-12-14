@@ -26,10 +26,10 @@ Shop managers currently coordinate worker rosters, daily attendance, overtime, f
   ALTER TABLE users ADD COLUMN IF NOT EXISTS manager_id INT NULL REFERENCES users(id);
   CREATE INDEX IF NOT EXISTS idx_users_manager_id ON users (manager_id) WHERE manager_id IS NOT NULL;
   ```
-- **Scoping rule:** On active shop `req.shopId`, a `manager` can manage all active `worker` accounts assigned to `req.shopId` via `user_shops` where `users.manager_id IS NULL OR users.manager_id = req.user.id`.
+- **Scoping rule:** On active shop `req.shopId`, Workforce & Payroll endpoints scope eligible workers by `role = 'worker'`, `is_active = TRUE`, and `users.manager_id IS NULL OR users.manager_id = req.user.id` (**independent of `user_shops`**), because shops often encode sales using a shared shop account while human worker accounts may only be assigned to a single shop in `user_shops`.
   - Single-manager shops work immediately with zero manual linking (`manager_id IS NULL`).
   - Multi-manager shops can assign specific workers to specific managers via `/admin/users` (or automatically when a manager creates a worker under `workers.manage`).
-  - `super_admin` sees and manages all workers in `req.shopId`.
+  - `super_admin` sees and manages all active `worker` accounts on `req.shopId` (also independent of `user_shops`). Worker self-service `/mine` read endpoints return the worker's own records across all shops with `shop_name`.
 
 ### 2. Service Fold Tagging (Universal & Backwards-Safe)
 - Add `fold_count` to `services`:

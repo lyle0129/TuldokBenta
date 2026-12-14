@@ -154,8 +154,9 @@ describe("payrollProfilesController", () => {
 
     assert.equal(statusCode, 200);
     assert.equal(calls.length, 1);
+    assert.equal(calls[0].queryText.includes("user_shops"), false);
     assert.match(calls[0].queryText, /u\.manager_id IS NULL OR u\.manager_id =/);
-    assert.deepEqual(calls[0].values, [2, 2, 10]);
+    assert.deepEqual(calls[0].values, [2, 10]);
     assert.equal(body.length, 1);
     assert.equal(body[0].daily_rate, 0);
     assert.equal(body[0].standard_shift_hours, 8);
@@ -165,7 +166,7 @@ describe("payrollProfilesController", () => {
     assert.equal("token_version" in body[0], false);
   });
 
-  test("listPayProfiles allows super_admin to see all active workers in shop", async () => {
+  test("listPayProfiles allows super_admin to see all active workers regardless of user_shops", async () => {
     const { sql, calls } = createMockSql([[]]);
     const { listPayProfiles } = makePayrollProfileHandlers({ sql });
 
@@ -175,8 +176,9 @@ describe("payrollProfilesController", () => {
     });
 
     assert.equal(statusCode, 200);
+    assert.equal(calls[0].queryText.includes("user_shops"), false);
     assert.equal(calls[0].queryText.includes("u.manager_id ="), false);
-    assert.deepEqual(calls[0].values, [3, 3]);
+    assert.deepEqual(calls[0].values, [3]);
   });
 
   test("upsertPayProfile rejects invalid user id and invalid profile numbers", async () => {
@@ -208,15 +210,17 @@ describe("payrollProfilesController", () => {
     assert.equal(badHalf.statusCode, 400);
   });
 
-  test("upsertPayProfile enforces shop assignment, worker role, and manager scoping", async () => {
-    const notInShop = makePayrollProfileHandlers({ sql: createMockSql([[]]).sql });
-    const r404 = await invokeHandler(notInShop.upsertPayProfile, {
+  test("upsertPayProfile enforces worker existence without user_shops join, worker role, and manager scoping", async () => {
+    const missingMock = createMockSql([[]]);
+    const notFound = makePayrollProfileHandlers({ sql: missingMock.sql });
+    const r404 = await invokeHandler(notFound.upsertPayProfile, {
       shopId: 1,
       user: { id: 10, role: "manager" },
       params: { userId: "5" },
       body: { daily_rate: 500 },
     });
     assert.equal(r404.statusCode, 404);
+    assert.equal(missingMock.calls[0].queryText.includes("user_shops"), false);
 
     const wrongRole = makePayrollProfileHandlers({
       sql: createMockSql([[{ id: 5, role: "manager", is_active: true, manager_id: null }]]).sql,

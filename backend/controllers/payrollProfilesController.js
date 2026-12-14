@@ -35,8 +35,6 @@ export function makePayrollProfileHandlers({
                 wpp.updated_by,
                 wpp.updated_at
               FROM users u
-              INNER JOIN user_shops us
-                ON us.user_id = u.id AND us.shop_id = ${req.shopId}
               LEFT JOIN worker_pay_profiles wpp
                 ON wpp.user_id = u.id AND wpp.shop_id = ${req.shopId}
               WHERE u.role = 'worker'
@@ -61,8 +59,6 @@ export function makePayrollProfileHandlers({
                 wpp.updated_by,
                 wpp.updated_at
               FROM users u
-              INNER JOIN user_shops us
-                ON us.user_id = u.id AND us.shop_id = ${req.shopId}
               LEFT JOIN worker_pay_profiles wpp
                 ON wpp.user_id = u.id AND wpp.shop_id = ${req.shopId}
               WHERE u.role = 'worker'
@@ -92,13 +88,11 @@ export function makePayrollProfileHandlers({
       const [target] = await sql`
         SELECT u.id, u.username, u.full_name, u.role, u.is_active, u.manager_id
         FROM users u
-        INNER JOIN user_shops us
-          ON us.user_id = u.id AND us.shop_id = ${req.shopId}
         WHERE u.id = ${targetUserId}
       `;
 
       if (!target) {
-        return res.status(404).json({ message: "Worker not found in this shop" });
+        return res.status(404).json({ message: "Worker not found" });
       }
       if (target.role !== "worker") {
         return res.status(400).json({

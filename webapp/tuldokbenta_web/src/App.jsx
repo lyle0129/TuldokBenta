@@ -20,6 +20,8 @@ import Trash from "./pages/Trash";
 import ShopAudit from "./pages/ShopAudit";
 import TeamWorkers from "./pages/TeamWorkers";
 import Payroll from "./pages/Payroll";
+import Schedules from "./pages/Schedules";
+import MySchedule from "./pages/MySchedule";
 import Login from "./pages/Login";
 import ChangePassword from "./pages/ChangePassword";
 import SelectShop from "./pages/SelectShop";
@@ -101,7 +103,9 @@ function App() {
             {guarded("/expenses", <Expenses />)}
             {guarded("/shop-settings", <ShopSettings />)}
             {guarded("/team", <TeamWorkers />)}
+            {guarded("/schedules", <Schedules />)}
             {guarded("/payroll", <Payroll />)}
+            {guarded("/my-schedule", <MySchedule />)}
             {guarded("/trash", <Trash />)}
             {guarded("/audit", <ShopAudit />)}
             {guarded("/reporting", <Reporting />)}

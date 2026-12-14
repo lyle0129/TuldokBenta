@@ -4,12 +4,18 @@ import fc from "fast-check";
 
 import {
   MAX_FOLD_COUNT,
+  MAX_SHIFT_LABEL_LENGTH,
+  MAX_SCHEDULE_NOTES_LENGTH,
   DEFAULT_PAY_PROFILE,
   validateFoldCount,
   validatePayProfile,
   parsePositiveIntId,
   canActorManageWorker,
   formatPayProfileRow,
+  parseMonthParam,
+  isValidIsoDate,
+  parseScheduleEntries,
+  formatScheduleRow,
 } from "./workforce.js";
 
 describe("validateFoldCount", () => {
@@ -169,5 +175,227 @@ describe("formatPayProfileRow", () => {
     });
     assert.equal("password_hash" in formatted, false);
     assert.equal("token_version" in formatted, false);
+  });
+});
+
+describe("parseMonthParam", () => {
+  test("parses valid YYYY-MM months including leap-year February", () => {
+    assert.deepEqual(parseMonthParam("2024-02"), {
+      month: "2024-02",
+      startDate: "2024-02-01",
+      endDate: "2024-02-29",
+      daysInMonth: 29,
+    });
+    assert.deepEqual(parseMonthParam("2025-02"), {
+      month: "2025-02",
+      startDate: "2025-02-01",
+      endDate: "2025-02-28",
+      daysInMonth: 28,
+    });
+    assert.deepEqual(parseMonthParam("2026-12"), {
+      month: "2026-12",
+      startDate: "2026-12-01",
+      endDate: "2026-12-31",
+      daysInMonth: 31,
+    });
+  });
+
+  test("throws 400 error on invalid month strings or non-strings", () => {
+    for (const bad of [
+      "",
+      "2026",
+      "2026-00",
+      "2026-13",
+      "2026-1",
+      "2026/12",
+      "2026-12-01",
+      "1899-12",
+      null,
+      undefined,
+      202612,
+    ]) {
+      assert.throws(
+        () => parseMonthParam(bad),
+        (err) => err?.status === 400,
+        `expected ${String(bad)} to throw 400`
+      );
+    }
+  });
+
+  test("property: every valid year/month in [1970..2099] produces consistent bounds", () => {
+    fc.assert(
+      fc.property(
+        fc.integer({ min: 1970, max: 2099 }),
+        fc.integer({ min: 1, max: 12 }),
+        (year, monthNum) => {
+          const month = `${year}-${String(monthNum).padStart(2, "0")}`;
+          const info = parseMonthParam(month);
+          assert.equal(info.month, month);
+          assert.equal(info.startDate, `${month}-01`);
+          assert.ok(info.daysInMonth >= 28 && info.daysInMonth <= 31);
+          assert.equal(isValidIsoDate(info.endDate), true);
+          assert.equal(
+            isValidIsoDate(`${month}-${String(info.daysInMonth + 1).padStart(2, "0")}`),
+            false
+          );
+        }
+      )
+    );
+  });
+});
+
+describe("parseScheduleEntries", () => {
+  const dec2026 = parseMonthParam("2026-12");
+
+  test("validates upserts and deletes and deduplicates preserving latest cell edit", () => {
+    const res = parseScheduleEntries(
+      [
+        {
+          user_id: "5",
+          duty_date: "2026-12-01",
+          shift_label: "  Full Day  ",
+          start_time: "08:00",
+          end_time: "17:00:00",
+          notes: "  Opening branch  ",
+        },
+        {
+          user_id: 5,
+          duty_date: "2026-12-01",
+          shift_label: "Half Day",
+          start_time: "08:00",
+          end_time: "12:00",
+          notes: "   ",
+        },
+        {
+          user_id: 6,
+          duty_date: "2026-12-02",
+          shift_label: "Closing",
+        },
+        {
+          user_id: 6,
+          duty_date: "2026-12-02",
+          action: "delete",
+        },
+      ],
+      dec2026
+    );
+
+    assert.equal(res.entries.length, 2);
+    assert.deepEqual(res.upserts, [
+      {
+        user_id: 5,
+        duty_date: "2026-12-01",
+        action: "upsert",
+        shift_label: "Half Day",
+        start_time: "08:00",
+        end_time: "12:00",
+        notes: null,
+      },
+    ]);
+    assert.deepEqual(res.deletes, [
+      {
+        user_id: 6,
+        duty_date: "2026-12-02",
+        action: "delete",
+      },
+    ]);
+  });
+
+  test("rejects out-of-month dates, invalid dates, bad labels, bad times, and oversized notes", () => {
+    const invalidPayloads = [
+      [],
+      null,
+      [{ user_id: 0, duty_date: "2026-12-01", shift_label: "Full Day" }],
+      [{ user_id: 1, duty_date: "2026-11-30", shift_label: "Full Day" }],
+      [{ user_id: 1, duty_date: "2026-02-29", shift_label: "Full Day" }],
+      [{ user_id: 1, duty_date: "2026-12-01", action: "replace", shift_label: "Full Day" }],
+      [{ user_id: 1, duty_date: "2026-12-01", shift_label: "   " }],
+      [{ user_id: 1, duty_date: "2026-12-01", shift_label: "x".repeat(MAX_SHIFT_LABEL_LENGTH + 1) }],
+      [{ user_id: 1, duty_date: "2026-12-01", shift_label: "Full Day", start_time: "25:00" }],
+      [{ user_id: 1, duty_date: "2026-12-01", shift_label: "Full Day", end_time: "08:60" }],
+      [
+        {
+          user_id: 1,
+          duty_date: "2026-12-01",
+          shift_label: "Full Day",
+          notes: "n".repeat(MAX_SCHEDULE_NOTES_LENGTH + 1),
+        },
+      ],
+    ];
+
+    for (const payload of invalidPayloads) {
+      assert.throws(
+        () => parseScheduleEntries(payload, dec2026),
+        (err) => err?.status === 400
+      );
+    }
+  });
+
+  test("property: deduplicated result has unique (user_id, duty_date) keys and latest action wins", () => {
+    fc.assert(
+      fc.property(
+        fc.array(
+          fc.record({
+            user_id: fc.integer({ min: 1, max: 5 }),
+            day: fc.integer({ min: 1, max: 31 }),
+            action: fc.constantFrom("upsert", "delete"),
+            shift_label: fc.constantFrom("Full Day", "Half Day", "Opening", "Closing", "Off"),
+          }),
+          { minLength: 1, maxLength: 40 }
+        ),
+        (rawList) => {
+          const entries = rawList.map((item) => ({
+            user_id: item.user_id,
+            duty_date: `2026-12-${String(item.day).padStart(2, "0")}`,
+            action: item.action,
+            ...(item.action === "upsert" ? { shift_label: item.shift_label } : {}),
+          }));
+          const parsed = parseScheduleEntries(entries, dec2026);
+          const keys = parsed.entries.map((e) => `${e.user_id}:${e.duty_date}`);
+          assert.equal(new Set(keys).size, keys.length);
+          assert.equal(parsed.upserts.length + parsed.deletes.length, parsed.entries.length);
+
+          // Verify last occurrence won for every cell
+          const expectedLast = new Map();
+          for (const e of entries) {
+            expectedLast.set(`${e.user_id}:${e.duty_date}`, e.action);
+          }
+          for (const e of parsed.entries) {
+            assert.equal(e.action, expectedLast.get(`${e.user_id}:${e.duty_date}`));
+          }
+        }
+      )
+    );
+  });
+});
+
+describe("formatScheduleRow", () => {
+  test("normalizes dates, numeric ids, and nullable time strings", () => {
+    const row = formatScheduleRow({
+      id: "12",
+      shop_id: "3",
+      user_id: "9",
+      duty_date: "2026-12-15",
+      shift_label: "Opening",
+      start_time: "07:30:00",
+      end_time: null,
+      notes: "Bring keys",
+      created_by: "2",
+    });
+
+    assert.deepEqual(row, {
+      id: 12,
+      shop_id: 3,
+      shop_name: null,
+      user_id: 9,
+      duty_date: "2026-12-15",
+      shift_label: "Opening",
+      start_time: "07:30:00",
+      end_time: null,
+      notes: "Bring keys",
+      created_by: 2,
+      created_at: null,
+      updated_at: null,
+    });
   });
 });

@@ -166,9 +166,13 @@ describe("P2 — rolesForPath agrees with the nav groups", () => {
   });
 
   it("matches the permission matrix in the overview", () => {
-    expect(visibleGroups(ROLES.WORKER).map((g) => g.id)).toEqual(["sales"]);
+    expect(visibleGroups(ROLES.WORKER).map((g) => g.id)).toEqual([
+      "sales",
+      "my-work",
+    ]);
     expect(visibleGroups(ROLES.MANAGER).map((g) => g.id)).toEqual([
       "sales",
+      "my-work",
       "manage",
       "workforce",
       "report",
@@ -178,6 +182,7 @@ describe("P2 — rolesForPath agrees with the nav groups", () => {
     // sits behind requireRole("super_admin") on the server too.
     expect(visibleGroups(ROLES.SUPER_ADMIN).map((g) => g.id)).toEqual([
       "sales",
+      "my-work",
       "manage",
       "workforce",
       "report",
