@@ -724,4 +724,70 @@ describe('v2 permissions & team workers API helpers', () => {
       ['/team/workers/12/reset-password', 'POST', '4'],
     ])
   })
+
+  it('expense & expense-category helpers hit /expense* with X-Shop-Id and expected payloads', async () => {
+    const mod = await import('../api.js')
+    setSession(SESSION)
+    setActiveShopId(6)
+    const fetchMock = mockFetchByPath(() => Promise.resolve(jsonResponse(200, [])))
+
+    await mod.getExpenseCategories()
+    await mod.createExpenseCategory({ name: 'Rent' })
+    await mod.seedExpenseCategories('laundry')
+    await mod.updateExpenseCategory(9, { name: 'Shop Rent', is_active: false })
+    await mod.reorderExpenseCategories([9, 8])
+    await mod.deleteExpenseCategory(9, 'Merged')
+    await mod.getExpenses({
+      from: '2026-12-01',
+      to: '2026-12-31',
+      category_id: 3,
+      source: 'csv_import',
+      q: 'soap',
+    })
+    await mod.createExpense({
+      expense_date: '2026-12-14',
+      category_id: 3,
+      amount: 150,
+      is_adjustment: false,
+      notes: 'Soap',
+    })
+    await mod.updateExpense(22, { amount: -150, is_adjustment: true })
+    await mod.deleteExpense(22, 'Wrong posting')
+
+    expect(
+      fetchMock.mock.calls.map(([u, o]) => [
+        String(u).split('/api')[1],
+        o.method,
+        o.headers['X-Shop-Id'],
+        o.body ? JSON.parse(o.body) : undefined,
+      ])
+    ).toEqual([
+      ['/expense-categories', 'GET', '6', undefined],
+      ['/expense-categories', 'POST', '6', { name: 'Rent' }],
+      ['/expense-categories/seed', 'POST', '6', { template: 'laundry' }],
+      ['/expense-categories/9', 'PUT', '6', { name: 'Shop Rent', is_active: false }],
+      ['/expense-categories/reorder', 'PUT', '6', { orderedIds: [9, 8] }],
+      ['/expense-categories/9', 'DELETE', '6', { reason: 'Merged' }],
+      [
+        '/expenses?from=2026-12-01&to=2026-12-31&category_id=3&source=csv_import&q=soap',
+        'GET',
+        '6',
+        undefined,
+      ],
+      [
+        '/expenses',
+        'POST',
+        '6',
+        {
+          expense_date: '2026-12-14',
+          category_id: 3,
+          amount: 150,
+          is_adjustment: false,
+          notes: 'Soap',
+        },
+      ],
+      ['/expenses/22', 'PUT', '6', { amount: -150, is_adjustment: true }],
+      ['/expenses/22', 'DELETE', '6', { reason: 'Wrong posting' }],
+    ])
+  })
 })

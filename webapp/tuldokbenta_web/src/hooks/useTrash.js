@@ -34,6 +34,10 @@ const keysForRestoredEntity = (shopId, entityType, item) => {
       return [queryKeys.services(shopId)];
     case "payment_methods":
       return [queryKeys.paymentMethods(shopId)];
+    case "expenses":
+      return [queryKeys.expenses(shopId), queryKeys.expenseCategories(shopId)];
+    case "expense_categories":
+      return [queryKeys.expenseCategories(shopId), queryKeys.expenses(shopId)];
     default:
       return [];
   }

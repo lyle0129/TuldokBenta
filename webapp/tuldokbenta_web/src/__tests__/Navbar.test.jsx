@@ -173,6 +173,10 @@ describe("desktop grouping", () => {
       "href",
       "/trash"
     );
+    expect(within(menu).getByRole("menuitem", { name: "Expenses" })).toHaveAttribute(
+      "href",
+      "/expenses"
+    );
     expect(within(menu).queryByRole("menuitem", { name: "Audit Log" })).toBeNull();
     expect(within(menu).queryByRole("menuitem", { name: "Workers & Team" })).toBeNull();
   });
@@ -191,8 +195,9 @@ describe("desktop grouping", () => {
       "href",
       "/team"
     );
-    // trash.view was not in the explicit permissions array, so Recently Deleted is hidden.
+    // trash.view and expenses.manage were not in the explicit permissions array, so both are hidden.
     expect(within(menu).queryByRole("menuitem", { name: "Recently Deleted" })).toBeNull();
+    expect(within(menu).queryByRole("menuitem", { name: "Expenses" })).toBeNull();
   });
 
   it("opens a menu listing that group's pages and closes on Escape", () => {

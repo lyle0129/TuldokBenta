@@ -349,3 +349,90 @@ export const resetTeamWorkerPassword = (id, password) =>
     method: "POST",
     body: { password },
   });
+
+const optionalDeleteReason = (reasonOrOptions) => {
+  const raw =
+    typeof reasonOrOptions === "string"
+      ? reasonOrOptions
+      : reasonOrOptions?.reason;
+  const trimmed = typeof raw === "string" ? raw.trim() : "";
+  return trimmed ? { reason: trimmed } : undefined;
+};
+
+/** Lists expense categories for the active shop (active and inactive). */
+export const getExpenseCategories = ({ signal } = {}) =>
+  apiRequest("/expense-categories", { signal });
+
+/** Creates an expense category in the active shop. */
+export const createExpenseCategory = (category) =>
+  apiRequest("/expense-categories", { method: "POST", body: category });
+
+/** Seeds starter expense categories (`"laundry"` or `"general"`) for the active shop. */
+export const seedExpenseCategories = (templateOrBody) => {
+  const body =
+    typeof templateOrBody === "string"
+      ? { template: templateOrBody }
+      : templateOrBody;
+  return apiRequest("/expense-categories/seed", { method: "POST", body });
+};
+
+/** Updates an expense category (`name`, `is_active`) in the active shop. */
+export const updateExpenseCategory = (id, updates) =>
+  apiRequest(`/expense-categories/${encodeURIComponent(id)}`, {
+    method: "PUT",
+    body: updates,
+  });
+
+/** Reorders expense categories in the active shop. */
+export const reorderExpenseCategories = (orderedIds) =>
+  apiRequest("/expense-categories/reorder", {
+    method: "PUT",
+    body: { orderedIds },
+  });
+
+/** Soft-deletes an expense category in the active shop with an optional reason. */
+export const deleteExpenseCategory = (id, reason) => {
+  const body = optionalDeleteReason(reason);
+  return apiRequest(`/expense-categories/${encodeURIComponent(id)}`, {
+    method: "DELETE",
+    ...(body ? { body } : {}),
+  });
+};
+
+/**
+ * Lists expenses for the active shop with optional date, category, source, and search filters.
+ *
+ * @param {{ from?: string, to?: string, category_id?: number|string, source?: string, q?: string, signal?: AbortSignal }} [params]
+ */
+export const getExpenses = ({ from, to, category_id, source, q, signal } = {}) => {
+  const qs = new URLSearchParams();
+  if (from) qs.set("from", from);
+  if (to) qs.set("to", to);
+  if (category_id !== undefined && category_id !== null && category_id !== "") {
+    qs.set("category_id", String(category_id));
+  }
+  if (source && source !== "all") qs.set("source", source);
+  if (q && q.trim()) qs.set("q", q.trim());
+  const query = qs.toString();
+  return apiRequest(query ? `/expenses?${query}` : "/expenses", { signal });
+};
+
+/** Creates an expense entry in the active shop. */
+export const createExpense = (expense) =>
+  apiRequest("/expenses", { method: "POST", body: expense });
+
+/** Updates an expense entry in the active shop. */
+export const updateExpense = (id, updates) =>
+  apiRequest(`/expenses/${encodeURIComponent(id)}`, {
+    method: "PUT",
+    body: updates,
+  });
+
+/** Soft-deletes an expense entry in the active shop with an optional reason. */
+export const deleteExpense = (id, reason) => {
+  const body = optionalDeleteReason(reason);
+  return apiRequest(`/expenses/${encodeURIComponent(id)}`, {
+    method: "DELETE",
+    ...(body ? { body } : {}),
+  });
+};

@@ -320,6 +320,69 @@ describe("Trash page", () => {
     expect(keys).toContainEqual(queryKeys.paymentMethods(1));
     expect(keys).toContainEqual(queryKeys.trash(1));
   });
+
+  it("filters by Expenses and Expense Categories tabs and invalidates expense caches on restore", async () => {
+    const items = [
+      {
+        entity_type: "expenses",
+        id: 41,
+        label: "Rent · ₱5000.00",
+        summary: "2026-12-01",
+        deleted_at: "2026-12-12T08:00:00Z",
+        deleted_by_username: "ada",
+        delete_reason: "Duplicate",
+        metadata: {},
+      },
+      {
+        entity_type: "expense_categories",
+        id: 42,
+        label: "Utilities",
+        summary: "utilities",
+        deleted_at: "2026-12-12T07:00:00Z",
+        deleted_by_username: "ada",
+        delete_reason: null,
+        metadata: {},
+      },
+    ];
+    const calls = stubTrashFetch({ items });
+    const client = createTestQueryClient({ gcTime: 60_000 });
+    const invalidateSpy = vi.spyOn(client, "invalidateQueries");
+
+    renderWithQuery(<Trash />, { client, shop: null });
+    withTrashRestore(1);
+
+    await waitFor(() =>
+      expect(screen.getByText("Rent · ₱5000.00")).toBeInTheDocument()
+    );
+    expect(screen.getByText("Utilities")).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("tab", { name: "Expenses" }));
+    await waitFor(() =>
+      expect(calls.some((c) => c.url.includes("/trash?type=expenses"))).toBe(true)
+    );
+    await waitFor(() => expect(screen.queryByText("Utilities")).toBeNull());
+
+    fireEvent.click(screen.getByRole("button", { name: /restore/i }));
+    fireEvent.click(screen.getByRole("button", { name: /confirm restore/i }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+
+    fireEvent.click(screen.getByRole("tab", { name: "Expense Categories" }));
+    await waitFor(() =>
+      expect(
+        calls.some((c) => c.url.includes("/trash?type=expense_categories"))
+      ).toBe(true)
+    );
+    await waitFor(() => expect(screen.getByText("Utilities")).toBeInTheDocument());
+
+    fireEvent.click(screen.getByRole("button", { name: /restore/i }));
+    fireEvent.click(screen.getByRole("button", { name: /confirm restore/i }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+
+    const keys = invalidateSpy.mock.calls.map((c) => c[0].queryKey);
+    expect(keys).toContainEqual(queryKeys.expenses(1));
+    expect(keys).toContainEqual(queryKeys.expenseCategories(1));
+    expect(keys).toContainEqual(queryKeys.trash(1));
+  });
 });
 
 describe("delete mutations pass reason/restock and invalidate trash", () => {

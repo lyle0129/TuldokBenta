@@ -9,6 +9,7 @@ import Navbar from "./components/shared/Navbar";
 import Inventory from "./pages/Inventory";
 import Services from "./pages/Services";
 import PaymentMethods from "./pages/PaymentMethods";
+import Expenses from "./pages/Expenses";
 import ShopSettings from "./pages/ShopSettings";
 import OpenSales from "./pages/OpenSales";
 import ClosedSales from "./pages/ClosedSales";
@@ -95,6 +96,7 @@ function App() {
             {guarded("/inventory", <Inventory />)}
             {guarded("/services", <Services />)}
             {guarded("/payment-methods", <PaymentMethods />)}
+            {guarded("/expenses", <Expenses />)}
             {guarded("/shop-settings", <ShopSettings />)}
             {guarded("/team", <TeamWorkers />)}
             {guarded("/trash", <Trash />)}

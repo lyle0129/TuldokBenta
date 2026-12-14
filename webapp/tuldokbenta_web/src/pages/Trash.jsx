@@ -25,6 +25,8 @@ const ENTITY_TABS = [
   { id: "inventory", label: "Inventory" },
   { id: "services", label: "Services" },
   { id: "payment_methods", label: "Payment Methods" },
+  { id: "expenses", label: "Expenses" },
+  { id: "expense_categories", label: "Expense Categories" },
 ];
 
 const ENTITY_BADGES = {
@@ -48,6 +50,14 @@ const ENTITY_BADGES = {
     label: "Payment Method",
     cls: "bg-gray-100 text-gray-800 dark:bg-gray-700 dark:text-gray-200",
   },
+  expenses: {
+    label: "Expense",
+    cls: "bg-rose-100 text-rose-800 dark:bg-rose-900/60 dark:text-rose-200",
+  },
+  expense_categories: {
+    label: "Expense Category",
+    cls: "bg-teal-100 text-teal-800 dark:bg-teal-900/60 dark:text-teal-200",
+  },
 };
 
 const restoreExplanation = (item) => {
@@ -60,6 +70,12 @@ const restoreExplanation = (item) => {
       return "Inventory was restocked when this closed sale was deleted. Restoring it will return it to Closed Sales and re-deduct those item quantities from inventory stock.";
     }
     return "Restoring this closed sale will return it to Closed Sales and include it in sales reports again. Inventory stock will not be changed.";
+  }
+  if (item.entity_type === "expenses") {
+    return "Restoring this expense will return it to the Expenses ledger and include it in reports again. Restore will fail if an active imported expense already carries the same import hash.";
+  }
+  if (item.entity_type === "expense_categories") {
+    return "Restoring this expense category will make it active again. Restore will fail if an active category already uses the same code.";
   }
   return "Restoring this record will make it active again. Restore will fail if an active record already uses the same name or code.";
 };
@@ -149,7 +165,7 @@ const Trash = () => {
             Recently Deleted
           </h1>
           <p className="text-sm text-gray-600 dark:text-gray-400 mt-1">
-            Review soft-deleted sales, inventory, services, and payment methods for this shop and restore mistakes safely.
+            Review soft-deleted sales, inventory, services, payment methods, and expenses for this shop and restore mistakes safely.
           </p>
           {!canRestore && (
             <p className="text-xs text-gray-500 dark:text-gray-400 mt-1">

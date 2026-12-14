@@ -47,6 +47,9 @@ const applyAll = (shop, day, from, to) => [
   ["trashList", queryKeys.trashList(shop, "all", 50, 0)],
   ["shopAuditLog", queryKeys.shopAuditLog(shop, { from, to })],
   ["teamWorkers", queryKeys.teamWorkers(shop)],
+  ["expenseCategories", queryKeys.expenseCategories(shop)],
+  ["expenses", queryKeys.expenses(shop)],
+  ["expensesList", queryKeys.expensesList(shop, { from, to })],
 ];
 
 /**
@@ -141,6 +144,16 @@ describe("P3 — closed-sales keys share a prefix", () => {
         expect(queryKeys.closedSalesDay(shop, from)).not.toEqual(
           queryKeys.closedSalesWindow(shop, from, to)
         );
+      })
+    );
+  });
+
+  it("shares the expenses prefix across filtered ledger views", () => {
+    fc.assert(
+      fc.property(shopId(), isoDate(), isoDate(), (shop, from, to) => {
+        expect(
+          queryKeys.expensesList(shop, { from, to, source: "manual" }).slice(0, 2)
+        ).toEqual(queryKeys.expenses(shop));
       })
     );
   });

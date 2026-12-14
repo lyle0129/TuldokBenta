@@ -70,6 +70,9 @@ export const queryKeys = {
   ],
   shopAuditLog: (shopId, filters) => ["shopAuditLog", shopId, filters],
   teamWorkers: (shopId) => ["teamWorkers", shopId],
+  expenseCategories: (shopId) => ["expenseCategories", shopId],
+  expenses: (shopId) => ["expenses", shopId],
+  expensesList: (shopId, filters = {}) => ["expenses", shopId, "list", filters],
 
   // ── The super-admin console: global, never persisted ──
   adminShops: () => ["adminShops"],
@@ -102,6 +105,8 @@ export const staleTimes = {
   inventory: 60 * 1000,
   sales: 30 * 1000,
   trash: 30 * 1000,
+  expenseCategories: 5 * 60 * 1000,
+  expenses: 30 * 1000,
 };
 
 export const queryClient = new QueryClient({
