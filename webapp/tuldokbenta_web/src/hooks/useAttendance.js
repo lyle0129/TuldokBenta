@@ -7,6 +7,7 @@ import {
   deleteAttendance as deleteAttendanceApi,
   getAttendance,
   getMyAttendance,
+  getTimeClock,
   updateAttendance as updateAttendanceApi,
 } from "../api";
 import { queryKeys, staleTimes } from "../queryClient";
@@ -176,6 +177,7 @@ export const useAttendance = ({ from, to, user_id = "" } = {}) => {
       ? Promise.all([
           queryClient.invalidateQueries({ queryKey: ["attendance", shopId] }),
           queryClient.invalidateQueries({ queryKey: ["myAttendance", shopId] }),
+          queryClient.invalidateQueries({ queryKey: ["timeClock", shopId] }),
         ])
       : Promise.resolve();
 
@@ -248,11 +250,9 @@ export const useAttendance = ({ from, to, user_id = "" } = {}) => {
 };
 
 /**
- * Worker & self-service attendance hook (clock-in/out in active shop,
- * personal history across all shops).
+ * Read-only worker personal attendance history across all shops.
  */
 export const useMyAttendance = ({ from, to } = {}) => {
-  const queryClient = useQueryClient();
   const shopId = useActiveShopId();
   const key = queryKeys.myAttendance(shopId, { from, to });
 
@@ -263,11 +263,37 @@ export const useMyAttendance = ({ from, to } = {}) => {
     enabled: Boolean(shopId && from && to),
   });
 
+  return {
+    data: data ?? null,
+    logs: data?.logs ?? [],
+    isLoading,
+    isFetching,
+    error: error?.message ?? null,
+  };
+};
+
+/**
+ * Shop-phone Time Clock kiosk hook: fetches active workers & today's/open
+ * shifts for the active shop, plus one-tap clockIn/clockOut mutations.
+ */
+export const useTimeClock = () => {
+  const queryClient = useQueryClient();
+  const shopId = useActiveShopId();
+  const key = queryKeys.timeClock(shopId);
+
+  const { data, isLoading, isFetching, error } = useQuery({
+    queryKey: key,
+    queryFn: ({ signal }) => getTimeClock({ signal }),
+    staleTime: staleTimes.attendance,
+    enabled: Boolean(shopId),
+  });
+
   const invalidateAttendance = () =>
     shopId
       ? Promise.all([
-          queryClient.invalidateQueries({ queryKey: ["myAttendance", shopId] }),
+          queryClient.invalidateQueries({ queryKey: ["timeClock", shopId] }),
           queryClient.invalidateQueries({ queryKey: ["attendance", shopId] }),
+          queryClient.invalidateQueries({ queryKey: ["myAttendance", shopId] }),
         ])
       : Promise.resolve();
 
@@ -296,10 +322,15 @@ export const useMyAttendance = ({ from, to } = {}) => {
     }
   };
 
+  const logs = data?.logs ?? [];
+  const openShifts = logs.filter((entry) => entry.time_in && !entry.time_out);
+
   return {
     data: data ?? null,
-    openShift: data?.open_shift ?? null,
-    logs: data?.logs ?? [],
+    today: data?.today ?? manilaDateString(),
+    workers: data?.workers ?? [],
+    logs,
+    openShifts,
     isLoading,
     isFetching,
     error: error?.message ?? null,

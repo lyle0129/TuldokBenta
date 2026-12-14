@@ -518,14 +518,18 @@ export const getMyAttendance = ({ from, to, signal } = {}) => {
   });
 };
 
-/** Clocks the signed-in user in for today in the active shop. */
+/** Lists active workers and today's/open attendance shifts for the shop Time Clock kiosk. */
+export const getTimeClock = ({ signal } = {}) =>
+  apiRequest("/attendance/kiosk", { signal });
+
+/** Clocks a worker in for today in the active shop (optional `user_id` for kiosk). */
 export const clockIn = (payload) =>
   apiRequest("/attendance/clock-in", {
     method: "POST",
     body: payload && typeof payload === "object" ? payload : {},
   });
 
-/** Clocks the signed-in user out of their open shift in the active shop. */
+/** Clocks a worker out of their open shift in the active shop (optional `user_id` for kiosk). */
 export const clockOut = (payload) =>
   apiRequest("/attendance/clock-out", {
     method: "POST",

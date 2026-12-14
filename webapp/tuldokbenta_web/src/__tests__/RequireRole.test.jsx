@@ -234,6 +234,10 @@ describe("P4 — granular permission enforcement", () => {
       roles: [ROLES.MANAGER, ROLES.SUPER_ADMIN],
       permission: null,
     });
+    expect(accessForPath("/time-clock")).toEqual({
+      roles: [ROLES.WORKER, ROLES.MANAGER, ROLES.SUPER_ADMIN],
+      permission: null,
+    });
     expect(accessForPath("/my-attendance")).toEqual({
       roles: [ROLES.WORKER, ROLES.MANAGER, ROLES.SUPER_ADMIN],
       permission: null,

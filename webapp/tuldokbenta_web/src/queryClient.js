@@ -84,6 +84,7 @@ export const queryKeys = {
     filters,
   ],
   myAttendance: (shopId, filters = {}) => ["myAttendance", shopId, filters],
+  timeClock: (shopId) => ["timeClock", shopId],
   payrollAdjustments: (shopId) => ["payrollAdjustments", shopId],
   payrollAdjustmentsList: (shopId, filters = {}) => [
     "payrollAdjustments",

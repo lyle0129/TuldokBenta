@@ -22,6 +22,7 @@ import TeamWorkers from "./pages/TeamWorkers";
 import Payroll from "./pages/Payroll";
 import Schedules from "./pages/Schedules";
 import Attendance from "./pages/Attendance";
+import TimeClock from "./pages/TimeClock";
 import MySchedule from "./pages/MySchedule";
 import MyAttendance from "./pages/MyAttendance";
 import MyPayslips from "./pages/MyPayslips";
@@ -100,6 +101,7 @@ function App() {
             {guarded("/open-sales-offline", <OpenSalesOffline />)}
             {guarded("/closed-sales", <ClosedSales />)}
             {guarded("/daily-overview", <DailyOverview />)}
+            {guarded("/time-clock", <TimeClock />)}
             {guarded("/inventory", <Inventory />)}
             {guarded("/services", <Services />)}
             {guarded("/payment-methods", <PaymentMethods />)}

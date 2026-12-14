@@ -70,6 +70,8 @@ const renderAt = (path = "/open-sales") =>
             "/login",
             "/open-sales",
             "/closed-sales",
+            "/daily-overview",
+            "/time-clock",
             "/inventory",
             "/reporting",
             "/financial-report",
@@ -131,6 +133,9 @@ describe("sections follow the role", () => {
     expect(
       within(salesMenu).getByRole("menuitem", { name: "Daily Overview" })
     ).toHaveAttribute("href", "/daily-overview");
+    expect(
+      within(salesMenu).getByRole("menuitem", { name: "Time Clock" })
+    ).toHaveAttribute("href", "/time-clock");
   });
 
   it("gives a manager everything but the console", () => {
@@ -274,6 +279,7 @@ describe("desktop grouping", () => {
       "Offline Sales",
       "Closed Sales",
       "Daily Overview",
+      "Time Clock",
     ]);
 
     fireEvent.keyDown(document, { key: "Escape" });

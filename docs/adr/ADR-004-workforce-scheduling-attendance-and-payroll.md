@@ -231,14 +231,15 @@ All endpoints mount behind `requireRealAuth, resolveShop`:
   - Manager+: `GET /api/schedules?month=YYYY-MM`, `PUT /api/schedules/bulk` (upsert/delete cells for a month)
   - Worker (self): `GET /api/schedules/mine?month=YYYY-MM`
 - **Attendance:**
-  - Worker (self): `GET /api/attendance/mine?from=&to=`, `POST /api/attendance/clock-in`, `POST /api/attendance/clock-out`
+  - Shop Time Clock & Worker Self-Service: `GET /api/attendance/kiosk` (active workers excluding caller + today/open shop logs), `GET /api/attendance/mine?from=&to=` (read-only cross-shop logs), `POST /api/attendance/clock-in`, `POST /api/attendance/clock-out` (both accept optional `user_id` for one-tap shop-phone kiosk clock-in/out)
   - Manager+: `GET /api/attendance?from=&to=&user_id=`, `POST /api/attendance`, `PUT /api/attendance/:id`, `DELETE /api/attendance/:id` (soft-delete)
 - **Adjustments & Payslips:**
   - Manager+: `GET/POST/DELETE /api/payroll/adjustments`, `POST /api/payroll/payslips/preview` (live computation before saving), `GET/POST /api/payroll/payslips`, `PATCH /api/payroll/payslips/:id/status` (`finalized` / `paid` + `post_to_expenses`), `DELETE /api/payroll/payslips/:id` (soft-delete draft)
   - Worker (self): `GET /api/payroll/payslips/mine` (returns only `finalized` & `paid` payslips with period range and `daily_breakdown`)
 - **Frontend Routes:**
-  - Manager+: `/schedules`, `/attendance`, `/payroll` (under `Workforce` nav group)
-  - Worker: `/my-schedule`, `/my-attendance`, `/my-payslips` (under `My Work` nav group)
+  - Shop / All Roles (`Sales`): `/time-clock` (shop-phone one-tap worker Clock In / Clock Out)
+  - Manager+ (`Workforce`): `/schedules`, `/attendance`, `/payroll`
+  - Worker (`My Work`, read-only): `/my-schedule`, `/my-attendance`, `/my-payslips`
 
 ---
 

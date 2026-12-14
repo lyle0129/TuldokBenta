@@ -34,6 +34,13 @@ const formatWorkerSummary = (row) => ({
       : Number(row.manager_id),
 });
 
+const formatKioskWorkerSummary = (row) => ({
+  user_id: Number(row.user_id ?? row.id),
+  username: row.username,
+  full_name: row.full_name ?? null,
+  is_active: Boolean(row.is_active),
+});
+
 /**
  * Factory for worker & manager attendance handlers (ADR-004);
  * supports dependency injection for unit tests.
@@ -154,14 +161,133 @@ export function makeAttendanceHandlers({
     }
   };
 
+  const resolveClockTargetUser = async (req) => {
+    const rawUserId = req.body?.user_id;
+    if (rawUserId === undefined || rawUserId === null || rawUserId === "") {
+      return {
+        userId: Number(req.user.id),
+        username: req.user?.username ?? String(req.user.id),
+        full_name: req.user?.full_name ?? null,
+        viaKiosk: false,
+      };
+    }
+
+    const targetUserId = parsePositiveIntId(rawUserId);
+    if (!targetUserId) {
+      return { errorStatus: 400, errorMessage: "Invalid worker user_id" };
+    }
+
+    const rows = await sql`
+      SELECT id, username, full_name, role, is_active
+      FROM users
+      WHERE id = ${targetUserId}
+      LIMIT 1
+    `;
+    const target = rows[0];
+    if (!target) {
+      return { errorStatus: 404, errorMessage: "Worker not found" };
+    }
+    if (target.role !== "worker") {
+      return {
+        errorStatus: 400,
+        errorMessage: "Only worker accounts can use the Time Clock",
+      };
+    }
+    if (!target.is_active) {
+      return {
+        errorStatus: 400,
+        errorMessage: "Inactive workers cannot use the Time Clock",
+      };
+    }
+
+    return {
+      userId: Number(target.id),
+      username: target.username,
+      full_name: target.full_name ?? null,
+      viaKiosk: Number(target.id) !== Number(req.user.id),
+    };
+  };
+
+  /**
+   * GET /api/attendance/kiosk
+   * Returns active workers (excluding signed-in caller, independent of user_shops)
+   * and today's + currently open shifts in `req.shopId` for shop-phone Time Clock.
+   */
+  const getTimeClock = async (req, res) => {
+    try {
+      const currentTime = toUtcDate(now()) ?? new Date();
+      const today = localDateInTimeZone(currentTime, shopTimezone);
+
+      const workerRows = await sql`
+        SELECT u.id AS user_id, u.username, u.full_name, u.is_active
+        FROM users u
+        WHERE u.role = 'worker'
+          AND u.is_active = TRUE
+          AND u.id <> ${req.user.id}
+        ORDER BY u.full_name ASC, u.username ASC
+      `;
+
+      const logRows = await sql`
+        SELECT
+          a.id,
+          a.shop_id,
+          a.user_id,
+          u.username,
+          u.full_name,
+          a.work_date::text AS work_date,
+          a.time_in,
+          a.time_out,
+          a.break_minutes,
+          a.day_fraction,
+          a.ot_hours,
+          a.fold_share_override,
+          a.source,
+          a.notes,
+          a.edited_by,
+          a.created_at,
+          a.updated_at
+        FROM attendance_logs a
+        LEFT JOIN users u
+          ON u.id = a.user_id
+        WHERE a.shop_id = ${req.shopId}
+          AND a.deleted_at IS NULL
+          AND (
+            a.work_date = ${today}::date
+            OR (a.time_in IS NOT NULL AND a.time_out IS NULL)
+          )
+        ORDER BY (a.time_out IS NOT NULL) ASC, a.time_in DESC, a.id DESC
+      `;
+
+      res.status(200).json({
+        today,
+        workers: workerRows.map(formatKioskWorkerSummary),
+        logs: logRows.map(formatAttendanceRow),
+      });
+    } catch (error) {
+      console.error("Error fetching shop time clock", error);
+      res.status(500).json({ message: "Internal Server Error" });
+    }
+  };
+
   /**
    * POST /api/attendance/clock-in
-   * Clocks the signed-in user in for today's shop-local `work_date` in `req.shopId`.
+   * Clocks a worker in for today's shop-local `work_date` in `req.shopId`.
+   * Accepts optional `user_id` for the shop-phone Time Clock kiosk.
    */
   const clockIn = async (req, res) => {
+    let hasExplicitUser = false;
     try {
       const notes =
         req.body?.notes !== undefined ? validateNotes(req.body.notes) : null;
+
+      const resolved = await resolveClockTargetUser(req);
+      if (resolved.errorStatus) {
+        return res.status(resolved.errorStatus).json({
+          message: resolved.errorMessage,
+        });
+      }
+      const { userId: targetUserId, username: targetUsername, full_name: targetFullName, viaKiosk } = resolved;
+      hasExplicitUser = req.body?.user_id !== undefined && req.body?.user_id !== null && req.body?.user_id !== "";
 
       const clockInTime = toUtcDate(now()) ?? new Date();
       const clockInIso = clockInTime.toISOString();
@@ -171,7 +297,7 @@ export function makeAttendanceHandlers({
         SELECT id
         FROM attendance_logs
         WHERE shop_id = ${req.shopId}
-          AND user_id = ${req.user.id}
+          AND user_id = ${targetUserId}
           AND work_date = ${workDate}::date
           AND deleted_at IS NULL
         LIMIT 1
@@ -179,7 +305,9 @@ export function makeAttendanceHandlers({
 
       if (existing.length > 0) {
         return res.status(409).json({
-          message: "You have already clocked in for today at this shop",
+          message: viaKiosk
+            ? "Worker has already clocked in for today at this shop"
+            : "You have already clocked in for today at this shop",
         });
       }
 
@@ -190,7 +318,7 @@ export function makeAttendanceHandlers({
         )
         VALUES (
           ${req.shopId},
-          ${req.user.id},
+          ${targetUserId},
           ${workDate}::date,
           ${clockInIso}::timestamp,
           NULL,
@@ -225,12 +353,13 @@ export function makeAttendanceHandlers({
         shop_id: req.shopId,
         entity_type: "attendance_log",
         entity_id: null,
-        entity_label: `${req.user?.username ?? req.user.id}:${workDate}`,
+        entity_label: `${targetUsername}:${workDate}`,
         changes: {
-          user_id: req.user.id,
+          user_id: targetUserId,
           work_date: workDate,
           time_in: clockInIso,
           source: "worker",
+          via_kiosk: viaKiosk,
         },
       });
 
@@ -238,7 +367,11 @@ export function makeAttendanceHandlers({
       const inserted = insertedRows?.[0];
 
       res.status(201).json({
-        attendance: formatAttendanceRow(inserted),
+        attendance: formatAttendanceRow({
+          ...inserted,
+          username: targetUsername,
+          full_name: targetFullName,
+        }),
       });
     } catch (error) {
       if (error?.status === 400) {
@@ -246,7 +379,9 @@ export function makeAttendanceHandlers({
       }
       if (error?.code === "23505") {
         return res.status(409).json({
-          message: "You have already clocked in for today at this shop",
+          message: hasExplicitUser
+            ? "Worker has already clocked in for today at this shop"
+            : "You have already clocked in for today at this shop",
         });
       }
       console.error("Error clocking in", error);
@@ -256,8 +391,9 @@ export function makeAttendanceHandlers({
 
   /**
    * POST /api/attendance/clock-out
-   * Closes the signed-in user's latest open shift in `req.shopId` and computes
+   * Closes the worker's latest open shift in `req.shopId` and computes
    * `day_fraction` & `ot_hours` from their shop pay profile.
+   * Accepts optional `user_id` for the shop-phone Time Clock kiosk.
    */
   const clockOut = async (req, res) => {
     try {
@@ -268,6 +404,14 @@ export function makeAttendanceHandlers({
       const nextNotesInput = hasNotes
         ? validateNotes(req.body.notes)
         : undefined;
+
+      const resolved = await resolveClockTargetUser(req);
+      if (resolved.errorStatus) {
+        return res.status(resolved.errorStatus).json({
+          message: resolved.errorMessage,
+        });
+      }
+      const { userId: targetUserId, username: targetUsername, full_name: targetFullName, viaKiosk } = resolved;
 
       const openShiftRows = await sql`
         SELECT
@@ -288,7 +432,7 @@ export function makeAttendanceHandlers({
           updated_at
         FROM attendance_logs
         WHERE shop_id = ${req.shopId}
-          AND user_id = ${req.user.id}
+          AND user_id = ${targetUserId}
           AND time_in IS NOT NULL
           AND time_out IS NULL
           AND deleted_at IS NULL
@@ -303,7 +447,7 @@ export function makeAttendanceHandlers({
         });
       }
 
-      const profile = await fetchPayProfile(req.shopId, req.user.id);
+      const profile = await fetchPayProfile(req.shopId, targetUserId);
       const clockOutTime = toUtcDate(now()) ?? new Date();
       const clockOutIso = clockOutTime.toISOString();
 
@@ -328,7 +472,7 @@ export function makeAttendanceHandlers({
           updated_at = NOW()
         WHERE id = ${openShift.id}
           AND shop_id = ${req.shopId}
-          AND user_id = ${req.user.id}
+          AND user_id = ${targetUserId}
           AND time_out IS NULL
           AND deleted_at IS NULL
         RETURNING
@@ -354,12 +498,14 @@ export function makeAttendanceHandlers({
         shop_id: req.shopId,
         entity_type: "attendance_log",
         entity_id: openShift.id,
-        entity_label: `${req.user?.username ?? req.user.id}:${String(openShift.work_date).slice(0, 10)}`,
+        entity_label: `${targetUsername}:${String(openShift.work_date).slice(0, 10)}`,
         changes: {
+          user_id: targetUserId,
           time_out: clockOutIso,
           break_minutes: breakMinutes,
           day_fraction: suggestion.day_fraction,
           ot_hours: suggestion.ot_hours,
+          via_kiosk: viaKiosk,
         },
       });
 
@@ -372,7 +518,11 @@ export function makeAttendanceHandlers({
       }
 
       res.status(200).json({
-        attendance: formatAttendanceRow(updated),
+        attendance: formatAttendanceRow({
+          ...updated,
+          username: targetUsername,
+          full_name: targetFullName,
+        }),
         suggestion,
       });
     } catch (error) {
@@ -1074,6 +1224,7 @@ export function makeAttendanceHandlers({
 
   return {
     getMyAttendance,
+    getTimeClock,
     clockIn,
     clockOut,
     listAttendance,
@@ -1085,6 +1236,7 @@ export function makeAttendanceHandlers({
 
 export const {
   getMyAttendance,
+  getTimeClock,
   clockIn,
   clockOut,
   listAttendance,

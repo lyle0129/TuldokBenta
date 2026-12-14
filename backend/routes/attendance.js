@@ -1,6 +1,7 @@
 import { Router } from "express";
 import {
   getMyAttendance,
+  getTimeClock,
   clockIn,
   clockOut,
   listAttendance,
@@ -15,6 +16,7 @@ const managerUp = requireRole("manager", "super_admin");
 const allShopRoles = requireRole("worker", "manager", "super_admin");
 
 router.get("/mine", allShopRoles, getMyAttendance);
+router.get("/kiosk", allShopRoles, getTimeClock);
 router.post("/clock-in", allShopRoles, clockIn);
 router.post("/clock-out", allShopRoles, clockOut);
 

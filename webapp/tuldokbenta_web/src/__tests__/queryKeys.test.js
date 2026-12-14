@@ -56,6 +56,7 @@ const applyAll = (shop, day, from, to) => [
   ["attendance", queryKeys.attendance(shop)],
   ["attendanceList", queryKeys.attendanceList(shop, { from, to })],
   ["myAttendance", queryKeys.myAttendance(shop, { from, to })],
+  ["timeClock", queryKeys.timeClock(shop)],
   ["payrollAdjustments", queryKeys.payrollAdjustments(shop)],
   ["payrollAdjustmentsList", queryKeys.payrollAdjustmentsList(shop, { from, to })],
   ["payslips", queryKeys.payslips(shop)],

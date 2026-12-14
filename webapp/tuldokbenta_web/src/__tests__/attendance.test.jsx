@@ -10,6 +10,7 @@ import {
 } from "../hooks/useAttendance";
 import Attendance from "../pages/Attendance";
 import MyAttendance from "../pages/MyAttendance";
+import TimeClock from "../pages/TimeClock";
 
 const jsonResponse = (status, body) => ({
   ok: status >= 200 && status < 300,
@@ -265,81 +266,14 @@ describe("Attendance (manager+ workspace)", () => {
   });
 });
 
-describe("MyAttendance (worker self-service)", () => {
-  it("clocks in when no open shift exists, clocks out when open, and displays cross-shop logs", async () => {
-    let hasOpenShift = false;
-    const clockInBodies = [];
-    const clockOutBodies = [];
-
-    const fetchMock = vi.fn((url, options = {}) => {
-      const u = String(url);
-      const method = (options.method || "GET").toUpperCase();
-
-      if (method === "POST" && u.includes("/attendance/clock-in")) {
-        const body = JSON.parse(options.body);
-        clockInBodies.push(body);
-        hasOpenShift = true;
-        return Promise.resolve(
-          jsonResponse(201, {
-            attendance: {
-              id: 200,
-              shop_id: 1,
-              user_id: 1,
-              work_date: "2026-12-14",
-              time_in: "2026-12-14T00:00:00.000Z",
-              time_out: null,
-              break_minutes: 0,
-              day_fraction: 1,
-              ot_hours: 0,
-              source: "worker",
-            },
-          })
-        );
-      }
-
-      if (method === "POST" && u.includes("/attendance/clock-out")) {
-        const body = JSON.parse(options.body);
-        clockOutBodies.push(body);
-        hasOpenShift = false;
-        return Promise.resolve(
-          jsonResponse(200, {
-            attendance: {
-              id: 200,
-              shop_id: 1,
-              user_id: 1,
-              work_date: "2026-12-14",
-              time_in: "2026-12-14T00:00:00.000Z",
-              time_out: "2026-12-14T09:00:00.000Z",
-              break_minutes: body.break_minutes ?? 0,
-              day_fraction: 1,
-              ot_hours: 0,
-              source: "worker",
-            },
-            suggestion: { net_hours: 8.5, day_fraction: 1, ot_hours: 0.5 },
-          })
-        );
-      }
-
-      return Promise.resolve(
+describe("MyAttendance (read-only personal attendance history)", () => {
+  it("displays cross-shop attendance history and totals without Clock In or Clock Out controls", async () => {
+    const fetchMock = vi.fn(() =>
+      Promise.resolve(
         jsonResponse(200, {
           from: "2026-12-01",
           to: "2026-12-14",
-          open_shift: hasOpenShift
-            ? {
-                id: 200,
-                shop_id: 1,
-                shop_name: "Shop 1",
-                user_id: 1,
-                work_date: "2026-12-14",
-                time_in: "2026-12-14T00:00:00.000Z",
-                time_out: null,
-                break_minutes: 0,
-                day_fraction: 1,
-                ot_hours: 0,
-                source: "worker",
-                notes: "Morning open",
-              }
-            : null,
+          open_shift: null,
           logs: [
             {
               id: 199,
@@ -351,50 +285,149 @@ describe("MyAttendance (worker self-service)", () => {
               time_out: "2026-12-13T09:00:00.000Z",
               break_minutes: 60,
               day_fraction: 1,
-              ot_hours: 0,
+              ot_hours: 1.5,
               source: "worker",
               notes: "Covered branch B",
             },
           ],
         })
-      );
-    });
+      )
+    );
     vi.stubGlobal("fetch", fetchMock);
 
     renderWithQuery(<MyAttendance />);
 
     expect(await screen.findByText("Branch B")).toBeInTheDocument();
-    expect(screen.getByText("Active Shop: Shop 1")).toBeInTheDocument();
-    expect(screen.getByText("Not Clocked In")).toBeInTheDocument();
+    expect(screen.getByText("Covered branch B")).toBeInTheDocument();
+    expect(screen.getByText("1.5h OT")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Clock In" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Clock Out" })).toBeNull();
+  });
+});
 
-    // Clock in
-    fireEvent.change(screen.getByLabelText("Notes (optional)"), {
-      target: { value: "Morning open" },
+describe("TimeClock (shop kiosk one-tap clock in & out)", () => {
+  it("lists workers, clocks a worker in with user_id, and clocks out with break_minutes", async () => {
+    let clockedIn = false;
+    const clockInBodies = [];
+    const clockOutBodies = [];
+
+    const fetchMock = vi.fn((url, options = {}) => {
+      const u = String(url);
+      const method = (options.method || "GET").toUpperCase();
+
+      if (method === "POST" && u.includes("/attendance/clock-in")) {
+        const body = JSON.parse(options.body);
+        clockInBodies.push(body);
+        clockedIn = true;
+        return Promise.resolve(
+          jsonResponse(201, {
+            attendance: {
+              id: 301,
+              shop_id: 1,
+              user_id: body.user_id,
+              username: "ana",
+              full_name: "Ana Santos",
+              work_date: "2026-12-14",
+              time_in: "2026-12-14T00:00:00.000Z",
+              time_out: null,
+              break_minutes: 0,
+              day_fraction: 1,
+              ot_hours: 0,
+              source: "worker",
+              notes: body.notes ?? null,
+            },
+          })
+        );
+      }
+
+      if (method === "POST" && u.includes("/attendance/clock-out")) {
+        const body = JSON.parse(options.body);
+        clockOutBodies.push(body);
+        clockedIn = false;
+        return Promise.resolve(
+          jsonResponse(200, {
+            attendance: {
+              id: 301,
+              shop_id: 1,
+              user_id: body.user_id,
+              username: "ana",
+              full_name: "Ana Santos",
+              work_date: "2026-12-14",
+              time_in: "2026-12-14T00:00:00.000Z",
+              time_out: "2026-12-14T09:30:00.000Z",
+              break_minutes: body.break_minutes ?? 0,
+              day_fraction: 1,
+              ot_hours: 1,
+              source: "worker",
+            },
+            suggestion: { net_hours: 9, day_fraction: 1, ot_hours: 1 },
+          })
+        );
+      }
+
+      return Promise.resolve(
+        jsonResponse(200, {
+          today: "2026-12-14",
+          workers: [
+            { user_id: 10, username: "ana", full_name: "Ana Santos", is_active: true },
+            { user_id: 11, username: "ben", full_name: "Ben Cruz", is_active: true },
+          ],
+          logs: clockedIn
+            ? [
+                {
+                  id: 301,
+                  shop_id: 1,
+                  user_id: 10,
+                  username: "ana",
+                  full_name: "Ana Santos",
+                  work_date: "2026-12-14",
+                  time_in: "2026-12-14T00:00:00.000Z",
+                  time_out: null,
+                  break_minutes: 0,
+                  day_fraction: 1,
+                  ot_hours: 0,
+                  source: "worker",
+                  notes: "Opening",
+                },
+              ]
+            : [],
+        })
+      );
     });
-    fireEvent.click(screen.getByRole("button", { name: "Clock In" }));
+    vi.stubGlobal("fetch", fetchMock);
 
-    await waitFor(() => expect(clockInBodies).toHaveLength(1));
-    expect(clockInBodies[0]).toEqual({ notes: "Morning open" });
+    renderWithQuery(<TimeClock />);
 
-    // Refetch transitions UI to Open Shift & Clock Out form
-    const clockOutBtn = await screen.findByRole("button", { name: "Clock Out" });
-    expect(screen.getByText(/Shift Open/)).toBeInTheDocument();
-
-    fireEvent.change(screen.getByLabelText("Break Minutes"), {
-      target: { value: "30" },
-    });
-    fireEvent.change(screen.getByLabelText("Shift Notes (optional)"), {
-      target: { value: "All done" },
-    });
-    fireEvent.click(clockOutBtn);
-
-    await waitFor(() => expect(clockOutBodies).toHaveLength(1));
-    expect(clockOutBodies[0]).toEqual({
-      break_minutes: 30,
-      notes: "All done",
+    const anaClockInBtn = await screen.findByRole("button", {
+      name: "Clock in Ana Santos",
     });
     expect(
-      await screen.findByText(/Clocked out \(1 day, 0\.5 OT hrs\)\./)
+      screen.getByRole("button", { name: "Clock in Ben Cruz" })
+    ).toBeInTheDocument();
+
+    fireEvent.change(screen.getByLabelText("Optional Shift Note"), {
+      target: { value: "Opening" },
+    });
+    fireEvent.click(anaClockInBtn);
+
+    await waitFor(() => expect(clockInBodies).toHaveLength(1));
+    expect(clockInBodies[0]).toEqual({ user_id: 10, notes: "Opening" });
+    expect(
+      await screen.findByText("Ana Santos clocked in.")
+    ).toBeInTheDocument();
+
+    const anaClockOutBtn = await screen.findByRole("button", {
+      name: "Clock out Ana Santos",
+    });
+    fireEvent.change(screen.getByLabelText("Break minutes for Ana Santos"), {
+      target: { value: "30" },
+    });
+    fireEvent.click(anaClockOutBtn);
+
+    await waitFor(() => expect(clockOutBodies).toHaveLength(1));
+    expect(clockOutBodies[0]).toEqual({ user_id: 10, break_minutes: 30 });
+    expect(
+      await screen.findByText(/Ana Santos clocked out \(1 day, 1 OT hrs\)\./)
     ).toBeInTheDocument();
   });
 });

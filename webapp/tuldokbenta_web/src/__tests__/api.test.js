@@ -901,8 +901,9 @@ describe('v2 permissions & team workers API helpers', () => {
     const fetchMock = mockFetchByPath(() => Promise.resolve(jsonResponse(200, {})))
 
     await mod.getMyAttendance({ from: '2026-12-01', to: '2026-12-14' })
-    await mod.clockIn({ notes: 'Opening' })
-    await mod.clockOut({ break_minutes: 30, notes: 'Closing' })
+    await mod.getTimeClock()
+    await mod.clockIn({ user_id: 10, notes: 'Opening' })
+    await mod.clockOut({ user_id: 10, break_minutes: 30, notes: 'Closing' })
     await mod.getAttendance({ from: '2026-12-01', to: '2026-12-14', user_id: 10 })
     await mod.createAttendance({
       user_id: 10,
@@ -922,8 +923,9 @@ describe('v2 permissions & team workers API helpers', () => {
       ])
     ).toEqual([
       ['/attendance/mine?from=2026-12-01&to=2026-12-14', 'GET', '7', undefined],
-      ['/attendance/clock-in', 'POST', '7', { notes: 'Opening' }],
-      ['/attendance/clock-out', 'POST', '7', { break_minutes: 30, notes: 'Closing' }],
+      ['/attendance/kiosk', 'GET', '7', undefined],
+      ['/attendance/clock-in', 'POST', '7', { user_id: 10, notes: 'Opening' }],
+      ['/attendance/clock-out', 'POST', '7', { user_id: 10, break_minutes: 30, notes: 'Closing' }],
       ['/attendance?from=2026-12-01&to=2026-12-14&user_id=10', 'GET', '7', undefined],
       [
         '/attendance',

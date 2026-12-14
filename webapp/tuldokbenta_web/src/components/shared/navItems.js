@@ -67,6 +67,12 @@ export const NAV_GROUPS = [
         icon: ClipboardCheck,
         roles: ALL,
       },
+      {
+        to: "/time-clock",
+        label: "Time Clock",
+        icon: Clock,
+        roles: ALL,
+      },
     ],
   },
   {
