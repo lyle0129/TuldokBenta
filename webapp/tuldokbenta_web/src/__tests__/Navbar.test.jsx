@@ -78,6 +78,7 @@ const renderAt = (path = "/open-sales") =>
             "/attendance",
             "/my-schedule",
             "/my-attendance",
+            "/my-payslips",
           ].map((p) => (
             <Route key={p} path={p} element={<main />} />
           ))}
@@ -121,6 +122,9 @@ describe("sections follow the role", () => {
     expect(
       within(myWorkMenu).getByRole("menuitem", { name: "My Attendance" })
     ).toHaveAttribute("href", "/my-attendance");
+    expect(
+      within(myWorkMenu).getByRole("menuitem", { name: "My Payslips" })
+    ).toHaveAttribute("href", "/my-payslips");
 
     fireEvent.click(screen.getByRole("button", { name: /Sales/ }));
     const salesMenu = screen.getByRole("menu", { name: "Sales" });

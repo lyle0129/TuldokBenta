@@ -24,6 +24,7 @@ import Schedules from "./pages/Schedules";
 import Attendance from "./pages/Attendance";
 import MySchedule from "./pages/MySchedule";
 import MyAttendance from "./pages/MyAttendance";
+import MyPayslips from "./pages/MyPayslips";
 import Login from "./pages/Login";
 import ChangePassword from "./pages/ChangePassword";
 import SelectShop from "./pages/SelectShop";
@@ -110,6 +111,7 @@ function App() {
             {guarded("/payroll", <Payroll />)}
             {guarded("/my-schedule", <MySchedule />)}
             {guarded("/my-attendance", <MyAttendance />)}
+            {guarded("/my-payslips", <MyPayslips />)}
             {guarded("/trash", <Trash />)}
             {guarded("/audit", <ShopAudit />)}
             {guarded("/reporting", <Reporting />)}

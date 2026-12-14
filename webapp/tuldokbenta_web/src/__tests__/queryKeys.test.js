@@ -56,6 +56,12 @@ const applyAll = (shop, day, from, to) => [
   ["attendance", queryKeys.attendance(shop)],
   ["attendanceList", queryKeys.attendanceList(shop, { from, to })],
   ["myAttendance", queryKeys.myAttendance(shop, { from, to })],
+  ["payrollAdjustments", queryKeys.payrollAdjustments(shop)],
+  ["payrollAdjustmentsList", queryKeys.payrollAdjustmentsList(shop, { from, to })],
+  ["payslips", queryKeys.payslips(shop)],
+  ["payslipsList", queryKeys.payslipsList(shop, { from, to })],
+  ["payslipDetail", queryKeys.payslipDetail(shop, 1)],
+  ["myPayslips", queryKeys.myPayslips(shop)],
 ];
 
 /**
@@ -163,6 +169,15 @@ describe("P3 — closed-sales keys share a prefix", () => {
         expect(
           queryKeys.attendanceList(shop, { from, to, user_id: "5" }).slice(0, 2)
         ).toEqual(queryKeys.attendance(shop));
+        expect(
+          queryKeys.payrollAdjustmentsList(shop, { from, to, settled: "unsettled" }).slice(0, 2)
+        ).toEqual(queryKeys.payrollAdjustments(shop));
+        expect(
+          queryKeys.payslipsList(shop, { from, to, status: "draft" }).slice(0, 2)
+        ).toEqual(queryKeys.payslips(shop));
+        expect(
+          queryKeys.payslipDetail(shop, 42).slice(0, 2)
+        ).toEqual(queryKeys.payslips(shop));
       })
     );
   });

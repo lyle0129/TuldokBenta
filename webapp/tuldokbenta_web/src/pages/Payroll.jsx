@@ -1,11 +1,17 @@
 // pages/Payroll.jsx
 import { useState } from "react";
+import AdjustmentsPanel from "../components/payroll/AdjustmentsPanel";
 import PayProfilesPanel from "../components/payroll/PayProfilesPanel";
+import PayslipsPanel from "../components/payroll/PayslipsPanel";
 
-const TABS = [{ id: "profiles", label: "Pay Profiles" }];
+const TABS = [
+  { id: "payslips", label: "Payslips" },
+  { id: "adjustments", label: "Adjustments & CA" },
+  { id: "profiles", label: "Pay Profiles" },
+];
 
 const Payroll = () => {
-  const [activeTab, setActiveTab] = useState("profiles");
+  const [activeTab, setActiveTab] = useState("payslips");
 
   return (
     <div className="max-w-6xl mx-auto px-4 sm:px-6 py-6 sm:py-8">
@@ -39,6 +45,8 @@ const Payroll = () => {
         })}
       </div>
 
+      {activeTab === "payslips" && <PayslipsPanel />}
+      {activeTab === "adjustments" && <AdjustmentsPanel />}
       {activeTab === "profiles" && <PayProfilesPanel />}
     </div>
   );

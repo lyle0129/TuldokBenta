@@ -9,6 +9,53 @@ vi.mock("../hooks/usePayProfiles", () => ({
   usePayProfiles: () => mockUsePayProfiles(),
 }));
 
+vi.mock("../hooks/usePayroll", () => ({
+  PAYSLIP_STATUS_META: {
+    draft: { label: "Draft", badgeClass: "" },
+    finalized: { label: "Finalized", badgeClass: "" },
+    paid: { label: "Paid", badgeClass: "" },
+  },
+  ADJUSTMENT_TYPE_META: {
+    cash_advance: { label: "Cash Advance (CA)", isAddition: false, badgeClass: "" },
+    shortage: { label: "Cashier Shortage", isAddition: false, badgeClass: "" },
+    bonus: { label: "Bonus", isAddition: true, badgeClass: "" },
+    other_deduction: { label: "Other Deduction", isAddition: false, badgeClass: "" },
+  },
+  computeLivePreviewTotals: () => ({ total_additions: 0, total_deductions: 0, net_pay: 0 }),
+  usePayslips: () => ({
+    payslips: [],
+    isLoading: false,
+    isFetching: false,
+    error: null,
+    mutationError: null,
+    isPreviewing: false,
+    isSaving: false,
+    resetError: vi.fn(),
+    previewPayslip: vi.fn(),
+    createPayslip: vi.fn(),
+    updatePayslipStatus: vi.fn(),
+    deletePayslip: vi.fn(),
+  }),
+  usePayslipDetail: () => ({
+    payslip: null,
+    adjustments: [],
+    isLoading: false,
+    isFetching: false,
+    error: null,
+  }),
+  usePayrollAdjustments: () => ({
+    adjustments: [],
+    isLoading: false,
+    isFetching: false,
+    error: null,
+    mutationError: null,
+    isSaving: false,
+    resetError: vi.fn(),
+    createAdjustment: vi.fn(),
+    deleteAdjustment: vi.fn(),
+  }),
+}));
+
 const SAMPLE_WORKERS = [
   {
     user_id: 5,
@@ -59,6 +106,12 @@ describe("Payroll & PayProfilesPanel", () => {
     render(<Payroll />);
 
     expect(screen.getByRole("heading", { name: "Payroll & Profiles" })).toBeInTheDocument();
+    expect(screen.getByRole("tab", { name: "Payslips" })).toHaveAttribute(
+      "aria-selected",
+      "true"
+    );
+
+    fireEvent.click(screen.getByRole("tab", { name: "Pay Profiles" }));
     expect(screen.getByRole("tab", { name: "Pay Profiles" })).toHaveAttribute(
       "aria-selected",
       "true"
@@ -82,6 +135,7 @@ describe("Payroll & PayProfilesPanel", () => {
 
     render(<Payroll />);
 
+    fireEvent.click(screen.getByRole("tab", { name: "Pay Profiles" }));
     fireEvent.click(screen.getByRole("button", { name: "Edit rates for Ben Cruz" }));
 
     const dialog = screen.getByRole("dialog", { name: /Edit Pay Profile/ });
@@ -138,6 +192,7 @@ describe("Payroll & PayProfilesPanel", () => {
 
     render(<Payroll />);
 
+    fireEvent.click(screen.getByRole("tab", { name: "Pay Profiles" }));
     expect(
       screen.getByText("No active workers in your scope for this shop.")
     ).toBeInTheDocument();

@@ -563,3 +563,94 @@ export const deleteAttendance = (id, reason) => {
     ...(body ? { body } : {}),
   });
 };
+
+/**
+ * Lists payroll adjustments (cash advances, shortages, bonuses, deductions)
+ * for the active shop (manager+).
+ *
+ * @param {{ user_id?: number|string, settled?: string, from?: string, to?: string, signal?: AbortSignal }} [params]
+ */
+export const getPayrollAdjustments = ({
+  user_id,
+  settled,
+  from,
+  to,
+  signal,
+} = {}) => {
+  const qs = new URLSearchParams();
+  if (user_id !== undefined && user_id !== null && user_id !== "") {
+    qs.set("user_id", String(user_id));
+  }
+  if (settled && settled !== "all") qs.set("settled", settled);
+  if (from) qs.set("from", from);
+  if (to) qs.set("to", to);
+  const query = qs.toString();
+  return apiRequest(
+    query ? `/payroll/adjustments?${query}` : "/payroll/adjustments",
+    { signal }
+  );
+};
+
+/** Creates a payroll adjustment or cash advance in the active shop (manager+). */
+export const createPayrollAdjustment = (payload) =>
+  apiRequest("/payroll/adjustments", { method: "POST", body: payload });
+
+/** Soft-deletes an unsettled payroll adjustment in the active shop with an optional reason. */
+export const deletePayrollAdjustment = (id, reason) => {
+  const body = optionalDeleteReason(reason);
+  return apiRequest(`/payroll/adjustments/${encodeURIComponent(id)}`, {
+    method: "DELETE",
+    ...(body ? { body } : {}),
+  });
+};
+
+/** Computes a live payslip preview for a worker and date range (manager+). */
+export const previewPayslip = (payload) =>
+  apiRequest("/payroll/payslips/preview", { method: "POST", body: payload });
+
+/**
+ * Lists payslips for the active shop (manager+).
+ *
+ * @param {{ user_id?: number|string, status?: string, from?: string, to?: string, signal?: AbortSignal }} [params]
+ */
+export const getPayslips = ({ user_id, status, from, to, signal } = {}) => {
+  const qs = new URLSearchParams();
+  if (user_id !== undefined && user_id !== null && user_id !== "") {
+    qs.set("user_id", String(user_id));
+  }
+  if (status && status !== "all") qs.set("status", status);
+  if (from) qs.set("from", from);
+  if (to) qs.set("to", to);
+  const query = qs.toString();
+  return apiRequest(query ? `/payroll/payslips?${query}` : "/payroll/payslips", {
+    signal,
+  });
+};
+
+/** Fetches a single payslip and its attached adjustments in the active shop (manager+). */
+export const getPayslipById = (id, { signal } = {}) =>
+  apiRequest(`/payroll/payslips/${encodeURIComponent(id)}`, { signal });
+
+/** Creates a draft payslip in the active shop (manager+). */
+export const createPayslip = (payload) =>
+  apiRequest("/payroll/payslips", { method: "POST", body: payload });
+
+/** Transitions a payslip to `finalized` or `paid`, optionally posting net pay to Expenses. */
+export const updatePayslipStatus = (id, payload) =>
+  apiRequest(`/payroll/payslips/${encodeURIComponent(id)}/status`, {
+    method: "PATCH",
+    body: payload,
+  });
+
+/** Soft-deletes a draft payslip in the active shop with an optional reason. */
+export const deletePayslip = (id, reason) => {
+  const body = optionalDeleteReason(reason);
+  return apiRequest(`/payroll/payslips/${encodeURIComponent(id)}`, {
+    method: "DELETE",
+    ...(body ? { body } : {}),
+  });
+};
+
+/** Lists finalized and paid payslips for the signed-in user across all shops. */
+export const getMyPayslips = ({ signal } = {}) =>
+  apiRequest("/payroll/payslips/mine", { signal });

@@ -9,6 +9,7 @@ import {
   ClipboardList,
   Clock,
   CreditCard,
+  FileSpreadsheet,
   Package,
   Receipt,
   ScrollText,
@@ -75,6 +76,7 @@ export const NAV_GROUPS = [
     items: [
       { to: "/my-schedule", label: "My Schedule", icon: Calendar },
       { to: "/my-attendance", label: "My Attendance", icon: Clock },
+      { to: "/my-payslips", label: "My Payslips", icon: FileSpreadsheet },
     ],
   },
   {

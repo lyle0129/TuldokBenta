@@ -935,4 +935,128 @@ describe('v2 permissions & team workers API helpers', () => {
       ['/attendance/55', 'DELETE', '7', { reason: 'Duplicate' }],
     ])
   })
+
+  it('payroll adjustment and payslip helpers hit /payroll/* with X-Shop-Id and expected payloads', async () => {
+    const mod = await import('../api.js')
+    setSession(SESSION)
+    setActiveShopId(9)
+    const fetchMock = mockFetchByPath(() => Promise.resolve(jsonResponse(200, {})))
+
+    await mod.getPayrollAdjustments({
+      user_id: 10,
+      settled: 'unsettled',
+      from: '2026-12-01',
+      to: '2026-12-14',
+    })
+    await mod.createPayrollAdjustment({
+      user_id: 10,
+      adjustment_date: '2026-12-10',
+      type: 'cash_advance',
+      amount: 1500,
+      notes: 'Give 1',
+      post_to_expenses: true,
+    })
+    await mod.deletePayrollAdjustment(31, 'Entered twice')
+    await mod.previewPayslip({
+      user_id: 10,
+      period_start: '2026-12-01',
+      period_end: '2026-12-14',
+      adjustment_ids: [31],
+    })
+    await mod.getPayslips({
+      user_id: 10,
+      status: 'draft',
+      from: '2026-12-01',
+      to: '2026-12-14',
+    })
+    await mod.getPayslipById(77)
+    await mod.createPayslip({
+      user_id: 10,
+      period_start: '2026-12-01',
+      period_end: '2026-12-14',
+      adjustment_ids: [31],
+      allow_overlap: true,
+      notes: 'Mid-month payout',
+    })
+    await mod.updatePayslipStatus(77, {
+      status: 'paid',
+      post_to_expenses: true,
+      paid_date: '2026-12-15',
+    })
+    await mod.deletePayslip(77, 'Recomputing')
+    await mod.getMyPayslips()
+
+    expect(
+      fetchMock.mock.calls.map(([u, o]) => [
+        String(u).split('/api')[1],
+        o.method,
+        o.headers['X-Shop-Id'],
+        o.body ? JSON.parse(o.body) : undefined,
+      ])
+    ).toEqual([
+      [
+        '/payroll/adjustments?user_id=10&settled=unsettled&from=2026-12-01&to=2026-12-14',
+        'GET',
+        '9',
+        undefined,
+      ],
+      [
+        '/payroll/adjustments',
+        'POST',
+        '9',
+        {
+          user_id: 10,
+          adjustment_date: '2026-12-10',
+          type: 'cash_advance',
+          amount: 1500,
+          notes: 'Give 1',
+          post_to_expenses: true,
+        },
+      ],
+      ['/payroll/adjustments/31', 'DELETE', '9', { reason: 'Entered twice' }],
+      [
+        '/payroll/payslips/preview',
+        'POST',
+        '9',
+        {
+          user_id: 10,
+          period_start: '2026-12-01',
+          period_end: '2026-12-14',
+          adjustment_ids: [31],
+        },
+      ],
+      [
+        '/payroll/payslips?user_id=10&status=draft&from=2026-12-01&to=2026-12-14',
+        'GET',
+        '9',
+        undefined,
+      ],
+      ['/payroll/payslips/77', 'GET', '9', undefined],
+      [
+        '/payroll/payslips',
+        'POST',
+        '9',
+        {
+          user_id: 10,
+          period_start: '2026-12-01',
+          period_end: '2026-12-14',
+          adjustment_ids: [31],
+          allow_overlap: true,
+          notes: 'Mid-month payout',
+        },
+      ],
+      [
+        '/payroll/payslips/77/status',
+        'PATCH',
+        '9',
+        {
+          status: 'paid',
+          post_to_expenses: true,
+          paid_date: '2026-12-15',
+        },
+      ],
+      ['/payroll/payslips/77', 'DELETE', '9', { reason: 'Recomputing' }],
+      ['/payroll/payslips/mine', 'GET', '9', undefined],
+    ])
+  })
 })

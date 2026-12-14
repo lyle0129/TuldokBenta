@@ -84,6 +84,17 @@ export const queryKeys = {
     filters,
   ],
   myAttendance: (shopId, filters = {}) => ["myAttendance", shopId, filters],
+  payrollAdjustments: (shopId) => ["payrollAdjustments", shopId],
+  payrollAdjustmentsList: (shopId, filters = {}) => [
+    "payrollAdjustments",
+    shopId,
+    "list",
+    filters,
+  ],
+  payslips: (shopId) => ["payslips", shopId],
+  payslipsList: (shopId, filters = {}) => ["payslips", shopId, "list", filters],
+  payslipDetail: (shopId, id) => ["payslips", shopId, "detail", id],
+  myPayslips: (shopId) => ["myPayslips", shopId],
 
   // ── The super-admin console: global, never persisted ──
   adminShops: () => ["adminShops"],
@@ -121,6 +132,7 @@ export const staleTimes = {
   payProfiles: 60 * 1000,
   schedules: 60 * 1000,
   attendance: 30 * 1000,
+  payroll: 30 * 1000,
 };
 
 export const queryClient = new QueryClient({

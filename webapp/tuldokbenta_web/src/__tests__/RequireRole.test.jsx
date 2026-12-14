@@ -238,6 +238,10 @@ describe("P4 — granular permission enforcement", () => {
       roles: [ROLES.WORKER, ROLES.MANAGER, ROLES.SUPER_ADMIN],
       permission: null,
     });
+    expect(accessForPath("/my-payslips")).toEqual({
+      roles: [ROLES.WORKER, ROLES.MANAGER, ROLES.SUPER_ADMIN],
+      permission: null,
+    });
     expect(accessForPath("/unknown-route")).toEqual({ roles: [], permission: null });
   });
 
