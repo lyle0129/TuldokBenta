@@ -1,5 +1,5 @@
 /**
- * Feature: Worker Daily Overview (End-of-Day View) — ADR-005
+ * Feature: Worker Daily Overview (End-of-Day Single-Day Reporting View)
  * Subject: pages/DailyOverview.jsx, components/shared/navItems.js, App.jsx
  */
 import React from "react";
@@ -27,7 +27,7 @@ const PAYMENT_METHODS = [
 ];
 
 const CLOSED_TODAY = [
-  // Opened & paid today via cash: 2 * 100 = 200
+  // Opened & paid today via cash: Wash & Dry 2*100 + Detergent 1*25 = 225
   {
     id: 1,
     invoice_number: "INV-0101",
@@ -37,9 +37,10 @@ const CLOSED_TODAY = [
     paid_at: `${today}T10:30:00`,
     items: [
       { type: "service", service_name: "Wash & Dry", qty: 2, price: 100 },
+      { type: "item", item_name: "Detergent", qty: 1, price: 25 },
     ],
   },
-  // Opened yesterday, paid today via gcash: 1 * 150 = 150
+  // Opened yesterday, paid today via gcash: Comforter Wash 1*150 = 150
   {
     id: 2,
     invoice_number: "INV-0095",
@@ -54,7 +55,7 @@ const CLOSED_TODAY = [
 ];
 
 const OPEN_SALES = [
-  // Opened today, still unpaid: 1 * 100 = 100
+  // Opened today, still unpaid: Wash & Dry 1*100 = 100
   {
     id: 10,
     invoice_number: "INV-0102",
@@ -112,11 +113,11 @@ describe("DailyOverview page", () => {
   const paramOf = (url, key) =>
     decodeURIComponent(new URL(url, "http://x").searchParams.get(key));
 
-  it("locks queries to today's local day and renders no date/preset pickers or trend charts", async () => {
+  it("locks queries to today and renders filter controls without date pickers, XLSX export, trend charts, or Item categories", async () => {
     const { container } = renderWithQuery(<DailyOverview />);
 
     await waitFor(() => expect(windowRequests().length).toBeGreaterThan(0));
-    await screen.findByText("Today's Collected");
+    await screen.findByText("Collected");
 
     const url = windowRequests()[0];
     const paidlow = paramOf(url, "paidlow");
@@ -124,113 +125,144 @@ describe("DailyOverview page", () => {
     expect(new Date(`${paidlow}Z`).getDate()).toBe(new Date().getDate());
     expect(new Date(`${createdhigh}Z`).getDate()).toBe(new Date().getDate());
 
-    // Strict scope: no date inputs, no preset tabs, no day-stepping controls, no Recharts/P&L.
+    // Excluded controls & sections
     expect(container.querySelectorAll('input[type="date"]')).toHaveLength(0);
+    expect(screen.queryByRole("tab", { name: /today/i })).toBeNull();
     expect(screen.queryByRole("tab", { name: /last 7 days/i })).toBeNull();
-    expect(screen.queryByRole("tab", { name: /last 30 days/i })).toBeNull();
-    expect(screen.queryByRole("tab", { name: /this month/i })).toBeNull();
-    expect(screen.queryByRole("button", { name: /previous day/i })).toBeNull();
-    expect(screen.queryByRole("button", { name: /next day/i })).toBeNull();
-    expect(container.querySelector(".recharts-wrapper")).toBeNull();
-    expect(screen.queryByText(/net profit/i)).toBeNull();
-    expect(screen.queryByText(/expenses/i)).toBeNull();
+    expect(screen.queryByRole("button", { name: /export xlsx/i })).toBeNull();
+    expect(screen.queryByRole("button", { name: /^Charts$/i })).toBeNull();
+    expect(screen.queryByText("Item categories")).toBeNull();
+
+    // Included filter bar controls
+    expect(screen.getByLabelText("Payment method")).toBeInTheDocument();
+    expect(screen.getByLabelText("Contains")).toBeInTheDocument();
+    expect(screen.getByLabelText("Search sales")).toBeInTheDocument();
   });
 
-  it("renders Today's Collected total and per-payment-method breakdown", async () => {
+  it("renders Collected, Booked, Outstanding StatTiles and Payment methods breakdown", async () => {
     renderWithQuery(<DailyOverview />);
-    await screen.findByText("Today's Collected");
+    await screen.findByText("Collected");
 
     const collectedTile = screen
-      .getByText("Today's Collected")
+      .getByText("Collected")
       .closest("div").parentElement.parentElement;
-    expect(within(collectedTile).getByText("₱350.00")).toBeInTheDocument();
+    // Closed today: INV-0101 (225) + INV-0095 (150) = 375
+    expect(within(collectedTile).getByText("₱375.00")).toBeInTheDocument();
     expect(within(collectedTile).getByText("2 payments")).toBeInTheDocument();
     expect(
       within(collectedTile).getByText("from today's bookings").parentElement
-    ).toHaveTextContent("₱200.00");
+    ).toHaveTextContent("₱225.00");
     expect(
       within(collectedTile).getByText("from earlier bookings").parentElement
     ).toHaveTextContent("₱150.00");
 
-    const drawerSection = screen.getByRole("region", {
-      name: /Today's Collected by Payment Method/i,
-    });
-    const cashRow = within(drawerSection).getByText("Cash").closest("tr");
-    expect(cashRow).toHaveTextContent("1");
-    expect(cashRow).toHaveTextContent("₱200.00");
-
-    const gcashRow = within(drawerSection).getByText("GCash").closest("tr");
-    expect(gcashRow).toHaveTextContent("1");
-    expect(gcashRow).toHaveTextContent("₱150.00");
-  });
-
-  it("renders Today's Booked summary split into Paid today vs Still unpaid", async () => {
-    renderWithQuery(<DailyOverview />);
-    await screen.findByText("Today's Booked");
-
     const bookedTile = screen
-      .getByText("Today's Booked")
+      .getByText("Booked")
       .closest("div").parentElement.parentElement;
-    // Today's bookings: INV-0101 (₱200 paid) + INV-0102 (₱100 unpaid) = ₱300
-    expect(within(bookedTile).getByText("₱300.00")).toBeInTheDocument();
-    expect(within(bookedTile).getByText("2 opened today")).toBeInTheDocument();
+    // Today's bookings: INV-0101 (225 paid) + INV-0102 (100 unpaid) = 325
+    expect(within(bookedTile).getByText("₱325.00")).toBeInTheDocument();
+    expect(within(bookedTile).getByText("2 opened")).toBeInTheDocument();
     expect(
-      within(bookedTile).getByText("Paid today").parentElement
-    ).toHaveTextContent("₱200.00");
+      within(bookedTile).getByText("paid").parentElement
+    ).toHaveTextContent("₱225.00");
     expect(
-      within(bookedTile).getByText("Still unpaid").parentElement
+      within(bookedTile).getByText("still unpaid").parentElement
     ).toHaveTextContent("₱100.00");
-  });
 
-  it("renders All Currently Open (Unpaid) Sales including multi-day tickets and filters by search", async () => {
-    renderWithQuery(<DailyOverview />);
-    await screen.findByText("All Currently Open (Unpaid) Sales");
-
-    const openTile = screen
-      .getByText("All Currently Open")
+    const outstandingTile = screen
+      .getByText("Outstanding")
       .closest("div").parentElement.parentElement;
-    // Open tickets: INV-0102 (₱100 today) + INV-0080 (₱250 from 3 days ago) = ₱350
-    expect(within(openTile).getByText("₱350.00")).toBeInTheDocument();
-    expect(within(openTile).getByText("2 open tickets")).toBeInTheDocument();
+    expect(within(outstandingTile).getByText("₱350.00")).toBeInTheDocument();
+    expect(within(outstandingTile).getByText("2 unpaid")).toBeInTheDocument();
 
-    const openSection = screen.getByRole("region", {
-      name: /All Currently Open \(Unpaid\) Sales/i,
-    });
-    expect(within(openSection).getByText("INV-0102")).toBeInTheDocument();
-    expect(within(openSection).getByText("Ana Cruz")).toBeInTheDocument();
-    expect(within(openSection).getByText("Today")).toBeInTheDocument();
-
-    expect(within(openSection).getByText("INV-0080")).toBeInTheDocument();
-    expect(within(openSection).getByText("Pedro Penduko")).toBeInTheDocument();
-    expect(within(openSection).getByText("3 days ago")).toBeInTheDocument();
-
-    // Filter by customer name
-    const search = within(openSection).getByRole("searchbox", {
-      name: /search open sales/i,
-    });
-    fireEvent.change(search, { target: { value: "Pedro" } });
-
-    expect(within(openSection).getByText("INV-0080")).toBeInTheDocument();
-    expect(within(openSection).queryByText("INV-0102")).toBeNull();
-
-    // Clear search and filter by invoice number
-    fireEvent.click(
-      within(openSection).getByRole("button", { name: /clear open sales search/i })
-    );
-    expect(within(openSection).getByText("INV-0102")).toBeInTheDocument();
-    expect(within(openSection).getByText("INV-0080")).toBeInTheDocument();
+    expect(screen.getByText("Payment methods")).toBeInTheDocument();
+    expect(screen.getByText("Cash", { selector: "h4" })).toBeInTheDocument();
+    expect(screen.getByText("GCash", { selector: "h4" })).toBeInTheDocument();
   });
 
-  it("renders Today's Services & Loads breakdown from today's booked sales", async () => {
+  it("renders Services sold and Items used open by default and collapsible", async () => {
     renderWithQuery(<DailyOverview />);
-    await screen.findByText("Today's Services & Loads");
+    await screen.findByText("Services sold");
 
-    // Wash & Dry: qty 2 (INV-0101) + qty 1 (INV-0102) = qty 3, ₱300.00
+    const servicesToggle = screen.getByRole("button", {
+      name: /Services sold/i,
+    });
+    const itemsToggle = screen.getByRole("button", {
+      name: /Items used/i,
+    });
+    expect(servicesToggle).toHaveAttribute("aria-expanded", "true");
+    expect(itemsToggle).toHaveAttribute("aria-expanded", "true");
+
+    // Wash & Dry: qty 2 (INV-0101) + qty 1 (INV-0102) = 3, ₱300.00
     const serviceRow = screen.getByText("Wash & Dry").closest("tr");
     expect(serviceRow).toHaveTextContent("3");
     expect(serviceRow).toHaveTextContent("₱300.00");
-    // Comforter Wash was booked yesterday, so it is excluded from today's services tally.
     expect(screen.queryByText("Comforter Wash")).toBeNull();
+
+    // Items used: Detergent qty 1, ₱25.00
+    const itemRow = screen.getByText("Detergent").closest("tr");
+    expect(itemRow).toHaveTextContent("1");
+    expect(itemRow).toHaveTextContent("₱25.00");
+
+    // Collapsing hides table rows
+    fireEvent.click(servicesToggle);
+    expect(servicesToggle).toHaveAttribute("aria-expanded", "false");
+    expect(screen.queryByText("Wash & Dry")).toBeNull();
+  });
+
+  it("keeps Booked today and Carried over collapsed by default and expands on click", async () => {
+    renderWithQuery(<DailyOverview />);
+    await screen.findByText("Collected");
+
+    const bookedToggle = screen.getByRole("button", {
+      name: /Booked today \(2\)/i,
+    });
+    const carriedToggle = screen.getByRole("button", {
+      name: /Carried over from before today \(2\)/i,
+    });
+    expect(bookedToggle).toHaveAttribute("aria-expanded", "false");
+    expect(carriedToggle).toHaveAttribute("aria-expanded", "false");
+    expect(screen.queryByText("INV-0101")).toBeNull();
+    expect(screen.queryByText("INV-0080")).toBeNull();
+
+    fireEvent.click(bookedToggle);
+    expect(bookedToggle).toHaveAttribute("aria-expanded", "true");
+    expect(screen.getByText("INV-0101")).toBeInTheDocument();
+    expect(screen.getByText("INV-0102")).toBeInTheDocument();
+
+    fireEvent.click(carriedToggle);
+    expect(carriedToggle).toHaveAttribute("aria-expanded", "true");
+    expect(screen.getByText("INV-0095")).toBeInTheDocument();
+    expect(screen.getByText("INV-0080")).toBeInTheDocument();
+  });
+
+  it("filters today's view by search, payment method, line type, and Reset", async () => {
+    renderWithQuery(<DailyOverview />);
+    await screen.findByText("Collected");
+
+    fireEvent.change(screen.getByLabelText("Payment method"), {
+      target: { value: "gcash" },
+    });
+
+    const collectedTile = screen
+      .getByText("Collected")
+      .closest("div").parentElement.parentElement;
+    // Only INV-0095 (₱150 via gcash) matches collected
+    expect(
+      within(collectedTile).getByText("₱150.00", { selector: "p" })
+    ).toBeInTheDocument();
+
+    // Reset restores full collected total (₱375.00)
+    fireEvent.click(screen.getByRole("button", { name: /Reset/i }));
+    expect(within(collectedTile).getByText("₱375.00")).toBeInTheDocument();
+
+    // Search filter narrows open + closed sales
+    fireEvent.change(screen.getByLabelText("Search sales"), {
+      target: { value: "Pedro" },
+    });
+    expect(
+      screen.getByRole("button", { name: /Carried over from before today \(1\)/i })
+    ).toBeInTheDocument();
   });
 
   it("surfaces an error alert on failed load instead of zeroes", async () => {
@@ -245,7 +277,7 @@ describe("DailyOverview page", () => {
 
     renderWithQuery(<DailyOverview />);
     await waitFor(() => expect(screen.getByRole("alert")).toBeInTheDocument());
-    expect(screen.queryByText("Today's Collected")).toBeNull();
+    expect(screen.queryByText("Collected")).toBeNull();
   });
 });
 

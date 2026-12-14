@@ -30,8 +30,17 @@ import { inputClass, labelClass } from "../shared/fieldStyles";
  * @param {object[]} [props.sales] the sales in scope, read only to keep a
  *                                 deleted method's code selectable
  * @param {string} [props.summary] the "24 paid · ₱12,450 collected" line
+ * @param {boolean} [props.lockedDate=false] hides date range presets, stepper,
+ *                                           and From/To pickers when locked to a single day
  */
-const ReportToolbar = ({ value, onChange, onReset, sales = [], summary }) => {
+const ReportToolbar = ({
+  value,
+  onChange,
+  onReset,
+  sales = [],
+  summary,
+  lockedDate = false,
+}) => {
   const today = todayISODate();
   const { paymentMethods } = usePaymentMethods();
 
@@ -98,64 +107,76 @@ const ReportToolbar = ({ value, onChange, onReset, sales = [], summary }) => {
 
   return (
     <div className="bg-white dark:bg-gray-800 border border-gray-200 dark:border-gray-700 rounded-xl shadow-sm p-4 sm:p-6 mb-6 transition-colors space-y-4">
-      <div
-        role="tablist"
-        aria-label="Report date range"
-        className="flex gap-2 overflow-x-auto scrollbar-hide -mx-1 px-1"
-      >
-        {RANGE_PRESETS.map((preset) => (
-          <button
-            key={preset.id}
-            type="button"
-            role="tab"
-            aria-selected={value.preset === preset.id}
-            onClick={() => applyPreset(preset.id)}
-            className={tabClass(value.preset === preset.id)}
+      {!lockedDate && (
+        <>
+          <div
+            role="tablist"
+            aria-label="Report date range"
+            className="flex gap-2 overflow-x-auto scrollbar-hide -mx-1 px-1"
           >
-            {preset.label}
-          </button>
-        ))}
-        <span
-          role="tab"
-          aria-selected={value.preset === "custom"}
-          className={`${tabClass(value.preset === "custom")} cursor-default flex items-center`}
-        >
-          Custom
-        </span>
-      </div>
+            {RANGE_PRESETS.map((preset) => (
+              <button
+                key={preset.id}
+                type="button"
+                role="tab"
+                aria-selected={value.preset === preset.id}
+                onClick={() => applyPreset(preset.id)}
+                className={tabClass(value.preset === preset.id)}
+              >
+                {preset.label}
+              </button>
+            ))}
+            <span
+              role="tab"
+              aria-selected={value.preset === "custom"}
+              className={`${tabClass(value.preset === "custom")} cursor-default flex items-center`}
+            >
+              Custom
+            </span>
+          </div>
 
-      <RangeStepper from={value.from} to={value.to} onStep={stepRange} />
+          <RangeStepper from={value.from} to={value.to} onStep={stepRange} />
+        </>
+      )}
 
-      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
-        <div>
-          <label className={labelClass} htmlFor="report-from">
-            From
-          </label>
-          <input
-            id="report-from"
-            type="date"
-            value={value.from}
-            // There are no sales in the future.
-            max={value.to || today}
-            onChange={(e) => e.target.value && setDate("from", e.target.value)}
-            className={inputClass}
-          />
-        </div>
+      <div
+        className={`grid grid-cols-1 sm:grid-cols-2 ${
+          lockedDate ? "" : "lg:grid-cols-4"
+        } gap-3`}
+      >
+        {!lockedDate && (
+          <>
+            <div>
+              <label className={labelClass} htmlFor="report-from">
+                From
+              </label>
+              <input
+                id="report-from"
+                type="date"
+                value={value.from}
+                // There are no sales in the future.
+                max={value.to || today}
+                onChange={(e) => e.target.value && setDate("from", e.target.value)}
+                className={inputClass}
+              />
+            </div>
 
-        <div>
-          <label className={labelClass} htmlFor="report-to">
-            To
-          </label>
-          <input
-            id="report-to"
-            type="date"
-            value={value.to}
-            min={value.from}
-            max={today}
-            onChange={(e) => e.target.value && setDate("to", e.target.value)}
-            className={inputClass}
-          />
-        </div>
+            <div>
+              <label className={labelClass} htmlFor="report-to">
+                To
+              </label>
+              <input
+                id="report-to"
+                type="date"
+                value={value.to}
+                min={value.from}
+                max={today}
+                onChange={(e) => e.target.value && setDate("to", e.target.value)}
+                className={inputClass}
+              />
+            </div>
+          </>
+        )}
 
         <div>
           <label className={labelClass} htmlFor="report-payment">
