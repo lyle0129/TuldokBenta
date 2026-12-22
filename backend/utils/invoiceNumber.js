@@ -63,8 +63,10 @@ export const parseInvoiceSeq = (invoice, prefix = INVOICE_PREFIX) => {
  * One query rather than two: this is the hottest write in the app, and it also
  * guarantees the prefix and the sequence come from the same snapshot of the shop row.
  *
- * Scans ALL rows in both tables including soft-deleted rows (`deleted_at IS NOT NULL`)
- * so deleted invoice numbers stay reserved and are never re-issued (ADR-002).
+ * Scans only active (non-deleted) rows (`deleted_at IS NULL`) in both tables so
+ * soft-deleted invoice numbers are freed for reuse within the shop. Deleted rows
+ * keep their original `invoice_number` in Trash for history, and restoring a
+ * deleted sale allocates the shop's next free number via this function.
  *
  * @param {import("../config/db.js").sql} sql
  * @param {number} shopId
@@ -74,8 +76,8 @@ export const allocateInvoice = async (sql, shopId) => {
   const rows = await sql`
     SELECT s.invoice_prefix,
            COALESCE(GREATEST(
-             (SELECT MAX(invoice_seq) FROM open_sales   WHERE shop_id = s.id),
-             (SELECT MAX(invoice_seq) FROM closed_sales WHERE shop_id = s.id)
+             (SELECT MAX(invoice_seq) FROM open_sales   WHERE shop_id = s.id AND deleted_at IS NULL),
+             (SELECT MAX(invoice_seq) FROM closed_sales WHERE shop_id = s.id AND deleted_at IS NULL)
            ), 0) + 1 AS next_seq
       FROM shops s
      WHERE s.id = ${shopId}
@@ -94,27 +96,27 @@ export const allocateInvoice = async (sql, shopId) => {
 
 /**
  * Whether `invoice` (or its parsed numeric `seq`, if any) is already spoken for
- * **within this shop**, in either sale table.
+ * **within this shop** by an active (non-deleted) sale in either sale table.
  *
  * Checking `invoice_seq` alongside exact `invoice_number` prevents an offline sale
  * with different zero-padding (e.g. "INV-0008558" vs an existing "INV-8558") from
- * creating a second row with the same sequence number.
+ * creating a second active row with the same sequence number.
  */
 export const isInvoiceTaken = async (sql, shopId, invoice, seq = null) => {
   const rows =
     seq !== null
       ? await sql`
           SELECT 1 FROM open_sales
-           WHERE shop_id = ${shopId} AND (invoice_number = ${invoice} OR invoice_seq = ${seq})
+           WHERE shop_id = ${shopId} AND deleted_at IS NULL AND (invoice_number = ${invoice} OR invoice_seq = ${seq})
           UNION ALL
           SELECT 1 FROM closed_sales
-           WHERE shop_id = ${shopId} AND (invoice_number = ${invoice} OR invoice_seq = ${seq})
+           WHERE shop_id = ${shopId} AND deleted_at IS NULL AND (invoice_number = ${invoice} OR invoice_seq = ${seq})
           LIMIT 1
         `
       : await sql`
-          SELECT 1 FROM open_sales   WHERE shop_id = ${shopId} AND invoice_number = ${invoice}
+          SELECT 1 FROM open_sales   WHERE shop_id = ${shopId} AND deleted_at IS NULL AND invoice_number = ${invoice}
           UNION ALL
-          SELECT 1 FROM closed_sales WHERE shop_id = ${shopId} AND invoice_number = ${invoice}
+          SELECT 1 FROM closed_sales WHERE shop_id = ${shopId} AND deleted_at IS NULL AND invoice_number = ${invoice}
           LIMIT 1
         `;
   return rows.length > 0;

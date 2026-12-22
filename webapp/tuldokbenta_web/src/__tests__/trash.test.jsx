@@ -133,8 +133,14 @@ describe("Trash page", () => {
     expect(screen.queryByText("Invoice #INV-0011")).toBeNull();
   });
 
-  it("opens a restore confirmation dialog explaining stock re-deduction and restores on confirm", async () => {
-    const calls = stubTrashFetch();
+  it("opens a restore confirmation dialog explaining stock re-deduction and renumbering and restores on confirm", async () => {
+    const calls = stubTrashFetch({
+      restoreBody: {
+        restored: true,
+        previous_invoice_number: "INV-0011",
+        invoice_number: "INV-0000029",
+      },
+    });
     const client = createTestQueryClient({ gcTime: 60_000 });
     const invalidateSpy = vi.spyOn(client, "invalidateQueries");
 
@@ -153,6 +159,9 @@ describe("Trash page", () => {
     expect(
       within(dialog).getByText(/re-deduct its item quantities from inventory stock/i)
     ).toBeInTheDocument();
+    expect(
+      within(dialog).getByText(/next free invoice number/i)
+    ).toBeInTheDocument();
 
     fireEvent.click(within(dialog).getByRole("button", { name: /confirm restore/i }));
 
@@ -167,7 +176,7 @@ describe("Trash page", () => {
 
     await waitFor(() =>
       expect(screen.getByRole("status")).toHaveTextContent(
-        /restored "invoice #inv-0011"/i
+        /restored "invoice #inv-0011" as inv-0000029\./i
       )
     );
     expect(screen.queryByRole("dialog")).toBeNull();

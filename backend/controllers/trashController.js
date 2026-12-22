@@ -5,6 +5,7 @@ import { sql as defaultSql } from "../config/db.js";
 import { auditQuery as defaultAuditQuery, ACTIONS } from "../utils/audit.js";
 import { stockDeltas } from "../utils/saleItems.js";
 import { computeSaleTotal } from "../utils/softDelete.js";
+import { allocateInvoice } from "../utils/invoiceNumber.js";
 import {
   parseEntityTypeParam,
   parseTrashIdParam,
@@ -441,26 +442,10 @@ const fetchDeletedRow = async (sql, entityType, id, shopId) => {
 const assertNoRestoreConflict = async (sql, entityType, shopId, row) => {
   switch (entityType) {
     case "open_sales":
-    case "closed_sales": {
-      const conflicts = await sql`
-        SELECT 1 FROM open_sales
-        WHERE shop_id = ${shopId}
-          AND invoice_number = ${row.invoice_number}
-          AND deleted_at IS NULL
-        UNION ALL
-        SELECT 1 FROM closed_sales
-        WHERE shop_id = ${shopId}
-          AND invoice_number = ${row.invoice_number}
-          AND deleted_at IS NULL
-        LIMIT 1
-      `;
-      if (conflicts.length > 0) {
-        throw conflictError(
-          `Cannot restore sale: invoice number ${row.invoice_number} is already in use by an active sale.`
-        );
-      }
+    case "closed_sales":
+      // Deleted sales keep their original invoice_number in Trash while freeing it
+      // for new active sales; restoring always allocates the shop's next free number.
       return;
-    }
     case "inventory": {
       const conflicts = await sql`
         SELECT 1 FROM inventory
@@ -613,227 +598,292 @@ export const makeTrashHandlers = (sql, auditQuery) => {
 
       await assertNoRestoreConflict(sql, entityType, req.shopId, row);
 
-      let txQueries;
-      switch (entityType) {
-        case "open_sales": {
-          const items = Array.isArray(row.items) ? row.items : [];
-          const { deltas, stockQueries } = await buildSaleStockQueries(
-            sql,
-            req.shopId,
-            items
-          );
-          txQueries = [
-            ...stockQueries,
-            sql`
-              UPDATE open_sales
-              SET deleted_at = NULL,
-                  deleted_by = NULL,
-                  delete_reason = NULL
-              WHERE id = ${id} AND shop_id = ${req.shopId} AND deleted_at IS NOT NULL
-              RETURNING *
-            `,
-            auditQuery(req, {
-              action: ACTIONS.sale.restore,
-              entity_type: "open_sale",
-              entity_id: row.id,
-              entity_label: row.invoice_number,
-              changes: {
-                invoice_number: row.invoice_number,
-                customer_name: row.customer_name ?? null,
-                total: computeSaleTotal(items),
-                line_count: items.length,
-                previous_delete_reason: row.delete_reason ?? null,
-                inventory_rededucted: deltas.size > 0,
-              },
-            }),
-          ];
-          break;
-        }
-        case "closed_sales": {
-          const items = Array.isArray(row.items) ? row.items : [];
-          const shouldRededuct = row.restocked_on_delete === true;
-          const { deltas, stockQueries } = shouldRededuct
-            ? await buildSaleStockQueries(sql, req.shopId, items)
-            : { deltas: new Map(), stockQueries: [] };
+      const isSaleEntity =
+        entityType === "open_sales" || entityType === "closed_sales";
+      const previousInvoiceNumber = isSaleEntity ? row.invoice_number : null;
+      const MAX_RESTORE_ATTEMPTS = 3;
 
-          txQueries = [
-            ...stockQueries,
-            sql`
-              UPDATE closed_sales
-              SET deleted_at = NULL,
-                  deleted_by = NULL,
-                  delete_reason = NULL,
-                  restocked_on_delete = FALSE
-              WHERE id = ${id} AND shop_id = ${req.shopId} AND deleted_at IS NOT NULL
-              RETURNING *
-            `,
-            auditQuery(req, {
-              action: ACTIONS.sale.restore,
-              entity_type: "closed_sale",
-              entity_id: row.id,
-              entity_label: row.invoice_number,
-              changes: {
-                invoice_number: row.invoice_number,
-                customer_name: row.customer_name ?? null,
-                total: computeSaleTotal(items),
-                line_count: items.length,
-                previous_delete_reason: row.delete_reason ?? null,
-                was_restocked_on_delete: shouldRededuct,
-                inventory_rededucted: shouldRededuct && deltas.size > 0,
-              },
-            }),
-          ];
-          break;
-        }
-        case "inventory": {
-          txQueries = [
-            sql`
-              UPDATE inventory
-              SET deleted_at = NULL,
-                  deleted_by = NULL,
-                  delete_reason = NULL
-              WHERE id = ${id} AND shop_id = ${req.shopId} AND deleted_at IS NOT NULL
-              RETURNING *
-            `,
-            auditQuery(req, {
-              action: ACTIONS.inventory.restore,
-              entity_type: "inventory",
-              entity_id: row.id,
-              entity_label: row.item_name,
-              changes: {
-                item_name: row.item_name,
-                price: Number(row.price),
-                stock: Number(row.stock),
-                item_classification: row.item_classification ?? null,
-                previous_delete_reason: row.delete_reason ?? null,
-              },
-            }),
-          ];
-          break;
-        }
-        case "services": {
-          txQueries = [
-            sql`
-              UPDATE services
-              SET deleted_at = NULL,
-                  deleted_by = NULL,
-                  delete_reason = NULL
-              WHERE id = ${id} AND shop_id = ${req.shopId} AND deleted_at IS NOT NULL
-              RETURNING *
-            `,
-            auditQuery(req, {
-              action: ACTIONS.service.restore,
-              entity_type: "service",
-              entity_id: row.id,
-              entity_label: row.service_name,
-              changes: {
-                service_name: row.service_name,
-                price: Number(row.price),
-                freebies: Array.isArray(row.freebies) ? row.freebies : [],
-                previous_delete_reason: row.delete_reason ?? null,
-              },
-            }),
-          ];
-          break;
-        }
-        case "payment_methods": {
-          txQueries = [
-            sql`
-              UPDATE payment_methods
-              SET deleted_at = NULL,
-                  deleted_by = NULL,
-                  delete_reason = NULL
-              WHERE id = ${id} AND shop_id = ${req.shopId} AND deleted_at IS NOT NULL
-              RETURNING *
-            `,
-            auditQuery(req, {
-              action: ACTIONS.paymentMethod.restore,
-              entity_type: "payment_method",
-              entity_id: row.id,
-              entity_label: row.code,
-              changes: {
-                code: row.code,
-                label: row.label,
-                icon: row.icon ?? null,
-                is_active: Boolean(row.is_active),
-                previous_delete_reason: row.delete_reason ?? null,
-              },
-            }),
-          ];
-          break;
-        }
-        case "expenses": {
-          txQueries = [
-            sql`
-              UPDATE expenses
-              SET deleted_at = NULL,
-                  deleted_by = NULL,
-                  delete_reason = NULL
-              WHERE id = ${id} AND shop_id = ${req.shopId} AND deleted_at IS NOT NULL
-              RETURNING
-                id,
-                shop_id,
-                TO_CHAR(expense_date, 'YYYY-MM-DD') AS expense_date,
-                recorded_at,
-                category_id,
-                category_name,
-                amount,
-                notes,
-                is_adjustment,
-                source,
-                import_hash,
-                created_by,
-                created_at,
-                updated_at,
-                deleted_at
-            `,
-            auditQuery(req, {
-              action: ACTIONS.expense.restore,
-              entity_type: "expense",
-              entity_id: row.id,
-              entity_label: `${row.category_name} (₱${Number(row.amount).toFixed(2)})`,
-              changes: {
-                expense_date: row.expense_date,
-                category_id: row.category_id ?? null,
-                category_name: row.category_name,
-                amount: Number(row.amount),
-                notes: row.notes ?? null,
-                is_adjustment: Boolean(row.is_adjustment),
-                source: row.source,
-                previous_delete_reason: row.delete_reason ?? null,
-              },
-            }),
-          ];
-          break;
-        }
-        case "expense_categories": {
-          txQueries = [
-            sql`
-              UPDATE expense_categories
-              SET deleted_at = NULL,
-                  deleted_by = NULL,
-                  delete_reason = NULL
-              WHERE id = ${id} AND shop_id = ${req.shopId} AND deleted_at IS NOT NULL
-              RETURNING *
-            `,
-            auditQuery(req, {
-              action: ACTIONS.expenseCategory.restore,
-              entity_type: "expense_category",
-              entity_id: row.id,
-              entity_label: row.code,
-              changes: {
-                code: row.code,
-                name: row.name,
-                is_active: Boolean(row.is_active),
-                previous_delete_reason: row.delete_reason ?? null,
-              },
-            }),
-          ];
-          break;
+      let saleDeltas = new Map();
+      const shouldRedeductClosed =
+        entityType === "closed_sales" && row.restocked_on_delete === true;
+
+      if (entityType === "open_sales" || shouldRedeductClosed) {
+        const items = Array.isArray(row.items) ? row.items : [];
+        const deltas = stockDeltas([], items);
+        if (deltas.size > 0) {
+          const stockRows = await sql`
+            SELECT item_name, stock
+            FROM inventory
+            WHERE shop_id = ${req.shopId}
+              AND item_name = ANY(${[...deltas.keys()]})
+              AND deleted_at IS NULL
+          `;
+          const shortages = findStockShortages(deltas, stockRows);
+          if (shortages.length > 0) {
+            throw conflictError(formatStockShortageMessage(shortages), {
+              shortages,
+            });
+          }
+          saleDeltas = deltas;
         }
       }
 
-      const results = await sql.transaction(txQueries);
+      let allocated = null;
+      let txQueries;
+      let results;
+
+      for (
+        let attempt = 0;
+        attempt < (isSaleEntity ? MAX_RESTORE_ATTEMPTS : 1);
+        attempt += 1
+      ) {
+        if (isSaleEntity) {
+          allocated = await allocateInvoice(sql, req.shopId);
+        }
+
+        const stockUpdateQueries =
+          saleDeltas.size > 0
+            ? [...saleDeltas].map(
+                ([name, delta]) => sql`
+                  UPDATE inventory
+                  SET stock = stock + ${delta}
+                  WHERE shop_id = ${req.shopId}
+                    AND item_name = ${name}
+                    AND deleted_at IS NULL
+                `
+              )
+            : [];
+
+        switch (entityType) {
+          case "open_sales": {
+            const items = Array.isArray(row.items) ? row.items : [];
+            txQueries = [
+              ...stockUpdateQueries,
+              sql`
+                UPDATE open_sales
+                SET invoice_number = ${allocated.invoice},
+                    invoice_seq = ${allocated.seq},
+                    deleted_at = NULL,
+                    deleted_by = NULL,
+                    delete_reason = NULL
+                WHERE id = ${id} AND shop_id = ${req.shopId} AND deleted_at IS NOT NULL
+                RETURNING *
+              `,
+              auditQuery(req, {
+                action: ACTIONS.sale.restore,
+                entity_type: "open_sale",
+                entity_id: row.id,
+                entity_label: allocated.invoice,
+                changes: {
+                  previous_invoice_number: previousInvoiceNumber,
+                  invoice_number: allocated.invoice,
+                  customer_name: row.customer_name ?? null,
+                  total: computeSaleTotal(items),
+                  line_count: items.length,
+                  previous_delete_reason: row.delete_reason ?? null,
+                  inventory_rededucted: saleDeltas.size > 0,
+                },
+              }),
+            ];
+            break;
+          }
+          case "closed_sales": {
+            const items = Array.isArray(row.items) ? row.items : [];
+            txQueries = [
+              ...stockUpdateQueries,
+              sql`
+                UPDATE closed_sales
+                SET invoice_number = ${allocated.invoice},
+                    invoice_seq = ${allocated.seq},
+                    deleted_at = NULL,
+                    deleted_by = NULL,
+                    delete_reason = NULL,
+                    restocked_on_delete = FALSE
+                WHERE id = ${id} AND shop_id = ${req.shopId} AND deleted_at IS NOT NULL
+                RETURNING *
+              `,
+              auditQuery(req, {
+                action: ACTIONS.sale.restore,
+                entity_type: "closed_sale",
+                entity_id: row.id,
+                entity_label: allocated.invoice,
+                changes: {
+                  previous_invoice_number: previousInvoiceNumber,
+                  invoice_number: allocated.invoice,
+                  customer_name: row.customer_name ?? null,
+                  total: computeSaleTotal(items),
+                  line_count: items.length,
+                  previous_delete_reason: row.delete_reason ?? null,
+                  was_restocked_on_delete: shouldRedeductClosed,
+                  inventory_rededucted: shouldRedeductClosed && saleDeltas.size > 0,
+                },
+              }),
+            ];
+            break;
+          }
+          case "inventory": {
+            txQueries = [
+              sql`
+                UPDATE inventory
+                SET deleted_at = NULL,
+                    deleted_by = NULL,
+                    delete_reason = NULL
+                WHERE id = ${id} AND shop_id = ${req.shopId} AND deleted_at IS NOT NULL
+                RETURNING *
+              `,
+              auditQuery(req, {
+                action: ACTIONS.inventory.restore,
+                entity_type: "inventory",
+                entity_id: row.id,
+                entity_label: row.item_name,
+                changes: {
+                  item_name: row.item_name,
+                  price: Number(row.price),
+                  stock: Number(row.stock),
+                  item_classification: row.item_classification ?? null,
+                  previous_delete_reason: row.delete_reason ?? null,
+                },
+              }),
+            ];
+            break;
+          }
+          case "services": {
+            txQueries = [
+              sql`
+                UPDATE services
+                SET deleted_at = NULL,
+                    deleted_by = NULL,
+                    delete_reason = NULL
+                WHERE id = ${id} AND shop_id = ${req.shopId} AND deleted_at IS NOT NULL
+                RETURNING *
+              `,
+              auditQuery(req, {
+                action: ACTIONS.service.restore,
+                entity_type: "service",
+                entity_id: row.id,
+                entity_label: row.service_name,
+                changes: {
+                  service_name: row.service_name,
+                  price: Number(row.price),
+                  freebies: Array.isArray(row.freebies) ? row.freebies : [],
+                  previous_delete_reason: row.delete_reason ?? null,
+                },
+              }),
+            ];
+            break;
+          }
+          case "payment_methods": {
+            txQueries = [
+              sql`
+                UPDATE payment_methods
+                SET deleted_at = NULL,
+                    deleted_by = NULL,
+                    delete_reason = NULL
+                WHERE id = ${id} AND shop_id = ${req.shopId} AND deleted_at IS NOT NULL
+                RETURNING *
+              `,
+              auditQuery(req, {
+                action: ACTIONS.paymentMethod.restore,
+                entity_type: "payment_method",
+                entity_id: row.id,
+                entity_label: row.code,
+                changes: {
+                  code: row.code,
+                  label: row.label,
+                  icon: row.icon ?? null,
+                  is_active: Boolean(row.is_active),
+                  previous_delete_reason: row.delete_reason ?? null,
+                },
+              }),
+            ];
+            break;
+          }
+          case "expenses": {
+            txQueries = [
+              sql`
+                UPDATE expenses
+                SET deleted_at = NULL,
+                    deleted_by = NULL,
+                    delete_reason = NULL
+                WHERE id = ${id} AND shop_id = ${req.shopId} AND deleted_at IS NOT NULL
+                RETURNING
+                  id,
+                  shop_id,
+                  TO_CHAR(expense_date, 'YYYY-MM-DD') AS expense_date,
+                  recorded_at,
+                  category_id,
+                  category_name,
+                  amount,
+                  notes,
+                  is_adjustment,
+                  source,
+                  import_hash,
+                  created_by,
+                  created_at,
+                  updated_at,
+                  deleted_at
+              `,
+              auditQuery(req, {
+                action: ACTIONS.expense.restore,
+                entity_type: "expense",
+                entity_id: row.id,
+                entity_label: `${row.category_name} (₱${Number(row.amount).toFixed(2)})`,
+                changes: {
+                  expense_date: row.expense_date,
+                  category_id: row.category_id ?? null,
+                  category_name: row.category_name,
+                  amount: Number(row.amount),
+                  notes: row.notes ?? null,
+                  is_adjustment: Boolean(row.is_adjustment),
+                  source: row.source,
+                  previous_delete_reason: row.delete_reason ?? null,
+                },
+              }),
+            ];
+            break;
+          }
+          case "expense_categories": {
+            txQueries = [
+              sql`
+                UPDATE expense_categories
+                SET deleted_at = NULL,
+                    deleted_by = NULL,
+                    delete_reason = NULL
+                WHERE id = ${id} AND shop_id = ${req.shopId} AND deleted_at IS NOT NULL
+                RETURNING *
+              `,
+              auditQuery(req, {
+                action: ACTIONS.expenseCategory.restore,
+                entity_type: "expense_category",
+                entity_id: row.id,
+                entity_label: row.code,
+                changes: {
+                  code: row.code,
+                  name: row.name,
+                  is_active: Boolean(row.is_active),
+                  previous_delete_reason: row.delete_reason ?? null,
+                },
+              }),
+            ];
+            break;
+          }
+        }
+
+        try {
+          results = await sql.transaction(txQueries);
+          break;
+        } catch (err) {
+          if (
+            isSaleEntity &&
+            err?.code === "23505" &&
+            attempt < MAX_RESTORE_ATTEMPTS - 1
+          ) {
+            continue;
+          }
+          throw err;
+        }
+      }
+
       // The restore UPDATE ... RETURNING * sits immediately before auditQuery.
       const restoredRows = results?.[txQueries.length - 2] ?? [];
       const restored = restoredRows[0];
@@ -845,6 +895,12 @@ export const makeTrashHandlers = (sql, auditQuery) => {
         message: "Restored successfully",
         entity_type: entityType,
         id: Number(restored.id),
+        ...(isSaleEntity
+          ? {
+              previous_invoice_number: previousInvoiceNumber,
+              invoice_number: restored.invoice_number ?? allocated.invoice,
+            }
+          : {}),
         item: restored,
       });
     } catch (error) {

@@ -68,10 +68,11 @@ CREATE INDEX IF NOT EXISTS idx_<table>_shop_deleted
   WHERE deleted_at IS NOT NULL;
 ```
 
-### 3. Invoice Numbering Invariant (Never Reuse Deleted Numbers)
-`backend/utils/invoiceNumber.js` (`allocateInvoice`) computes `MAX(invoice_seq)` across `open_sales` and `closed_sales`.
-- **Rule:** `allocateInvoice` MUST continue scanning **all rows including `deleted_at IS NOT NULL`**.
-- **Why:** A customer may already hold a thermal receipt bearing a deleted invoice number; re-issuing the same number creates accounting ambiguity and breaks Trash restore.
+### 3. Invoice Numbering Behavior (Free Deleted Numbers, Re-Number on Restore)
+`backend/utils/invoiceNumber.js` (`allocateInvoice` and `isInvoiceTaken`) computes `MAX(invoice_seq)` across `open_sales` and `closed_sales`.
+- **Rule (updated per owner request):** `allocateInvoice` and `isInvoiceTaken` filter `AND deleted_at IS NULL` so soft-deleted invoice numbers are freed for reuse by active sales in that shop.
+- **Trash memory & restore:** Soft-deleted rows keep their original `invoice_number` in Recently Deleted for history. Restoring an `open_sales` or `closed_sales` row calls `allocateInvoice(sql, req.shopId)` to assign the shop's next free invoice number (updating `invoice_number` and `invoice_seq`, and recording `previous_invoice_number` alongside the new `invoice_number` in `audit_log`).
+- Partial unique indexes (`WHERE deleted_at IS NULL`) allow a soft-deleted row to retain `"INV-0000026"` in Trash while a new active sale uses `"INV-0000026"`.
 
 ### 4. Query Filtering Discipline (`AND deleted_at IS NULL`)
 Every existing read, update, pay, revert, reorder, restock, and uniqueness-check query across these controllers MUST filter `AND deleted_at IS NULL`:
@@ -89,8 +90,8 @@ Every existing read, update, pay, revert, reorder, restock, and uniqueness-check
 
 | Entity | Who Can Soft-Delete | Soft-Delete Side Effects | Restore Side Effects & Conflict Rules |
 |---|---|---|---|
-| `open_sales` | All roles (`worker`, `manager`, `super_admin`) | Restocks inventory atomically in `sql.transaction`; sets `deleted_at = NOW(), deleted_by = req.user.id, delete_reason`. Logs `sale.delete` with **full `items` snapshot**. | Checks active `invoice_number` uniqueness across `open_sales` & `closed_sales` (409 on conflict); **re-deducts** inventory atomically (`inventory_stock_non_negative` rejects with 409 + shortage details if stock is insufficient); clears `deleted_at/by/reason`; logs `sale.restore`. |
-| `closed_sales` | **`manager`, `super_admin` only** *(tightened from all roles)* | Accepts `{ restock?: boolean, reason?: string }` (default `restock: false`). If `restock === true`, restocks inventory atomically and sets `restocked_on_delete = TRUE`. Sets `deleted_at/by/reason`. Logs `sale.delete` with full `items` snapshot. | Checks active `invoice_number` uniqueness (409 on conflict). If `restocked_on_delete === true`, **re-deducts** inventory atomically (409 on shortage). Clears `deleted_at/by/reason` & `restocked_on_delete = FALSE`. Logs `sale.restore`. |
+| `open_sales` | All roles (`worker`, `manager`, `super_admin`) | Restocks inventory atomically in `sql.transaction`; sets `deleted_at = NOW(), deleted_by = req.user.id, delete_reason`. Logs `sale.delete` with **full `items` snapshot**. | Allocates the shop's next free `invoice_number` (`invoice_seq`) via `allocateInvoice` (keeping `previous_invoice_number` in audit); **re-deducts** inventory atomically (`inventory_stock_non_negative` rejects with 409 + shortage details if stock is insufficient); clears `deleted_at/by/reason`; logs `sale.restore`. |
+| `closed_sales` | **`manager`, `super_admin` only** *(tightened from all roles)* | Accepts `{ restock?: boolean, reason?: string }` (default `restock: false`). If `restock === true`, restocks inventory atomically and sets `restocked_on_delete = TRUE`. Sets `deleted_at/by/reason`. Logs `sale.delete` with full `items` snapshot. | Allocates the shop's next free `invoice_number` (`invoice_seq`) via `allocateInvoice` (keeping `previous_invoice_number` in audit). If `restocked_on_delete === true`, **re-deducts** inventory atomically (409 on shortage). Clears `deleted_at/by/reason` & `restocked_on_delete = FALSE`. Logs `sale.restore`. |
 | `inventory` | `manager`, `super_admin` | Sets `deleted_at/by/reason`. Logs `inventory.delete`. | Checks `UNIQUE (shop_id, item_name) WHERE deleted_at IS NULL` (409 if an active item already uses that name). Clears `deleted_at/by/reason`. Logs `inventory.restore`. |
 | `services` | `manager`, `super_admin` | Sets `deleted_at/by/reason`. Logs `service.delete`. | Checks active `service_name` conflict (409). Clears `deleted_at/by/reason`. Logs `service.restore`. |
 | `payment_methods` | `manager`, `super_admin` | Sets `deleted_at/by/reason`. Logs `payment_method.delete`. | Checks active `code` conflict (409). Clears `deleted_at/by/reason`. Logs `payment_method.restore`. |

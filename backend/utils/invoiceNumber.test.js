@@ -139,10 +139,12 @@ describe("isInvoiceTaken", () => {
     const taken = await isInvoiceTaken(fakeSql, 1, "INV-0008558", 8558);
     assert.equal(taken, true);
     assert.match(capturedQuery, /invoice_seq = \?/);
+    assert.match(capturedQuery, /open_sales[\s\S]*deleted_at IS NULL/i);
+    assert.match(capturedQuery, /closed_sales[\s\S]*deleted_at IS NULL/i);
     assert.deepEqual(capturedParams, [1, "INV-0008558", 8558, 1, "INV-0008558", 8558]);
   });
 
-  test("checks only invoice_number when seq is null", async () => {
+  test("checks only invoice_number on active rows when seq is null", async () => {
     let capturedQuery = "";
     let capturedParams = [];
     const fakeSql = async (strings, ...values) => {
@@ -154,13 +156,14 @@ describe("isInvoiceTaken", () => {
     const taken = await isInvoiceTaken(fakeSql, 2, "CUSTOM-ABC", null);
     assert.equal(taken, false);
     assert.doesNotMatch(capturedQuery, /invoice_seq/);
-    assert.doesNotMatch(capturedQuery, /deleted_at/i);
+    assert.match(capturedQuery, /open_sales[\s\S]*deleted_at IS NULL/i);
+    assert.match(capturedQuery, /closed_sales[\s\S]*deleted_at IS NULL/i);
     assert.deepEqual(capturedParams, [2, "CUSTOM-ABC", 2, "CUSTOM-ABC"]);
   });
 });
 
 describe("allocateInvoice", () => {
-  test("scans all open_sales and closed_sales rows without filtering deleted_at IS NULL", async () => {
+  test("scans only active (non-deleted) open_sales and closed_sales rows", async () => {
     let capturedQuery = "";
     let capturedParams = [];
     const fakeSql = async (strings, ...values) => {
@@ -176,9 +179,8 @@ describe("allocateInvoice", () => {
       prefix: "SPN-",
     });
     assert.deepEqual(capturedParams, [5]);
-    assert.match(capturedQuery, /FROM open_sales\s+WHERE shop_id = s\.id/i);
-    assert.match(capturedQuery, /FROM closed_sales\s+WHERE shop_id = s\.id/i);
-    assert.doesNotMatch(capturedQuery, /deleted_at/i);
+    assert.match(capturedQuery, /FROM open_sales\s+WHERE shop_id = s\.id AND deleted_at IS NULL/i);
+    assert.match(capturedQuery, /FROM closed_sales\s+WHERE shop_id = s\.id AND deleted_at IS NULL/i);
   });
 
   test("throws when the shop does not exist", async () => {

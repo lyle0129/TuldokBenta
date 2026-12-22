@@ -268,27 +268,50 @@ describe("trashController.restoreTrashItem", () => {
     assert.equal(missing.statusCode, 404);
   });
 
-  test("returns 409 when active invoice_number conflicts on open_sales restore", async () => {
+  test("allocates the shop's next free invoice number on open_sales restore and logs previous_invoice_number", async () => {
+    const auditEvents = [];
+    const trackingAudit = (req, event) => {
+      auditEvents.push(event);
+      return mockAuditQuery(req, event);
+    };
     const sql = createMockSql([
       [
         {
           id: 5,
           shop_id: 1,
-          invoice_number: "INV-0005",
+          invoice_number: "INV-0000026",
           items: [],
           deleted_at: "2026-12-12T10:00:00.000Z",
         },
       ],
-      [{ "?column?": 1 }], // conflict found in open_sales or closed_sales
+      [{ invoice_prefix: "INV-", next_seq: 30 }], // allocateInvoice
+      [
+        {
+          id: 5,
+          shop_id: 1,
+          invoice_number: "INV-0000030",
+          invoice_seq: 30,
+          items: [],
+          deleted_at: null,
+        },
+      ],
     ]);
-    const { restoreTrashItem } = makeTrashHandlers(sql, mockAuditQuery);
+    const { restoreTrashItem } = makeTrashHandlers(sql, trackingAudit);
 
     const res = await invokeHandler(restoreTrashItem, {
       shopId: 1,
       params: { entityType: "open_sales", id: "5" },
     });
-    assert.equal(res.statusCode, 409);
-    assert.match(res.body.message, /INV-0005/);
+    assert.equal(res.statusCode, 200);
+    assert.equal(res.body.previous_invoice_number, "INV-0000026");
+    assert.equal(res.body.invoice_number, "INV-0000030");
+    assert.match(sql.calls[1].queryText, /deleted_at IS NULL/);
+    assert.match(sql.calls[2].queryText, /SET invoice_number = \?,\s+invoice_seq = \?/);
+    assert.equal(sql.calls[2].values[0], "INV-0000030");
+    assert.equal(sql.calls[2].values[1], 30);
+    assert.equal(auditEvents[0].entity_label, "INV-0000030");
+    assert.equal(auditEvents[0].changes.previous_invoice_number, "INV-0000026");
+    assert.equal(auditEvents[0].changes.invoice_number, "INV-0000030");
   });
 
   test("returns 409 with shortages when inventory is missing or insufficient on open_sales restore", async () => {
@@ -305,7 +328,6 @@ describe("trashController.restoreTrashItem", () => {
           deleted_at: "2026-12-12T10:00:00.000Z",
         },
       ],
-      [], // no invoice conflict
       [{ item_name: "Bleach", stock: 2 }], // DeletedSoap missing, Bleach short
     ]);
     const { restoreTrashItem } = makeTrashHandlers(sql, mockAuditQuery);
@@ -330,11 +352,12 @@ describe("trashController.restoreTrashItem", () => {
     });
   });
 
-  test("restores open_sales atomically with stock re-deduction and auditQuery", async () => {
+  test("restores open_sales atomically with next free invoice, stock re-deduction, and auditQuery", async () => {
     const restoredRow = {
       id: 5,
       shop_id: 1,
-      invoice_number: "INV-0005",
+      invoice_number: "INV-0000012",
+      invoice_seq: 12,
       items: [{ type: "item", item_name: "Bleach", price: 15, qty: 2 }],
       deleted_at: null,
     };
@@ -350,8 +373,8 @@ describe("trashController.restoreTrashItem", () => {
           deleted_at: "2026-12-12T10:00:00.000Z",
         },
       ],
-      [], // no invoice conflict
       [{ item_name: "Bleach", stock: 10 }], // stock available
+      [{ invoice_prefix: "INV-", next_seq: 12 }], // allocateInvoice
       [], // UPDATE inventory
       [restoredRow], // UPDATE open_sales RETURNING *
     ]);
@@ -366,6 +389,8 @@ describe("trashController.restoreTrashItem", () => {
     assert.equal(res.statusCode, 200);
     assert.equal(res.body.entity_type, "open_sales");
     assert.equal(res.body.id, 5);
+    assert.equal(res.body.previous_invoice_number, "INV-0005");
+    assert.equal(res.body.invoice_number, "INV-0000012");
     // Check stock update query filtered deleted_at IS NULL and deducted -2
     const stockCall = sql.calls[3];
     assert.match(stockCall.queryText, /UPDATE inventory/);
@@ -375,7 +400,7 @@ describe("trashController.restoreTrashItem", () => {
     assert.equal(stockCall.values[2], "Bleach");
   });
 
-  test("closed_sales skips stock re-deduction when restocked_on_delete is false, and re-deducts when true", async () => {
+  test("closed_sales skips stock re-deduction when restocked_on_delete is false, renumbers on restore, and re-deducts when true", async () => {
     // Case 1: restocked_on_delete === false
     const sqlNoRestock = createMockSql([
       [
@@ -388,8 +413,16 @@ describe("trashController.restoreTrashItem", () => {
           deleted_at: "2026-12-12T10:00:00.000Z",
         },
       ],
-      [], // no invoice conflict
-      [{ id: 8, invoice_number: "INV-0008", restocked_on_delete: false, deleted_at: null }],
+      [{ invoice_prefix: "SPN-", next_seq: 19 }], // allocateInvoice
+      [
+        {
+          id: 8,
+          invoice_number: "SPN-0000019",
+          invoice_seq: 19,
+          restocked_on_delete: false,
+          deleted_at: null,
+        },
+      ],
     ]);
     const h1 = makeTrashHandlers(sqlNoRestock, mockAuditQuery);
     const r1 = await invokeHandler(h1.restoreTrashItem, {
@@ -397,6 +430,8 @@ describe("trashController.restoreTrashItem", () => {
       params: { entityType: "closed_sales", id: "8" },
     });
     assert.equal(r1.statusCode, 200);
+    assert.equal(r1.body.previous_invoice_number, "INV-0008");
+    assert.equal(r1.body.invoice_number, "SPN-0000019");
     assert.equal(
       sqlNoRestock.calls.some((c) => /UPDATE inventory/.test(c.queryText)),
       false
@@ -416,8 +451,8 @@ describe("trashController.restoreTrashItem", () => {
             deleted_at: "2026-12-12T10:00:00.000Z",
           },
         ],
-        [], // no invoice conflict
         [{ item_name: "Bleach", stock: 2 }],
+        [{ invoice_prefix: "SPN-", next_seq: 20 }], // allocateInvoice
       ],
       raceErr
     );

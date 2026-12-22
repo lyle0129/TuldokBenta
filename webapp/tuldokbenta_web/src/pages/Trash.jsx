@@ -63,13 +63,13 @@ const ENTITY_BADGES = {
 const restoreExplanation = (item) => {
   if (!item) return "";
   if (item.entity_type === "open_sales") {
-    return "Restoring this open sale will return it to Open Sales and re-deduct its item quantities from inventory stock. Restore will fail if current stock is insufficient or its invoice number conflicts with an active sale.";
+    return "Restoring this open sale will return it to Open Sales under this shop's next free invoice number and re-deduct its item quantities from inventory stock. Restore will fail if current stock is insufficient.";
   }
   if (item.entity_type === "closed_sales") {
     if (item.metadata?.restocked_on_delete) {
-      return "Inventory was restocked when this closed sale was deleted. Restoring it will return it to Closed Sales and re-deduct those item quantities from inventory stock.";
+      return "Inventory was restocked when this closed sale was deleted. Restoring it will return it to Closed Sales under this shop's next free invoice number and re-deduct those item quantities from inventory stock.";
     }
-    return "Restoring this closed sale will return it to Closed Sales and include it in sales reports again. Inventory stock will not be changed.";
+    return "Restoring this closed sale will return it to Closed Sales under this shop's next free invoice number and include it in sales reports again. Inventory stock will not be changed.";
   }
   if (item.entity_type === "expenses") {
     return "Restoring this expense will return it to the Expenses ledger and include it in reports again. Restore will fail if an active imported expense already carries the same import hash.";
@@ -152,8 +152,13 @@ const Trash = () => {
     }
 
     const restoredLabel = confirmingItem.label || `#${confirmingItem.id}`;
+    const newInvoice = res.data?.invoice_number;
     setConfirmingItem(null);
-    setFeedback(`Restored "${restoredLabel}".`);
+    setFeedback(
+      newInvoice
+        ? `Restored "${restoredLabel}" as ${newInvoice}.`
+        : `Restored "${restoredLabel}".`
+    );
   };
 
   return (
