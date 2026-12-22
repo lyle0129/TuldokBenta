@@ -1,14 +1,19 @@
 // pages/Attendance.jsx
 import { useMemo, useState } from "react";
 import {
+  CalendarDays,
+  ChevronLeft,
+  ChevronRight,
   ClipboardList,
   Clock,
   Info,
+  List,
   Pencil,
   Plus,
   Sparkles,
   Trash2,
 } from "lucide-react";
+import AttendanceCalendar from "../components/attendance/AttendanceCalendar";
 import Modal from "../components/shared/Modal";
 import {
   alertClass,
@@ -20,15 +25,19 @@ import {
   rowActionClass,
   submitButtonClass,
 } from "../components/shared/fieldStyles";
+import { useActiveShop } from "../hooks/useActiveShop";
 import {
   defaultAttendanceRange,
   formatManilaTime,
   fromManilaDateTimeLocal,
   manilaDateString,
+  manilaMonthString,
+  monthDateRange,
   suggestShiftMetrics,
   toManilaDateTimeLocal,
   useAttendance,
 } from "../hooks/useAttendance";
+import { shiftMonth } from "../hooks/useSchedules";
 
 const DAY_FRACTION_PRESETS = [
   { label: "0 (Absent / Off)", value: "0" },
@@ -41,9 +50,10 @@ const sourceBadgeClass = (source) =>
     ? "bg-purple-100 text-purple-800 dark:bg-purple-900/60 dark:text-purple-200"
     : "bg-blue-100 text-blue-800 dark:bg-blue-900/60 dark:text-blue-200";
 
-const emptyFormFor = (defaultUserId, today) => ({
+const emptyFormFor = ({ shopId, defaultUserId, workDate }) => ({
+  shop_id: shopId,
   user_id: defaultUserId,
-  work_date: today,
+  work_date: workDate,
   time_in: "",
   time_out: "",
   break_minutes: "0",
@@ -54,15 +64,45 @@ const emptyFormFor = (defaultUserId, today) => ({
 });
 
 const Attendance = () => {
+  const {
+    shopId: activeShopId,
+    shop: activeShop,
+    shops: sessionShops,
+  } = useActiveShop();
+
   const initialRange = useMemo(() => defaultAttendanceRange(14), []);
+  const today = useMemo(() => manilaDateString(), []);
+
+  // View mode controls
+  const [displayMode, setDisplayMode] = useState("calendar"); // "calendar" | "list"
+  const [calendarMode, setCalendarMode] = useState("collective"); // "collective" | "shop" | "employee"
+  const [month, setMonth] = useState(() => manilaMonthString());
+
+  // Calendar filters
+  const [selectedCalendarShopId, setSelectedCalendarShopId] = useState("");
+  const [selectedCalendarWorkerId, setSelectedCalendarWorkerId] = useState("");
+  const [collectiveShopFilter, setCollectiveShopFilter] = useState("");
+  const [collectiveWorkerFilter, setCollectiveWorkerFilter] = useState("");
+
+  // List filters
   const [from, setFrom] = useState(initialRange.from);
   const [to, setTo] = useState(initialRange.to);
   const [selectedUserId, setSelectedUserId] = useState("");
+  const [listScope, setListScope] = useState("shop"); // "shop" | "all"
+
+  const calendarRange = useMemo(() => monthDateRange(month), [month]);
+
+  const queryParams =
+    displayMode === "calendar"
+      ? { from: calendarRange.from, to: calendarRange.to, scope: "all" }
+      : { from, to, user_id: selectedUserId, scope: listScope };
 
   const {
+    shops: apiShops,
     workers,
     logs,
     dailyFolds,
+    dailyFoldsByShop,
     hasFoldServices,
     isLoading,
     isFetching,
@@ -73,7 +113,86 @@ const Attendance = () => {
     createAttendance,
     updateAttendance,
     deleteAttendance,
-  } = useAttendance({ from, to, user_id: selectedUserId });
+  } = useAttendance(queryParams);
+
+  const availableShops = useMemo(() => {
+    if (apiShops.length > 0) return apiShops;
+    if (sessionShops.length > 0) {
+      return sessionShops.map((s) => ({ id: Number(s.id), name: s.name }));
+    }
+    if (activeShopId) {
+      return [
+        { id: Number(activeShopId), name: activeShop?.name || "Current Shop" },
+      ];
+    }
+    return [];
+  }, [apiShops, sessionShops, activeShopId, activeShop]);
+
+  const resolvedCalendarShopId = useMemo(() => {
+    if (
+      selectedCalendarShopId &&
+      availableShops.some((s) => String(s.id) === String(selectedCalendarShopId))
+    ) {
+      return String(selectedCalendarShopId);
+    }
+    if (
+      activeShopId &&
+      availableShops.some((s) => Number(s.id) === Number(activeShopId))
+    ) {
+      return String(activeShopId);
+    }
+    return availableShops[0] ? String(availableShops[0].id) : "";
+  }, [selectedCalendarShopId, availableShops, activeShopId]);
+
+  const resolvedCalendarWorkerId = useMemo(() => {
+    if (
+      selectedCalendarWorkerId &&
+      workers.some(
+        (w) => String(w.user_id) === String(selectedCalendarWorkerId)
+      )
+    ) {
+      return String(selectedCalendarWorkerId);
+    }
+    return workers[0] ? String(workers[0].user_id) : "";
+  }, [selectedCalendarWorkerId, workers]);
+
+  const calendarLogs = useMemo(() => {
+    if (displayMode !== "calendar") return logs;
+    if (calendarMode === "shop") {
+      if (!resolvedCalendarShopId) return [];
+      const targetShop = Number(resolvedCalendarShopId);
+      return logs.filter((row) => Number(row.shop_id) === targetShop);
+    }
+    if (calendarMode === "employee") {
+      if (!resolvedCalendarWorkerId) return [];
+      const targetWorker = Number(resolvedCalendarWorkerId);
+      return logs.filter((row) => Number(row.user_id) === targetWorker);
+    }
+    // collective
+    return logs.filter((row) => {
+      if (
+        collectiveShopFilter &&
+        Number(row.shop_id) !== Number(collectiveShopFilter)
+      ) {
+        return false;
+      }
+      if (
+        collectiveWorkerFilter &&
+        Number(row.user_id) !== Number(collectiveWorkerFilter)
+      ) {
+        return false;
+      }
+      return true;
+    });
+  }, [
+    displayMode,
+    calendarMode,
+    logs,
+    resolvedCalendarShopId,
+    resolvedCalendarWorkerId,
+    collectiveShopFilter,
+    collectiveWorkerFilter,
+  ]);
 
   const [editorMode, setEditorMode] = useState(null); // "create" | "edit" | null
   const [editingRow, setEditingRow] = useState(null);
@@ -85,14 +204,47 @@ const Attendance = () => {
   const [deleteReason, setDeleteReason] = useState("");
   const [statusMessage, setStatusMessage] = useState(null);
 
-  const openCreateModal = () => {
+  const openCreateModal = (prefill = {}) => {
     resetError();
     setFormError(null);
     setSuggestionHint(null);
     setEditingRow(null);
+
+    const contextualWorker =
+      displayMode === "calendar" && calendarMode === "employee"
+        ? resolvedCalendarWorkerId
+        : displayMode === "calendar" &&
+            calendarMode === "collective" &&
+            collectiveWorkerFilter
+          ? collectiveWorkerFilter
+          : selectedUserId;
+
+    const contextualShop =
+      displayMode === "calendar" && calendarMode === "shop"
+        ? resolvedCalendarShopId
+        : displayMode === "calendar" &&
+            calendarMode === "collective" &&
+            collectiveShopFilter
+          ? collectiveShopFilter
+          : String(activeShopId ?? availableShops[0]?.id ?? "");
+
     const defaultWorker =
-      selectedUserId || (workers[0] ? String(workers[0].user_id) : "");
-    setForm(emptyFormFor(defaultWorker, manilaDateString()));
+      prefill.userId !== undefined && prefill.userId !== ""
+        ? String(prefill.userId)
+        : contextualWorker || (workers[0] ? String(workers[0].user_id) : "");
+
+    const defaultShop =
+      prefill.shopId !== undefined && prefill.shopId !== ""
+        ? String(prefill.shopId)
+        : contextualShop;
+
+    setForm(
+      emptyFormFor({
+        shopId: defaultShop,
+        defaultUserId: defaultWorker,
+        workDate: prefill.workDate || today,
+      })
+    );
     setEditorMode("create");
   };
 
@@ -102,6 +254,7 @@ const Attendance = () => {
     setSuggestionHint(null);
     setEditingRow(row);
     setForm({
+      shop_id: String(row.shop_id ?? activeShopId ?? ""),
       user_id: String(row.user_id),
       work_date: row.work_date,
       time_in: toManilaDateTimeLocal(row.time_in),
@@ -126,13 +279,21 @@ const Attendance = () => {
     setSuggestionHint(null);
   };
 
+  const openDeleteModal = (row) => {
+    resetError();
+    setDeleteTarget(row);
+    setDeleteReason("");
+  };
+
   const handleSuggestMetrics = () => {
     if (!form) return;
     setFormError(null);
     const utcIn = fromManilaDateTimeLocal(form.time_in);
     const utcOut = fromManilaDateTimeLocal(form.time_out);
     if (!utcIn || !utcOut) {
-      setFormError("Enter both Time In and Time Out to suggest hours and day fraction.");
+      setFormError(
+        "Enter both Time In and Time Out to suggest hours and day fraction."
+      );
       return;
     }
     if (new Date(utcOut).getTime() < new Date(utcIn).getTime()) {
@@ -170,7 +331,11 @@ const Attendance = () => {
       setFormError("Time Out is invalid.");
       return;
     }
-    if (utcIn && utcOut && new Date(utcOut).getTime() < new Date(utcIn).getTime()) {
+    if (
+      utcIn &&
+      utcOut &&
+      new Date(utcOut).getTime() < new Date(utcIn).getTime()
+    ) {
       setFormError("Time Out must be on or after Time In.");
       return;
     }
@@ -207,9 +372,12 @@ const Attendance = () => {
         setFormError("Please select a worker.");
         return;
       }
+      const includeShopId =
+        form.shop_id && Number(form.shop_id) !== Number(activeShopId);
       const res = await createAttendance({
         ...payload,
         user_id: Number(form.user_id),
+        ...(includeShopId ? { shop_id: Number(form.shop_id) } : {}),
       });
       if (res.ok) {
         setStatusMessage("Attendance log created.");
@@ -218,7 +386,13 @@ const Attendance = () => {
         setFormError(res.message);
       }
     } else if (editorMode === "edit" && editingRow) {
-      const res = await updateAttendance(editingRow.id, payload);
+      const includeShopId =
+        editingRow.shop_id &&
+        Number(editingRow.shop_id) !== Number(activeShopId);
+      const res = await updateAttendance(editingRow.id, {
+        ...payload,
+        ...(includeShopId ? { shop_id: Number(editingRow.shop_id) } : {}),
+      });
       if (res.ok) {
         setStatusMessage("Attendance log updated.");
         closeEditorModal();
@@ -230,7 +404,16 @@ const Attendance = () => {
 
   const handleConfirmDelete = async () => {
     if (!deleteTarget || isSaving) return;
-    const res = await deleteAttendance(deleteTarget.id, deleteReason);
+    const targetShopId =
+      deleteTarget.shop_id &&
+      Number(deleteTarget.shop_id) !== Number(activeShopId)
+        ? deleteTarget.shop_id
+        : undefined;
+    const res = await deleteAttendance(
+      deleteTarget.id,
+      deleteReason,
+      targetShopId
+    );
     if (res.ok) {
       setStatusMessage("Attendance log deleted.");
       setDeleteTarget(null);
@@ -238,8 +421,20 @@ const Attendance = () => {
     }
   };
 
+  const handleMonthChange = (nextMonth) => {
+    if (!nextMonth || !/^\d{4}-\d{2}$/.test(nextMonth)) return;
+    setStatusMessage(null);
+    setMonth(nextMonth);
+  };
+
   const previewFoldSummary =
-    form && form.work_date ? dailyFolds[form.work_date] ?? null : null;
+    form && form.work_date
+      ? (dailyFoldsByShop[`${form.shop_id}:${form.work_date}`] ??
+        dailyFolds[form.work_date] ??
+        null)
+      : null;
+
+  const shopOptions = availableShops;
 
   return (
     <div className="max-w-7xl mx-auto px-2 sm:px-4 py-4 sm:py-6 space-y-5">
@@ -254,74 +449,294 @@ const Attendance = () => {
             Attendance & Daily Folds
           </h1>
           <p className="text-sm text-gray-600 dark:text-gray-300 mt-1">
-            Review worker clock-ins, encode manual shifts, override day fractions or OT, and preview daily fold splits.
+            Review worker clock-ins, encode manual shifts, override day fractions or OT, and preview daily fold splits across shops.
           </p>
         </div>
 
-        <button
-          type="button"
-          onClick={openCreateModal}
-          disabled={workers.length === 0}
-          className={`${submitButtonClass("bg-blue-600 hover:bg-blue-700")} flex items-center justify-center gap-2 self-start lg:self-auto`}
-        >
-          <Plus size={18} aria-hidden="true" />
-          Log Attendance
-        </button>
-      </div>
-
-      {/* Filters */}
-      <div className="bg-white dark:bg-gray-800 border border-gray-200 dark:border-gray-700 rounded-xl shadow-sm p-4 grid grid-cols-1 sm:grid-cols-3 gap-4">
-        <div>
-          <label className={labelClass} htmlFor="attendance-from">
-            From Date
-          </label>
-          <input
-            id="attendance-from"
-            type="date"
-            value={from}
-            onChange={(e) => {
-              setStatusMessage(null);
-              setFrom(e.target.value);
-            }}
-            className={inputClass}
-          />
-        </div>
-
-        <div>
-          <label className={labelClass} htmlFor="attendance-to">
-            To Date
-          </label>
-          <input
-            id="attendance-to"
-            type="date"
-            value={to}
-            onChange={(e) => {
-              setStatusMessage(null);
-              setTo(e.target.value);
-            }}
-            className={inputClass}
-          />
-        </div>
-
-        <div>
-          <label className={labelClass} htmlFor="attendance-worker-filter">
-            Worker
-          </label>
-          <select
-            id="attendance-worker-filter"
-            value={selectedUserId}
-            onChange={(e) => setSelectedUserId(e.target.value)}
-            className={inputClass}
+        <div className="flex flex-wrap items-center gap-2 self-start lg:self-auto">
+          {/* Primary Calendar / List Toggle */}
+          <div
+            role="group"
+            aria-label="Attendance display mode"
+            className="inline-flex rounded-lg border border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-800 p-0.5 shadow-sm"
           >
-            <option value="">All Workers</option>
-            {workers.map((w) => (
-              <option key={w.user_id} value={w.user_id}>
-                {w.full_name || w.username}
-              </option>
-            ))}
-          </select>
+            <button
+              type="button"
+              onClick={() => setDisplayMode("calendar")}
+              aria-pressed={displayMode === "calendar"}
+              className={`min-h-10 px-3 rounded-md text-sm font-medium flex items-center gap-1.5 transition ${
+                displayMode === "calendar"
+                  ? "bg-blue-600 text-white shadow-sm"
+                  : "text-gray-700 dark:text-gray-200 hover:bg-gray-100 dark:hover:bg-gray-700"
+              }`}
+            >
+              <CalendarDays size={16} aria-hidden="true" />
+              Calendar
+            </button>
+            <button
+              type="button"
+              onClick={() => setDisplayMode("list")}
+              aria-pressed={displayMode === "list"}
+              className={`min-h-10 px-3 rounded-md text-sm font-medium flex items-center gap-1.5 transition ${
+                displayMode === "list"
+                  ? "bg-blue-600 text-white shadow-sm"
+                  : "text-gray-700 dark:text-gray-200 hover:bg-gray-100 dark:hover:bg-gray-700"
+              }`}
+            >
+              <List size={16} aria-hidden="true" />
+              List
+            </button>
+          </div>
+
+          <button
+            type="button"
+            onClick={() => openCreateModal()}
+            disabled={workers.length === 0}
+            className={`${submitButtonClass("bg-blue-600 hover:bg-blue-700")} flex items-center justify-center gap-2`}
+          >
+            <Plus size={18} aria-hidden="true" />
+            Log Attendance
+          </button>
         </div>
       </div>
+
+      {/* Mode-specific Controls */}
+      {displayMode === "calendar" ? (
+        <div className="bg-white dark:bg-gray-800 border border-gray-200 dark:border-gray-700 rounded-xl shadow-sm p-4 space-y-4">
+          <div className="flex flex-col lg:flex-row lg:items-center lg:justify-between gap-3">
+            {/* Calendar sub-mode tabs */}
+            <div
+              role="tablist"
+              aria-label="Calendar view"
+              className="inline-flex flex-wrap rounded-lg border border-gray-300 dark:border-gray-600 bg-gray-50 dark:bg-gray-900/60 p-0.5 self-start"
+            >
+              {[
+                { key: "collective", label: "Collective" },
+                { key: "shop", label: "Per Shop" },
+                { key: "employee", label: "Per Employee" },
+              ].map((tab) => (
+                <button
+                  key={tab.key}
+                  type="button"
+                  role="tab"
+                  aria-selected={calendarMode === tab.key}
+                  onClick={() => setCalendarMode(tab.key)}
+                  className={`min-h-9 px-3 rounded-md text-sm font-medium transition ${
+                    calendarMode === tab.key
+                      ? "bg-white dark:bg-gray-800 text-blue-700 dark:text-blue-300 shadow-sm"
+                      : "text-gray-600 dark:text-gray-300 hover:text-gray-900 dark:hover:text-gray-100"
+                  }`}
+                >
+                  {tab.label}
+                </button>
+              ))}
+            </div>
+
+            {/* Month stepper */}
+            <div className="flex flex-wrap items-center gap-2">
+              <button
+                type="button"
+                onClick={() => handleMonthChange(shiftMonth(month, -1))}
+                aria-label="Previous month"
+                className="min-h-10 px-3 rounded-md border border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-800 text-gray-700 dark:text-gray-200 hover:bg-gray-100 dark:hover:bg-gray-700 flex items-center gap-1 text-sm font-medium"
+              >
+                <ChevronLeft size={16} aria-hidden="true" />
+                Prev
+              </button>
+
+              <input
+                type="month"
+                aria-label="Attendance month"
+                value={month}
+                onChange={(e) => handleMonthChange(e.target.value)}
+                className="min-h-10 px-3 py-1.5 rounded-md border border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-800 text-gray-800 dark:text-gray-100 text-sm font-medium"
+              />
+
+              <button
+                type="button"
+                onClick={() => handleMonthChange(shiftMonth(month, 1))}
+                aria-label="Next month"
+                className="min-h-10 px-3 rounded-md border border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-800 text-gray-700 dark:text-gray-200 hover:bg-gray-100 dark:hover:bg-gray-700 flex items-center gap-1 text-sm font-medium"
+              >
+                Next
+                <ChevronRight size={16} aria-hidden="true" />
+              </button>
+
+              <button
+                type="button"
+                onClick={() => handleMonthChange(manilaMonthString())}
+                className="min-h-10 px-3 rounded-md border border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-800 text-gray-700 dark:text-gray-200 hover:bg-gray-100 dark:hover:bg-gray-700 text-sm font-medium"
+              >
+                Today
+              </button>
+            </div>
+          </div>
+
+          {/* Contextual dropdowns */}
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4 pt-2 border-t border-gray-100 dark:border-gray-700/70">
+            {calendarMode === "collective" && (
+              <>
+                <div>
+                  <label
+                    className={labelClass}
+                    htmlFor="attendance-collective-shop"
+                  >
+                    Shop Filter
+                  </label>
+                  <select
+                    id="attendance-collective-shop"
+                    value={collectiveShopFilter}
+                    onChange={(e) => setCollectiveShopFilter(e.target.value)}
+                    className={inputClass}
+                  >
+                    <option value="">All Accessible Shops</option>
+                    {shopOptions.map((s) => (
+                      <option key={s.id} value={s.id}>
+                        {s.name}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+
+                <div>
+                  <label
+                    className={labelClass}
+                    htmlFor="attendance-collective-worker"
+                  >
+                    Worker Filter
+                  </label>
+                  <select
+                    id="attendance-collective-worker"
+                    value={collectiveWorkerFilter}
+                    onChange={(e) => setCollectiveWorkerFilter(e.target.value)}
+                    className={inputClass}
+                  >
+                    <option value="">All Workers</option>
+                    {workers.map((w) => (
+                      <option key={w.user_id} value={w.user_id}>
+                        {w.full_name || w.username}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              </>
+            )}
+
+            {calendarMode === "shop" && (
+              <div>
+                <label className={labelClass} htmlFor="attendance-cal-shop">
+                  Shop
+                </label>
+                <select
+                  id="attendance-cal-shop"
+                  value={resolvedCalendarShopId}
+                  onChange={(e) => setSelectedCalendarShopId(e.target.value)}
+                  className={inputClass}
+                >
+                  {shopOptions.map((s) => (
+                    <option key={s.id} value={s.id}>
+                      {s.name}
+                    </option>
+                  ))}
+                </select>
+              </div>
+            )}
+
+            {calendarMode === "employee" && (
+              <div>
+                <label className={labelClass} htmlFor="attendance-cal-worker">
+                  Employee
+                </label>
+                <select
+                  id="attendance-cal-worker"
+                  value={resolvedCalendarWorkerId}
+                  onChange={(e) => setSelectedCalendarWorkerId(e.target.value)}
+                  className={inputClass}
+                >
+                  {workers.length === 0 ? (
+                    <option value="">No workers available</option>
+                  ) : (
+                    workers.map((w) => (
+                      <option key={w.user_id} value={w.user_id}>
+                        {w.full_name || w.username}
+                      </option>
+                    ))
+                  )}
+                </select>
+              </div>
+            )}
+          </div>
+        </div>
+      ) : (
+        /* List Filters */
+        <div className="bg-white dark:bg-gray-800 border border-gray-200 dark:border-gray-700 rounded-xl shadow-sm p-4 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+          <div>
+            <label className={labelClass} htmlFor="attendance-from">
+              From Date
+            </label>
+            <input
+              id="attendance-from"
+              type="date"
+              value={from}
+              onChange={(e) => {
+                setStatusMessage(null);
+                setFrom(e.target.value);
+              }}
+              className={inputClass}
+            />
+          </div>
+
+          <div>
+            <label className={labelClass} htmlFor="attendance-to">
+              To Date
+            </label>
+            <input
+              id="attendance-to"
+              type="date"
+              value={to}
+              onChange={(e) => {
+                setStatusMessage(null);
+                setTo(e.target.value);
+              }}
+              className={inputClass}
+            />
+          </div>
+
+          <div>
+            <label className={labelClass} htmlFor="attendance-worker-filter">
+              Worker
+            </label>
+            <select
+              id="attendance-worker-filter"
+              value={selectedUserId}
+              onChange={(e) => setSelectedUserId(e.target.value)}
+              className={inputClass}
+            >
+              <option value="">All Workers</option>
+              {workers.map((w) => (
+                <option key={w.user_id} value={w.user_id}>
+                  {w.full_name || w.username}
+                </option>
+              ))}
+            </select>
+          </div>
+
+          <div>
+            <label className={labelClass} htmlFor="attendance-list-scope">
+              Shop Scope
+            </label>
+            <select
+              id="attendance-list-scope"
+              value={listScope}
+              onChange={(e) => setListScope(e.target.value)}
+              className={inputClass}
+            >
+              <option value="shop">Active Shop</option>
+              <option value="all">All Accessible Shops</option>
+            </select>
+          </div>
+        </div>
+      )}
 
       {!isLoading && !hasFoldServices && (
         <div role="note" className={`${noticeClass} flex items-start gap-2`}>
@@ -347,239 +762,268 @@ const Attendance = () => {
         </div>
       )}
 
-      {/* Attendance List */}
-      <div className="bg-white dark:bg-gray-800 border border-gray-200 dark:border-gray-700 rounded-xl shadow-sm overflow-hidden">
-        <div className="px-4 py-3 border-b border-gray-200 dark:border-gray-700 flex items-center justify-between">
-          <h2 className="font-semibold text-gray-800 dark:text-gray-100">
-            Attendance Logs ({logs.length})
-          </h2>
-          {isFetching && !isLoading && (
-            <span className="text-xs text-gray-500 dark:text-gray-400">
-              Refreshing…
-            </span>
-          )}
-        </div>
+      {/* Main Content: Calendar or List */}
+      {displayMode === "calendar" ? (
+        <AttendanceCalendar
+          month={month}
+          today={today}
+          calendarMode={calendarMode}
+          logs={calendarLogs}
+          shops={shopOptions}
+          dailyFolds={dailyFolds}
+          dailyFoldsByShop={dailyFoldsByShop}
+          selectedShopId={resolvedCalendarShopId}
+          hasFoldServices={hasFoldServices}
+          isLoading={isLoading}
+          isFetching={isFetching}
+          onEditLog={openEditModal}
+          onDeleteLog={openDeleteModal}
+          onAddForDate={(date) => openCreateModal({ workDate: date })}
+        />
+      ) : (
+        <div className="bg-white dark:bg-gray-800 border border-gray-200 dark:border-gray-700 rounded-xl shadow-sm overflow-hidden">
+          <div className="px-4 py-3 border-b border-gray-200 dark:border-gray-700 flex items-center justify-between">
+            <h2 className="font-semibold text-gray-800 dark:text-gray-100">
+              Attendance Logs ({logs.length})
+            </h2>
+            {isFetching && !isLoading && (
+              <span className="text-xs text-gray-500 dark:text-gray-400">
+                Refreshing…
+              </span>
+            )}
+          </div>
 
-        {isLoading ? (
-          <p className="py-12 text-center text-gray-500 dark:text-gray-400 animate-pulse">
-            Loading attendance logs…
-          </p>
-        ) : logs.length === 0 ? (
-          <p className="py-12 text-center text-gray-500 dark:text-gray-400 italic">
-            No attendance logs found for {from} to {to}.
-          </p>
-        ) : (
-          <>
-            {/* Desktop table */}
-            <div className="hidden lg:block overflow-x-auto">
-              <table className="min-w-full divide-y divide-gray-200 dark:divide-gray-700 text-sm">
-                <thead className="bg-gray-50 dark:bg-gray-900/70">
-                  <tr className="text-left text-xs font-semibold uppercase tracking-wider text-gray-600 dark:text-gray-300">
-                    <th className="px-4 py-3">Worker</th>
-                    <th className="px-4 py-3">Date</th>
-                    <th className="px-4 py-3">Time In / Out</th>
-                    <th className="px-4 py-3">Break</th>
-                    <th className="px-4 py-3">Day</th>
-                    <th className="px-4 py-3">OT</th>
-                    <th className="px-4 py-3">Daily Folds &amp; Split</th>
-                    <th className="px-4 py-3">Source</th>
-                    <th className="px-4 py-3 text-right">Actions</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-gray-200 dark:divide-gray-700">
-                  {logs.map((row) => {
-                    const displayName = row.full_name || row.username || `#${row.user_id}`;
-                    const hasOverride =
-                      row.fold_share_override !== null &&
-                      row.fold_share_override !== undefined;
-                    return (
-                      <tr
-                        key={row.id}
-                        className="hover:bg-gray-50/60 dark:hover:bg-gray-700/30"
-                      >
-                        <td className="px-4 py-3">
+          {isLoading ? (
+            <p className="py-12 text-center text-gray-500 dark:text-gray-400 animate-pulse">
+              Loading attendance logs…
+            </p>
+          ) : logs.length === 0 ? (
+            <p className="py-12 text-center text-gray-500 dark:text-gray-400 italic">
+              No attendance logs found for {from} to {to}.
+            </p>
+          ) : (
+            <>
+              {/* Desktop table */}
+              <div className="hidden lg:block overflow-x-auto">
+                <table className="min-w-full divide-y divide-gray-200 dark:divide-gray-700 text-sm">
+                  <thead className="bg-gray-50 dark:bg-gray-900/70">
+                    <tr className="text-left text-xs font-semibold uppercase tracking-wider text-gray-600 dark:text-gray-300">
+                      <th className="px-4 py-3">Worker</th>
+                      <th className="px-4 py-3">Date</th>
+                      <th className="px-4 py-3">Time In / Out</th>
+                      <th className="px-4 py-3">Break</th>
+                      <th className="px-4 py-3">Day</th>
+                      <th className="px-4 py-3">OT</th>
+                      <th className="px-4 py-3">Daily Folds &amp; Split</th>
+                      <th className="px-4 py-3">Source</th>
+                      <th className="px-4 py-3 text-right">Actions</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-gray-200 dark:divide-gray-700">
+                    {logs.map((row) => {
+                      const displayName =
+                        row.full_name || row.username || `#${row.user_id}`;
+                      const hasOverride =
+                        row.fold_share_override !== null &&
+                        row.fold_share_override !== undefined;
+                      return (
+                        <tr
+                          key={row.id}
+                          className="hover:bg-gray-50/60 dark:hover:bg-gray-700/30"
+                        >
+                          <td className="px-4 py-3">
+                            <div className="font-semibold text-gray-900 dark:text-gray-100">
+                              {displayName}
+                            </div>
+                            {listScope === "all" && row.shop_name && (
+                              <span className="inline-block mt-0.5 px-1.5 py-0.5 rounded text-[11px] font-medium bg-gray-100 text-gray-700 dark:bg-gray-700 dark:text-gray-200">
+                                {row.shop_name}
+                              </span>
+                            )}
+                            {row.notes && (
+                              <div className="text-xs text-gray-500 dark:text-gray-400 max-w-48 truncate">
+                                {row.notes}
+                              </div>
+                            )}
+                          </td>
+                          <td className="px-4 py-3 font-mono text-gray-800 dark:text-gray-200">
+                            {row.work_date}
+                          </td>
+                          <td className="px-4 py-3 text-gray-700 dark:text-gray-300">
+                            {row.time_in || row.time_out ? (
+                              <span className="flex items-center gap-1">
+                                <Clock size={14} aria-hidden="true" />
+                                {formatManilaTime(row.time_in)} –{" "}
+                                {row.time_out ? (
+                                  formatManilaTime(row.time_out)
+                                ) : (
+                                  <span className="text-amber-600 dark:text-amber-400 font-medium">
+                                    Open
+                                  </span>
+                                )}
+                              </span>
+                            ) : (
+                              <span className="text-xs text-gray-400 dark:text-gray-500">
+                                Manual entry
+                              </span>
+                            )}
+                          </td>
+                          <td className="px-4 py-3 text-gray-700 dark:text-gray-300">
+                            {row.break_minutes}m
+                          </td>
+                          <td className="px-4 py-3 font-semibold text-gray-900 dark:text-gray-100">
+                            {row.day_fraction}
+                          </td>
+                          <td className="px-4 py-3 text-gray-800 dark:text-gray-200">
+                            {row.ot_hours}h
+                          </td>
+                          <td className="px-4 py-3">
+                            <div className="flex items-center gap-1.5 font-medium text-gray-900 dark:text-gray-100">
+                              <span>{row.effective_fold_share ?? 0} folds</span>
+                              {hasOverride && (
+                                <span className="px-1.5 py-0.5 rounded text-[11px] font-semibold bg-amber-100 text-amber-800 dark:bg-amber-900/60 dark:text-amber-200">
+                                  Override
+                                </span>
+                              )}
+                            </div>
+                            <div className="text-xs text-gray-500 dark:text-gray-400">
+                              Auto: {row.auto_fold_share ?? 0} · Shop:{" "}
+                              {row.shop_day_folds ?? 0} ({row.on_duty_count ?? 0} on duty)
+                            </div>
+                          </td>
+                          <td className="px-4 py-3">
+                            <span
+                              className={`inline-block px-2 py-0.5 rounded-full text-xs font-semibold ${sourceBadgeClass(
+                                row.source
+                              )}`}
+                            >
+                              {row.source}
+                            </span>
+                          </td>
+                          <td className="px-4 py-3">
+                            <div className="flex justify-end gap-2">
+                              <button
+                                type="button"
+                                onClick={() => openEditModal(row)}
+                                aria-label={`Edit attendance for ${displayName} on ${row.work_date}`}
+                                className={rowActionClass(rowActionAccents.blue)}
+                              >
+                                <Pencil size={14} aria-hidden="true" />
+                                Edit
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => openDeleteModal(row)}
+                                aria-label={`Delete attendance for ${displayName} on ${row.work_date}`}
+                                className={rowActionClass(rowActionAccents.red)}
+                              >
+                                <Trash2 size={14} aria-hidden="true" />
+                                Delete
+                              </button>
+                            </div>
+                          </td>
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                </table>
+              </div>
+
+              {/* Mobile/tablet cards */}
+              <div className="lg:hidden divide-y divide-gray-200 dark:divide-gray-700">
+                {logs.map((row) => {
+                  const displayName =
+                    row.full_name || row.username || `#${row.user_id}`;
+                  const hasOverride =
+                    row.fold_share_override !== null &&
+                    row.fold_share_override !== undefined;
+                  return (
+                    <div key={row.id} className="p-4 space-y-3">
+                      <div className="flex items-start justify-between gap-2">
+                        <div>
                           <div className="font-semibold text-gray-900 dark:text-gray-100">
                             {displayName}
                           </div>
-                          {row.notes && (
-                            <div className="text-xs text-gray-500 dark:text-gray-400 max-w-48 truncate">
-                              {row.notes}
-                            </div>
-                          )}
-                        </td>
-                        <td className="px-4 py-3 font-mono text-gray-800 dark:text-gray-200">
-                          {row.work_date}
-                        </td>
-                        <td className="px-4 py-3 text-gray-700 dark:text-gray-300">
-                          {row.time_in || row.time_out ? (
-                            <span className="flex items-center gap-1">
-                              <Clock size={14} aria-hidden="true" />
-                              {formatManilaTime(row.time_in)} –{" "}
-                              {row.time_out ? (
-                                formatManilaTime(row.time_out)
-                              ) : (
-                                <span className="text-amber-600 dark:text-amber-400 font-medium">
-                                  Open
-                                </span>
-                              )}
+                          <div className="flex flex-wrap items-center gap-1.5 mt-0.5">
+                            <span className="text-xs font-mono text-gray-500 dark:text-gray-400">
+                              {row.work_date}
                             </span>
-                          ) : (
-                            <span className="text-xs text-gray-400 dark:text-gray-500">
-                              Manual entry
-                            </span>
-                          )}
-                        </td>
-                        <td className="px-4 py-3 text-gray-700 dark:text-gray-300">
-                          {row.break_minutes}m
-                        </td>
-                        <td className="px-4 py-3 font-semibold text-gray-900 dark:text-gray-100">
-                          {row.day_fraction}
-                        </td>
-                        <td className="px-4 py-3 text-gray-800 dark:text-gray-200">
-                          {row.ot_hours}h
-                        </td>
-                        <td className="px-4 py-3">
-                          <div className="flex items-center gap-1.5 font-medium text-gray-900 dark:text-gray-100">
-                            <span>{row.effective_fold_share ?? 0} folds</span>
-                            {hasOverride && (
-                              <span className="px-1.5 py-0.5 rounded text-[11px] font-semibold bg-amber-100 text-amber-800 dark:bg-amber-900/60 dark:text-amber-200">
-                                Override
+                            {listScope === "all" && row.shop_name && (
+                              <span className="px-1.5 py-0.5 rounded text-[11px] font-medium bg-gray-100 text-gray-700 dark:bg-gray-700 dark:text-gray-200">
+                                {row.shop_name}
                               </span>
                             )}
                           </div>
-                          <div className="text-xs text-gray-500 dark:text-gray-400">
-                            Auto: {row.auto_fold_share ?? 0} · Shop:{" "}
-                            {row.shop_day_folds ?? 0} ({row.on_duty_count ?? 0} on duty)
-                          </div>
-                        </td>
-                        <td className="px-4 py-3">
-                          <span
-                            className={`inline-block px-2 py-0.5 rounded-full text-xs font-semibold ${sourceBadgeClass(
-                              row.source
-                            )}`}
-                          >
-                            {row.source}
-                          </span>
-                        </td>
-                        <td className="px-4 py-3">
-                          <div className="flex justify-end gap-2">
-                            <button
-                              type="button"
-                              onClick={() => openEditModal(row)}
-                              aria-label={`Edit attendance for ${displayName} on ${row.work_date}`}
-                              className={rowActionClass(rowActionAccents.blue)}
-                            >
-                              <Pencil size={14} aria-hidden="true" />
-                              Edit
-                            </button>
-                            <button
-                              type="button"
-                              onClick={() => {
-                                resetError();
-                                setDeleteTarget(row);
-                                setDeleteReason("");
-                              }}
-                              aria-label={`Delete attendance for ${displayName} on ${row.work_date}`}
-                              className={rowActionClass(rowActionAccents.red)}
-                            >
-                              <Trash2 size={14} aria-hidden="true" />
-                              Delete
-                            </button>
-                          </div>
-                        </td>
-                      </tr>
-                    );
-                  })}
-                </tbody>
-              </table>
-            </div>
-
-            {/* Mobile/tablet cards */}
-            <div className="lg:hidden divide-y divide-gray-200 dark:divide-gray-700">
-              {logs.map((row) => {
-                const displayName = row.full_name || row.username || `#${row.user_id}`;
-                const hasOverride =
-                  row.fold_share_override !== null &&
-                  row.fold_share_override !== undefined;
-                return (
-                  <div key={row.id} className="p-4 space-y-3">
-                    <div className="flex items-start justify-between gap-2">
-                      <div>
-                        <div className="font-semibold text-gray-900 dark:text-gray-100">
-                          {displayName}
                         </div>
-                        <div className="text-xs font-mono text-gray-500 dark:text-gray-400">
-                          {row.work_date}
+                        <span
+                          className={`px-2 py-0.5 rounded-full text-xs font-semibold ${sourceBadgeClass(
+                            row.source
+                          )}`}
+                        >
+                          {row.source}
+                        </span>
+                      </div>
+
+                      <div className="grid grid-cols-2 gap-2 text-xs text-gray-700 dark:text-gray-300">
+                        <div>
+                          <span className="text-gray-500 dark:text-gray-400">Time: </span>
+                          {row.time_in || row.time_out
+                            ? `${formatManilaTime(row.time_in)} – ${
+                                row.time_out
+                                  ? formatManilaTime(row.time_out)
+                                  : "Open"
+                              }`
+                            : "Manual"}
+                        </div>
+                        <div>
+                          <span className="text-gray-500 dark:text-gray-400">Break: </span>
+                          {row.break_minutes}m
+                        </div>
+                        <div>
+                          <span className="text-gray-500 dark:text-gray-400">Day / OT: </span>
+                          {row.day_fraction}d · {row.ot_hours}h OT
+                        </div>
+                        <div>
+                          <span className="text-gray-500 dark:text-gray-400">Folds: </span>
+                          {row.effective_fold_share ?? 0}{" "}
+                          {hasOverride
+                            ? "(Override)"
+                            : `(Auto: ${row.auto_fold_share ?? 0})`}
                         </div>
                       </div>
-                      <span
-                        className={`px-2 py-0.5 rounded-full text-xs font-semibold ${sourceBadgeClass(
-                          row.source
-                        )}`}
-                      >
-                        {row.source}
-                      </span>
-                    </div>
 
-                    <div className="grid grid-cols-2 gap-2 text-xs text-gray-700 dark:text-gray-300">
-                      <div>
-                        <span className="text-gray-500 dark:text-gray-400">Time: </span>
-                        {row.time_in || row.time_out
-                          ? `${formatManilaTime(row.time_in)} – ${
-                              row.time_out ? formatManilaTime(row.time_out) : "Open"
-                            }`
-                          : "Manual"}
-                      </div>
-                      <div>
-                        <span className="text-gray-500 dark:text-gray-400">Break: </span>
-                        {row.break_minutes}m
-                      </div>
-                      <div>
-                        <span className="text-gray-500 dark:text-gray-400">Day / OT: </span>
-                        {row.day_fraction}d · {row.ot_hours}h OT
-                      </div>
-                      <div>
-                        <span className="text-gray-500 dark:text-gray-400">Folds: </span>
-                        {row.effective_fold_share ?? 0}{" "}
-                        {hasOverride ? "(Override)" : `(Auto: ${row.auto_fold_share ?? 0})`}
+                      {row.notes && (
+                        <p className="text-xs text-gray-500 dark:text-gray-400">
+                          {row.notes}
+                        </p>
+                      )}
+
+                      <div className="grid grid-cols-2 gap-2">
+                        <button
+                          type="button"
+                          onClick={() => openEditModal(row)}
+                          className={rowActionClass(rowActionAccents.blue)}
+                        >
+                          <Pencil size={14} aria-hidden="true" />
+                          Edit
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => openDeleteModal(row)}
+                          className={rowActionClass(rowActionAccents.red)}
+                        >
+                          <Trash2 size={14} aria-hidden="true" />
+                          Delete
+                        </button>
                       </div>
                     </div>
-
-                    {row.notes && (
-                      <p className="text-xs text-gray-500 dark:text-gray-400">
-                        {row.notes}
-                      </p>
-                    )}
-
-                    <div className="grid grid-cols-2 gap-2">
-                      <button
-                        type="button"
-                        onClick={() => openEditModal(row)}
-                        className={rowActionClass(rowActionAccents.blue)}
-                      >
-                        <Pencil size={14} aria-hidden="true" />
-                        Edit
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => {
-                          resetError();
-                          setDeleteTarget(row);
-                          setDeleteReason("");
-                        }}
-                        className={rowActionClass(rowActionAccents.red)}
-                      >
-                        <Trash2 size={14} aria-hidden="true" />
-                        Delete
-                      </button>
-                    </div>
-                  </div>
-                );
-              })}
-            </div>
-          </>
-        )}
-      </div>
+                  );
+                })}
+              </div>
+            </>
+          )}
+        </div>
+      )}
 
       {/* Create / Edit Modal */}
       <Modal
@@ -591,29 +1035,48 @@ const Attendance = () => {
             : "Log Attendance"
         }
         accent="blue"
-        size="lg"
+        size="xl"
         footer={
-          <div className="flex flex-col-reverse sm:flex-row sm:justify-end gap-2">
-            <button
-              type="button"
-              onClick={closeEditorModal}
-              disabled={isSaving}
-              className={cancelButtonClass}
-            >
-              Cancel
-            </button>
-            <button
-              type="submit"
-              form="attendance-editor-form"
-              disabled={isSaving}
-              className={submitButtonClass("bg-blue-600 hover:bg-blue-700")}
-            >
-              {isSaving
-                ? "Saving…"
-                : editorMode === "edit"
-                  ? "Save Changes"
-                  : "Save Attendance"}
-            </button>
+          <div className="flex flex-col-reverse sm:flex-row sm:items-center sm:justify-between gap-2">
+            <div>
+              {editorMode === "edit" && editingRow && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    const row = editingRow;
+                    closeEditorModal();
+                    openDeleteModal(row);
+                  }}
+                  disabled={isSaving}
+                  className={`${rowActionClass(rowActionAccents.red)} w-full sm:w-auto justify-center`}
+                >
+                  <Trash2 size={14} aria-hidden="true" />
+                  Delete
+                </button>
+              )}
+            </div>
+            <div className="flex flex-col-reverse sm:flex-row sm:justify-end gap-2">
+              <button
+                type="button"
+                onClick={closeEditorModal}
+                disabled={isSaving}
+                className={cancelButtonClass}
+              >
+                Cancel
+              </button>
+              <button
+                type="submit"
+                form="attendance-editor-form"
+                disabled={isSaving}
+                className={submitButtonClass("bg-blue-600 hover:bg-blue-700")}
+              >
+                {isSaving
+                  ? "Saving…"
+                  : editorMode === "edit"
+                    ? "Save Changes"
+                    : "Save Attendance"}
+              </button>
+            </div>
           </div>
         }
       >
@@ -630,6 +1093,35 @@ const Attendance = () => {
             className="space-y-4"
           >
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+              <div>
+                <label className={labelClass} htmlFor="att-shop">
+                  Shop
+                </label>
+                <select
+                  id="att-shop"
+                  value={form.shop_id}
+                  disabled={editorMode === "edit"}
+                  onChange={(e) =>
+                    setForm((prev) => ({ ...prev, shop_id: e.target.value }))
+                  }
+                  className={inputClass}
+                >
+                  {shopOptions.map((s) => (
+                    <option key={s.id} value={s.id}>
+                      {s.name}
+                    </option>
+                  ))}
+                  {!shopOptions.some(
+                    (s) => String(s.id) === String(form.shop_id)
+                  ) &&
+                    form.shop_id && (
+                      <option value={form.shop_id}>
+                        {editingRow?.shop_name || `Shop #${form.shop_id}`}
+                      </option>
+                    )}
+                </select>
+              </div>
+
               <div>
                 <label className={labelClass} htmlFor="att-worker">
                   Worker
@@ -650,7 +1142,9 @@ const Attendance = () => {
                   ))}
                 </select>
               </div>
+            </div>
 
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
               <div>
                 <label className={labelClass} htmlFor="att-work-date">
                   Work Date
@@ -666,6 +1160,28 @@ const Attendance = () => {
                   className={inputClass}
                 />
               </div>
+
+              <div>
+                <label className={labelClass} htmlFor="att-break-minutes">
+                  Break (minutes)
+                </label>
+                <input
+                  id="att-break-minutes"
+                  type="number"
+                  min={0}
+                  max={1440}
+                  step={1}
+                  value={form.break_minutes}
+                  onChange={(e) => {
+                    setSuggestionHint(null);
+                    setForm((prev) => ({
+                      ...prev,
+                      break_minutes: e.target.value,
+                    }));
+                  }}
+                  className={inputClass}
+                />
+              </div>
             </div>
 
             {previewFoldSummary && (
@@ -673,12 +1189,20 @@ const Attendance = () => {
                 Shop folds on {form.work_date}:{" "}
                 <strong>{previewFoldSummary.shop_day_folds}</strong> across{" "}
                 <strong>{previewFoldSummary.on_duty_count}</strong> on-duty
-                workers (auto split:{" "}
-                <strong>{previewFoldSummary.auto_fold_share}</strong> folds/worker)
+                workers
+                {previewFoldSummary.auto_fold_share !== null &&
+                  previewFoldSummary.auto_fold_share !== undefined && (
+                    <>
+                      {" "}
+                      (auto split:{" "}
+                      <strong>{previewFoldSummary.auto_fold_share}</strong>{" "}
+                      folds/worker)
+                    </>
+                  )}
               </div>
             )}
 
-            <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
               <div>
                 <label className={labelClass} htmlFor="att-time-in">
                   Time In (optional)
@@ -706,28 +1230,6 @@ const Attendance = () => {
                   onChange={(e) => {
                     setSuggestionHint(null);
                     setForm((prev) => ({ ...prev, time_out: e.target.value }));
-                  }}
-                  className={inputClass}
-                />
-              </div>
-
-              <div>
-                <label className={labelClass} htmlFor="att-break-minutes">
-                  Break (minutes)
-                </label>
-                <input
-                  id="att-break-minutes"
-                  type="number"
-                  min={0}
-                  max={1440}
-                  step={1}
-                  value={form.break_minutes}
-                  onChange={(e) => {
-                    setSuggestionHint(null);
-                    setForm((prev) => ({
-                      ...prev,
-                      break_minutes: e.target.value,
-                    }));
                   }}
                   className={inputClass}
                 />
@@ -777,7 +1279,7 @@ const Attendance = () => {
               </div>
             </div>
 
-            <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+            <div className="grid grid-cols-1 sm:grid-cols-3 items-end gap-4">
               <div>
                 <label className={labelClass} htmlFor="att-day-fraction">
                   Day Fraction
@@ -787,7 +1289,7 @@ const Attendance = () => {
                   type="number"
                   min={0}
                   max={9.99}
-                  step="0.25"
+                  step="0.01"
                   value={form.day_fraction}
                   onChange={(e) =>
                     setForm((prev) => ({
@@ -808,7 +1310,7 @@ const Attendance = () => {
                   type="number"
                   min={0}
                   max={100}
-                  step="0.25"
+                  step="0.01"
                   value={form.ot_hours}
                   onChange={(e) =>
                     setForm((prev) => ({ ...prev, ot_hours: e.target.value }))
@@ -894,6 +1396,11 @@ const Attendance = () => {
               <strong>
                 {deleteTarget.full_name || deleteTarget.username}
               </strong>{" "}
+              {deleteTarget.shop_name ? (
+                <>
+                  at <strong>{deleteTarget.shop_name}</strong>{" "}
+                </>
+              ) : null}
               on <strong>{deleteTarget.work_date}</strong>?
             </p>
             <div>

@@ -74,6 +74,83 @@ export function makeAttendanceHandlers({
     };
   };
 
+  const resolveAccessibleShops = async (req) => {
+    let rows;
+    if (req.user?.role === "super_admin") {
+      rows = await sql`
+        SELECT id, name
+        FROM shops
+        WHERE is_active = TRUE
+        ORDER BY name ASC, id ASC
+      `;
+    } else {
+      const ids = Array.from(
+        new Set(
+          [...(req.user?.shops ?? []), req.shopId]
+            .map((value) => parsePositiveIntId(value))
+            .filter(Boolean)
+        )
+      );
+      if (ids.length === 0) return [];
+      rows = await sql`
+        SELECT id, name
+        FROM shops
+        WHERE id = ANY(${ids}::int[])
+          AND is_active = TRUE
+        ORDER BY name ASC, id ASC
+      `;
+    }
+    return rows.map((row) => ({
+      id: Number(row.id),
+      name: row.name,
+    }));
+  };
+
+  const resolveTargetShopId = async (req, requestedShopId) => {
+    if (
+      requestedShopId === undefined ||
+      requestedShopId === null ||
+      requestedShopId === "" ||
+      Number(requestedShopId) === Number(req.shopId)
+    ) {
+      return { shopId: Number(req.shopId) };
+    }
+
+    const targetShopId = parsePositiveIntId(requestedShopId);
+    if (!targetShopId) {
+      return {
+        errorStatus: 400,
+        errorMessage: "shop_id must be a valid positive integer",
+      };
+    }
+
+    if (req.user?.role === "manager") {
+      const allowedIds = (req.user?.shops ?? []).map(Number);
+      if (!allowedIds.includes(targetShopId)) {
+        return {
+          errorStatus: 403,
+          errorMessage: "You do not have access to this shop",
+        };
+      }
+    }
+
+    const rows = await sql`
+      SELECT id, name
+      FROM shops
+      WHERE id = ${targetShopId}
+        AND is_active = TRUE
+      LIMIT 1
+    `;
+    if (!rows[0]) {
+      return {
+        errorStatus: 404,
+        errorMessage: "Shop not found or inactive",
+      };
+    }
+
+    return { shopId: targetShopId, shopName: rows[0].name };
+  };
+
   /**
    * GET /api/attendance/mine?from=&to=
    * Returns the signed-in user's non-deleted attendance logs across ALL shops,
@@ -535,8 +612,9 @@ export function makeAttendanceHandlers({
   };
 
   /**
-   * GET /api/attendance?from=&to=&user_id=
+   * GET /api/attendance?from=&to=&user_id=&scope=shop|all&shop_id=
    * Manager+ attendance roster with shop-wide daily fold-split calculation.
+   * Supports `scope=all` across accessible shops for calendar views.
    */
   const listAttendance = async (req, res) => {
     try {
@@ -544,6 +622,26 @@ export function makeAttendanceHandlers({
         { from: req.query?.from, to: req.query?.to },
         { shopTimezone, now }
       );
+
+      let scope = "shop";
+      if (req.query?.scope !== undefined && req.query.scope !== "") {
+        if (req.query.scope !== "shop" && req.query.scope !== "all") {
+          return res.status(400).json({
+            message: "scope must be 'shop' or 'all'",
+          });
+        }
+        scope = req.query.scope;
+      }
+
+      let requestedShopId = null;
+      if (req.query?.shop_id !== undefined && req.query.shop_id !== "") {
+        requestedShopId = parsePositiveIntId(req.query.shop_id);
+        if (!requestedShopId) {
+          return res.status(400).json({
+            message: "shop_id must be a valid positive integer",
+          });
+        }
+      }
 
       let filterUserId = null;
       if (req.query?.user_id !== undefined && req.query.user_id !== "") {
@@ -553,6 +651,199 @@ export function makeAttendanceHandlers({
             message: "user_id must be a valid positive integer",
           });
         }
+      }
+
+      const isSingleActiveShopFastPath =
+        scope === "shop" &&
+        (requestedShopId === null || requestedShopId === Number(req.shopId));
+
+      if (isSingleActiveShopFastPath) {
+        const workerRows =
+          req.user?.role === "manager"
+            ? await sql`
+                SELECT
+                  u.id AS user_id,
+                  u.username,
+                  u.full_name,
+                  u.role,
+                  u.is_active,
+                  u.manager_id
+                FROM users u
+                WHERE u.role = 'worker'
+                  AND u.is_active = TRUE
+                  AND (u.manager_id IS NULL OR u.manager_id = ${req.user.id})
+                ORDER BY u.full_name ASC, u.username ASC
+              `
+            : await sql`
+                SELECT
+                  u.id AS user_id,
+                  u.username,
+                  u.full_name,
+                  u.role,
+                  u.is_active,
+                  u.manager_id
+                FROM users u
+                WHERE u.role = 'worker'
+                  AND u.is_active = TRUE
+                ORDER BY u.full_name ASC, u.username ASC
+              `;
+
+        const workers = workerRows.map(formatWorkerSummary);
+        const workerIdSet = new Set(workers.map((worker) => worker.user_id));
+
+        // Fetch ALL non-deleted shop logs in [from, to] before filtering by user_id
+        // or manager scope so shop-wide `on_duty_count` is always exact.
+        const allShopLogRows = await sql`
+          SELECT
+            a.id,
+            a.shop_id,
+            s.name AS shop_name,
+            a.user_id,
+            u.username,
+            u.full_name,
+            a.work_date::text AS work_date,
+            a.time_in,
+            a.time_out,
+            a.break_minutes,
+            a.day_fraction,
+            a.ot_hours,
+            a.fold_share_override,
+            a.source,
+            a.notes,
+            a.edited_by,
+            a.created_at,
+            a.updated_at
+          FROM attendance_logs a
+          JOIN users u
+            ON u.id = a.user_id
+          LEFT JOIN shops s
+            ON s.id = a.shop_id
+          WHERE a.shop_id = ${req.shopId}
+            AND a.work_date >= ${from}::date
+            AND a.work_date <= ${to}::date
+            AND a.deleted_at IS NULL
+          ORDER BY a.work_date DESC, u.full_name ASC, a.id DESC
+        `;
+
+        const onDutyCountByDate = new Map();
+        for (const row of allShopLogRows) {
+          const workDate = String(row.work_date).slice(0, 10);
+          if (Number(row.day_fraction) > 0) {
+            onDutyCountByDate.set(
+              workDate,
+              (onDutyCountByDate.get(workDate) ?? 0) + 1
+            );
+          }
+        }
+
+        const serviceRows = await sql`
+          SELECT service_name, fold_count
+          FROM services
+          WHERE shop_id = ${req.shopId}
+            AND deleted_at IS NULL
+        `;
+
+        const serviceFoldMap = new Map();
+        let hasFoldServices = false;
+        for (const s of serviceRows) {
+          const count = Number(s.fold_count) || 0;
+          if (count > 0) hasFoldServices = true;
+          serviceFoldMap.set(s.service_name, count);
+        }
+
+        const openSaleRows = await sql`
+          SELECT
+            TO_CHAR((created_at AT TIME ZONE 'UTC' AT TIME ZONE ${shopTimezone})::date, 'YYYY-MM-DD') AS work_date,
+            items
+          FROM open_sales
+          WHERE shop_id = ${req.shopId}
+            AND deleted_at IS NULL
+            AND (created_at AT TIME ZONE 'UTC' AT TIME ZONE ${shopTimezone})::date >= ${from}::date
+            AND (created_at AT TIME ZONE 'UTC' AT TIME ZONE ${shopTimezone})::date <= ${to}::date
+        `;
+
+        const closedSaleRows = await sql`
+          SELECT
+            TO_CHAR((created_at AT TIME ZONE 'UTC' AT TIME ZONE ${shopTimezone})::date, 'YYYY-MM-DD') AS work_date,
+            items
+          FROM closed_sales
+          WHERE shop_id = ${req.shopId}
+            AND deleted_at IS NULL
+            AND (created_at AT TIME ZONE 'UTC' AT TIME ZONE ${shopTimezone})::date >= ${from}::date
+            AND (created_at AT TIME ZONE 'UTC' AT TIME ZONE ${shopTimezone})::date <= ${to}::date
+        `;
+
+        const foldsByDate = computeSaleFolds(
+          [...openSaleRows, ...closedSaleRows],
+          serviceFoldMap
+        );
+
+        const daily_folds = {};
+        const allDates = new Set([
+          ...onDutyCountByDate.keys(),
+          ...foldsByDate.keys(),
+        ]);
+        for (const workDate of [...allDates].sort()) {
+          const shopDayFolds = foldsByDate.get(workDate) ?? 0;
+          const onDutyCount = onDutyCountByDate.get(workDate) ?? 0;
+          const split = computeDailyFoldSplit({
+            shopDayFolds,
+            onDutyCount,
+            dayFraction: onDutyCount > 0 ? 1 : 0,
+            foldShareOverride: null,
+          });
+          daily_folds[workDate] = {
+            work_date: workDate,
+            shop_day_folds: split.shop_day_folds,
+            on_duty_count: split.on_duty_count,
+            auto_fold_share: split.auto_fold_share,
+          };
+        }
+
+        const visibleRows = allShopLogRows.filter((row) => {
+          const uid = Number(row.user_id);
+          if (!workerIdSet.has(uid)) return false;
+          if (filterUserId !== null && uid !== filterUserId) return false;
+          return true;
+        });
+
+        const logs = visibleRows.map((row) => {
+          const base = formatAttendanceRow(row);
+          const split = computeDailyFoldSplit({
+            shopDayFolds: foldsByDate.get(base.work_date) ?? 0,
+            onDutyCount: onDutyCountByDate.get(base.work_date) ?? 0,
+            dayFraction: base.day_fraction,
+            foldShareOverride: base.fold_share_override,
+          });
+          return {
+            ...base,
+            ...split,
+          };
+        });
+
+        return res.status(200).json({
+          from,
+          to,
+          scope: "shop",
+          has_fold_services: hasFoldServices,
+          workers,
+          daily_folds,
+          logs,
+        });
+      }
+
+      // Multi-shop (`scope=all`) or explicit different `shop_id` path
+      const allowedShops = await resolveAccessibleShops(req);
+      let targetShopIds;
+      if (requestedShopId !== null) {
+        if (!allowedShops.some((shop) => shop.id === requestedShopId)) {
+          return res.status(403).json({
+            message: "You do not have access to this shop",
+          });
+        }
+        targetShopIds = [requestedShopId];
+      } else {
+        targetShopIds = allowedShops.map((shop) => shop.id);
       }
 
       const workerRows =
@@ -588,12 +879,25 @@ export function makeAttendanceHandlers({
       const workers = workerRows.map(formatWorkerSummary);
       const workerIdSet = new Set(workers.map((worker) => worker.user_id));
 
-      // Fetch ALL non-deleted shop logs in [from, to] before filtering by user_id
-      // or manager scope so shop-wide `on_duty_count` is always exact.
+      if (targetShopIds.length === 0) {
+        return res.status(200).json({
+          from,
+          to,
+          scope,
+          shops: allowedShops,
+          has_fold_services: false,
+          workers,
+          daily_folds: {},
+          daily_folds_by_shop: {},
+          logs: [],
+        });
+      }
+
       const allShopLogRows = await sql`
         SELECT
           a.id,
           a.shop_id,
+          s.name AS shop_name,
           a.user_id,
           u.username,
           u.full_name,
@@ -612,45 +916,58 @@ export function makeAttendanceHandlers({
         FROM attendance_logs a
         JOIN users u
           ON u.id = a.user_id
-        WHERE a.shop_id = ${req.shopId}
+        LEFT JOIN shops s
+          ON s.id = a.shop_id
+        WHERE a.shop_id = ANY(${targetShopIds}::int[])
           AND a.work_date >= ${from}::date
           AND a.work_date <= ${to}::date
           AND a.deleted_at IS NULL
-        ORDER BY a.work_date DESC, u.full_name ASC, a.id DESC
+        ORDER BY a.work_date DESC, s.name ASC, u.full_name ASC, a.id DESC
       `;
 
-      const onDutyCountByDate = new Map();
+      const onDutyCountByShopDate = new Map();
+      const shopDateKeys = new Set();
       for (const row of allShopLogRows) {
+        const sid = Number(row.shop_id);
         const workDate = String(row.work_date).slice(0, 10);
+        const key = `${sid}:${workDate}`;
+        shopDateKeys.add(key);
         if (Number(row.day_fraction) > 0) {
-          onDutyCountByDate.set(
-            workDate,
-            (onDutyCountByDate.get(workDate) ?? 0) + 1
+          onDutyCountByShopDate.set(
+            key,
+            (onDutyCountByShopDate.get(key) ?? 0) + 1
           );
         }
       }
 
       const serviceRows = await sql`
-        SELECT service_name, fold_count
+        SELECT shop_id, service_name, fold_count
         FROM services
-        WHERE shop_id = ${req.shopId}
+        WHERE shop_id = ANY(${targetShopIds}::int[])
           AND deleted_at IS NULL
       `;
 
-      const serviceFoldMap = new Map();
+      const serviceFoldMapByShop = new Map();
       let hasFoldServices = false;
       for (const s of serviceRows) {
+        const sid = Number(s.shop_id);
         const count = Number(s.fold_count) || 0;
         if (count > 0) hasFoldServices = true;
-        serviceFoldMap.set(s.service_name, count);
+        let shopMap = serviceFoldMapByShop.get(sid);
+        if (!shopMap) {
+          shopMap = new Map();
+          serviceFoldMapByShop.set(sid, shopMap);
+        }
+        shopMap.set(s.service_name, count);
       }
 
       const openSaleRows = await sql`
         SELECT
+          shop_id,
           TO_CHAR((created_at AT TIME ZONE 'UTC' AT TIME ZONE ${shopTimezone})::date, 'YYYY-MM-DD') AS work_date,
           items
         FROM open_sales
-        WHERE shop_id = ${req.shopId}
+        WHERE shop_id = ANY(${targetShopIds}::int[])
           AND deleted_at IS NULL
           AND (created_at AT TIME ZONE 'UTC' AT TIME ZONE ${shopTimezone})::date >= ${from}::date
           AND (created_at AT TIME ZONE 'UTC' AT TIME ZONE ${shopTimezone})::date <= ${to}::date
@@ -658,40 +975,81 @@ export function makeAttendanceHandlers({
 
       const closedSaleRows = await sql`
         SELECT
+          shop_id,
           TO_CHAR((created_at AT TIME ZONE 'UTC' AT TIME ZONE ${shopTimezone})::date, 'YYYY-MM-DD') AS work_date,
           items
         FROM closed_sales
-        WHERE shop_id = ${req.shopId}
+        WHERE shop_id = ANY(${targetShopIds}::int[])
           AND deleted_at IS NULL
           AND (created_at AT TIME ZONE 'UTC' AT TIME ZONE ${shopTimezone})::date >= ${from}::date
           AND (created_at AT TIME ZONE 'UTC' AT TIME ZONE ${shopTimezone})::date <= ${to}::date
       `;
 
-      const foldsByDate = computeSaleFolds(
-        [...openSaleRows, ...closedSaleRows],
-        serviceFoldMap
-      );
+      const salesByShop = new Map();
+      for (const row of [...openSaleRows, ...closedSaleRows]) {
+        const sid = Number(row.shop_id);
+        let list = salesByShop.get(sid);
+        if (!list) {
+          list = [];
+          salesByShop.set(sid, list);
+        }
+        list.push(row);
+      }
 
-      const daily_folds = {};
-      const allDates = new Set([
-        ...onDutyCountByDate.keys(),
-        ...foldsByDate.keys(),
-      ]);
-      for (const workDate of [...allDates].sort()) {
-        const shopDayFolds = foldsByDate.get(workDate) ?? 0;
-        const onDutyCount = onDutyCountByDate.get(workDate) ?? 0;
+      const foldsByShopDate = new Map();
+      for (const [sid, shopSales] of salesByShop.entries()) {
+        const shopFolds = computeSaleFolds(
+          shopSales,
+          serviceFoldMapByShop.get(sid) ?? new Map()
+        );
+        for (const [workDate, totalFolds] of shopFolds.entries()) {
+          const key = `${sid}:${workDate}`;
+          foldsByShopDate.set(key, totalFolds);
+          shopDateKeys.add(key);
+        }
+      }
+
+      const daily_folds_by_shop = {};
+      const dateTotals = new Map();
+      for (const key of [...shopDateKeys].sort()) {
+        const [sidStr, workDate] = key.split(":");
+        const sid = Number(sidStr);
+        const shopDayFolds = foldsByShopDate.get(key) ?? 0;
+        const onDutyCount = onDutyCountByShopDate.get(key) ?? 0;
         const split = computeDailyFoldSplit({
           shopDayFolds,
           onDutyCount,
           dayFraction: onDutyCount > 0 ? 1 : 0,
           foldShareOverride: null,
         });
-        daily_folds[workDate] = {
+        daily_folds_by_shop[key] = {
+          shop_id: sid,
           work_date: workDate,
           shop_day_folds: split.shop_day_folds,
           on_duty_count: split.on_duty_count,
           auto_fold_share: split.auto_fold_share,
         };
+
+        const prev = dateTotals.get(workDate) ?? {
+          work_date: workDate,
+          shop_day_folds: 0,
+          on_duty_count: 0,
+          auto_fold_share: split.auto_fold_share,
+        };
+        dateTotals.set(workDate, {
+          work_date: workDate,
+          shop_day_folds:
+            Math.round((prev.shop_day_folds + split.shop_day_folds) * 100) /
+            100,
+          on_duty_count: prev.on_duty_count + split.on_duty_count,
+          auto_fold_share:
+            targetShopIds.length === 1 ? split.auto_fold_share : null,
+        });
+      }
+
+      const daily_folds = {};
+      for (const workDate of [...dateTotals.keys()].sort()) {
+        daily_folds[workDate] = dateTotals.get(workDate);
       }
 
       const visibleRows = allShopLogRows.filter((row) => {
@@ -703,9 +1061,10 @@ export function makeAttendanceHandlers({
 
       const logs = visibleRows.map((row) => {
         const base = formatAttendanceRow(row);
+        const key = `${base.shop_id}:${base.work_date}`;
         const split = computeDailyFoldSplit({
-          shopDayFolds: foldsByDate.get(base.work_date) ?? 0,
-          onDutyCount: onDutyCountByDate.get(base.work_date) ?? 0,
+          shopDayFolds: foldsByShopDate.get(key) ?? 0,
+          onDutyCount: onDutyCountByShopDate.get(key) ?? 0,
           dayFraction: base.day_fraction,
           foldShareOverride: base.fold_share_override,
         });
@@ -715,12 +1074,15 @@ export function makeAttendanceHandlers({
         };
       });
 
-      res.status(200).json({
+      return res.status(200).json({
         from,
         to,
+        scope,
+        shops: allowedShops,
         has_fold_services: hasFoldServices,
         workers,
         daily_folds,
+        daily_folds_by_shop,
         logs,
       });
     } catch (error) {
@@ -741,6 +1103,14 @@ export function makeAttendanceHandlers({
       const parsed = validateManagerAttendanceCreate(req.body, {
         shopTimezone,
       });
+
+      const targetShop = await resolveTargetShopId(req, parsed.shop_id);
+      if (targetShop.errorStatus) {
+        return res.status(targetShop.errorStatus).json({
+          message: targetShop.errorMessage,
+        });
+      }
+      const targetShopId = targetShop.shopId;
 
       const targetRows = await sql`
         SELECT id, username, full_name, role, is_active, manager_id
@@ -772,7 +1142,7 @@ export function makeAttendanceHandlers({
       const duplicate = await sql`
         SELECT id
         FROM attendance_logs
-        WHERE shop_id = ${req.shopId}
+        WHERE shop_id = ${targetShopId}
           AND user_id = ${parsed.user_id}
           AND work_date = ${parsed.work_date}::date
           AND deleted_at IS NULL
@@ -795,7 +1165,7 @@ export function makeAttendanceHandlers({
           finalOtHours === undefined ||
           parsed.auto_compute)
       ) {
-        const profile = await fetchPayProfile(req.shopId, parsed.user_id);
+        const profile = await fetchPayProfile(targetShopId, parsed.user_id);
         const suggestion = computeShiftSuggestion({
           time_in: parsed.time_in,
           time_out: parsed.time_out,
@@ -821,7 +1191,7 @@ export function makeAttendanceHandlers({
           source, notes, edited_by, updated_at
         )
         VALUES (
-          ${req.shopId},
+          ${targetShopId},
           ${parsed.user_id},
           ${parsed.work_date}::date,
           ${parsed.time_in}::timestamp,
@@ -855,7 +1225,7 @@ export function makeAttendanceHandlers({
 
       const auditStmt = auditQuery(req, {
         action: ACTIONS.payroll.attendanceLogged,
-        shop_id: req.shopId,
+        shop_id: targetShopId,
         entity_type: "attendance_log",
         entity_id: null,
         entity_label: `${target.username}:${parsed.work_date}`,
@@ -875,6 +1245,7 @@ export function makeAttendanceHandlers({
       res.status(201).json({
         attendance: formatAttendanceRow({
           ...inserted,
+          shop_name: targetShop.shopName ?? null,
           username: target.username,
           full_name: target.full_name,
         }),
@@ -912,6 +1283,17 @@ export function makeAttendanceHandlers({
         auto_compute,
       } = validateManagerAttendanceUpdate(req.body);
 
+      const targetShop = await resolveTargetShopId(
+        req,
+        req.body?.shop_id ?? req.query?.shop_id
+      );
+      if (targetShop.errorStatus) {
+        return res.status(targetShop.errorStatus).json({
+          message: targetShop.errorMessage,
+        });
+      }
+      const targetShopId = targetShop.shopId;
+
       const existingRows = await sql`
         SELECT
           a.id,
@@ -938,7 +1320,7 @@ export function makeAttendanceHandlers({
         JOIN users u
           ON u.id = a.user_id
         WHERE a.id = ${id}
-          AND a.shop_id = ${req.shopId}
+          AND a.shop_id = ${targetShopId}
           AND a.deleted_at IS NULL
         LIMIT 1
       `;
@@ -1000,7 +1382,7 @@ export function makeAttendanceHandlers({
         (auto_compute || timesOrBreakUpdated) &&
         (!hasExplicitDayFraction || !hasExplicitOtHours)
       ) {
-        const profile = await fetchPayProfile(req.shopId, existing.user_id);
+        const profile = await fetchPayProfile(targetShopId, existing.user_id);
         suggestion = computeShiftSuggestion({
           time_in: nextTimeIn,
           time_out: nextTimeOut,
@@ -1047,7 +1429,7 @@ export function makeAttendanceHandlers({
           edited_by = ${req.user?.id ?? null},
           updated_at = NOW()
         WHERE id = ${id}
-          AND shop_id = ${req.shopId}
+          AND shop_id = ${targetShopId}
           AND deleted_at IS NULL
         RETURNING
           id,
@@ -1069,7 +1451,7 @@ export function makeAttendanceHandlers({
 
       const auditStmt = auditQuery(req, {
         action: ACTIONS.payroll.attendanceUpdated,
-        shop_id: req.shopId,
+        shop_id: targetShopId,
         entity_type: "attendance_log",
         entity_id: id,
         entity_label: `${existing.username}:${nextWorkDate}`,
@@ -1090,6 +1472,7 @@ export function makeAttendanceHandlers({
       res.status(200).json({
         attendance: formatAttendanceRow({
           ...updated,
+          shop_name: targetShop.shopName ?? null,
           username: existing.username,
           full_name: existing.full_name,
         }),
@@ -1122,6 +1505,17 @@ export function makeAttendanceHandlers({
 
       const reason = normalizeDeleteReason(req.body?.reason);
 
+      const targetShop = await resolveTargetShopId(
+        req,
+        req.body?.shop_id ?? req.query?.shop_id
+      );
+      if (targetShop.errorStatus) {
+        return res.status(targetShop.errorStatus).json({
+          message: targetShop.errorMessage,
+        });
+      }
+      const targetShopId = targetShop.shopId;
+
       const existingRows = await sql`
         SELECT
           a.id,
@@ -1136,7 +1530,7 @@ export function makeAttendanceHandlers({
         JOIN users u
           ON u.id = a.user_id
         WHERE a.id = ${id}
-          AND a.shop_id = ${req.shopId}
+          AND a.shop_id = ${targetShopId}
           AND a.deleted_at IS NULL
         LIMIT 1
       `;
@@ -1164,7 +1558,7 @@ export function makeAttendanceHandlers({
           delete_reason = ${reason},
           updated_at = NOW()
         WHERE id = ${id}
-          AND shop_id = ${req.shopId}
+          AND shop_id = ${targetShopId}
           AND deleted_at IS NULL
         RETURNING
           id,
@@ -1187,7 +1581,7 @@ export function makeAttendanceHandlers({
       const workDate = String(existing.work_date).slice(0, 10);
       const auditStmt = auditQuery(req, {
         action: ACTIONS.payroll.attendanceDeleted,
-        shop_id: req.shopId,
+        shop_id: targetShopId,
         entity_type: "attendance_log",
         entity_id: id,
         entity_label: `${existing.username}:${workDate}`,

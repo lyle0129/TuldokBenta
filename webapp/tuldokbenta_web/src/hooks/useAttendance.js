@@ -42,6 +42,24 @@ export const manilaDateString = (date = new Date()) => {
   return `${y}-${m}-${d}`;
 };
 
+/** Returns `YYYY-MM` in `Asia/Manila` for the given `Date`. */
+export const manilaMonthString = (date = new Date()) =>
+  manilaDateString(date).slice(0, 7);
+
+/** Returns `{ from, to }` covering the full calendar month `YYYY-MM`. */
+export const monthDateRange = (monthStr) => {
+  const match = /^(\d{4})-(\d{2})$/.exec(monthStr || "");
+  if (!match) return defaultAttendanceRange(14);
+  const year = Number(match[1]);
+  const month = Number(match[2]);
+  if (month < 1 || month > 12) return defaultAttendanceRange(14);
+  const lastDay = new Date(Date.UTC(year, month, 0)).getUTCDate();
+  return {
+    from: `${monthStr}-01`,
+    to: `${monthStr}-${String(lastDay).padStart(2, "0")}`,
+  };
+};
+
 /** Shifts an ISO `YYYY-MM-DD` date by `deltaDays`. */
 export const shiftIsoDate = (isoDate, deltaDays) => {
   const [y, m, d] = isoDate.split("-").map(Number);
@@ -157,17 +175,38 @@ export const suggestShiftMetrics = ({
 };
 
 /**
- * Manager / super_admin attendance roster & mutation hook for the active shop.
+ * Manager / super_admin attendance roster & mutation hook.
+ * Supports `scope: "shop"` (default) and `scope: "all"` (all accessible shops).
  */
-export const useAttendance = ({ from, to, user_id = "" } = {}) => {
+export const useAttendance = ({
+  from,
+  to,
+  user_id = "",
+  scope = "shop",
+  shop_id = "",
+} = {}) => {
   const queryClient = useQueryClient();
   const shopId = useActiveShopId();
-  const filters = { from, to, user_id: user_id || "" };
+  const filters = {
+    from,
+    to,
+    user_id: user_id || "",
+    scope: scope === "all" ? "all" : "shop",
+    shop_id: shop_id !== undefined && shop_id !== null ? String(shop_id) : "",
+  };
   const key = queryKeys.attendanceList(shopId, filters);
 
   const { data, isLoading, isFetching, error } = useQuery({
     queryKey: key,
-    queryFn: ({ signal }) => getAttendance({ from, to, user_id, signal }),
+    queryFn: ({ signal }) =>
+      getAttendance({
+        from,
+        to,
+        user_id,
+        scope: filters.scope,
+        shop_id: filters.shop_id,
+        signal,
+      }),
     staleTime: staleTimes.attendance,
     enabled: Boolean(shopId && from && to),
   });
@@ -192,7 +231,8 @@ export const useAttendance = ({ from, to, user_id = "" } = {}) => {
   });
 
   const deleteMutation = useMutation({
-    mutationFn: ({ id, reason }) => deleteAttendanceApi(id, reason),
+    mutationFn: ({ id, reason, targetShopId }) =>
+      deleteAttendanceApi(id, reason, targetShopId),
     onSuccess: invalidateAttendance,
   });
 
@@ -214,9 +254,11 @@ export const useAttendance = ({ from, to, user_id = "" } = {}) => {
 
   return {
     data: data ?? null,
+    shops: data?.shops ?? [],
     workers: data?.workers ?? [],
     logs: data?.logs ?? [],
     dailyFolds: data?.daily_folds ?? {},
+    dailyFoldsByShop: data?.daily_folds_by_shop ?? {},
     hasFoldServices: data?.has_fold_services ?? true,
     isLoading,
     isFetching,
@@ -241,9 +283,9 @@ export const useAttendance = ({ from, to, user_id = "" } = {}) => {
         () => updateMutation.mutateAsync({ id, updates }),
         "Could not update attendance."
       ),
-    deleteAttendance: (id, reason) =>
+    deleteAttendance: (id, reason, targetShopId) =>
       wrap(
-        () => deleteMutation.mutateAsync({ id, reason }),
+        () => deleteMutation.mutateAsync({ id, reason, targetShopId }),
         "Could not delete attendance log."
       ),
   };

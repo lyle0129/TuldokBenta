@@ -439,10 +439,19 @@ export function validateManagerAttendanceCreate(
         )
       : null;
 
+  let shopId;
+  if (body.shop_id !== undefined && body.shop_id !== null && body.shop_id !== "") {
+    shopId = parsePositiveIntId(body.shop_id);
+    if (!shopId) {
+      throw badRequest("shop_id must be a valid positive integer");
+    }
+  }
+
   const notes = validateNotes(body.notes) ?? null;
 
   return {
     user_id: userId,
+    ...(shopId !== undefined ? { shop_id: shopId } : {}),
     work_date: workDate,
     time_in: timeIn,
     time_out: timeOut,

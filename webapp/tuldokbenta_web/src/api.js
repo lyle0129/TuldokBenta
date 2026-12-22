@@ -536,33 +536,48 @@ export const clockOut = (payload) =>
     body: payload && typeof payload === "object" ? payload : {},
   });
 
-/** Lists attendance logs and daily fold-split data for the active shop (manager+). */
-export const getAttendance = ({ from, to, user_id, signal } = {}) => {
+/** Lists attendance logs and daily fold-split data for the active or accessible shops (manager+). */
+export const getAttendance = ({
+  from,
+  to,
+  user_id,
+  scope,
+  shop_id,
+  signal,
+} = {}) => {
   const qs = new URLSearchParams();
   if (from) qs.set("from", from);
   if (to) qs.set("to", to);
   if (user_id !== undefined && user_id !== null && user_id !== "") {
     qs.set("user_id", String(user_id));
   }
+  if (scope === "all") qs.set("scope", "all");
+  if (shop_id !== undefined && shop_id !== null && shop_id !== "") {
+    qs.set("shop_id", String(shop_id));
+  }
   const query = qs.toString();
   return apiRequest(query ? `/attendance?${query}` : "/attendance", { signal });
 };
 
-/** Creates an attendance entry in the active shop (manager+). */
+/** Creates an attendance entry in the active or target accessible shop (manager+). */
 export const createAttendance = (entry) =>
   apiRequest("/attendance", { method: "POST", body: entry });
 
-/** Updates an attendance entry in the active shop (manager+). */
+/** Updates an attendance entry in the active or target accessible shop (manager+). */
 export const updateAttendance = (id, updates) =>
   apiRequest(`/attendance/${encodeURIComponent(id)}`, {
     method: "PUT",
     body: updates,
   });
 
-/** Soft-deletes an attendance entry in the active shop with an optional reason. */
-export const deleteAttendance = (id, reason) => {
+/** Soft-deletes an attendance entry in the active or target accessible shop with an optional reason. */
+export const deleteAttendance = (id, reason, shopId) => {
   const body = optionalDeleteReason(reason);
-  return apiRequest(`/attendance/${encodeURIComponent(id)}`, {
+  const query =
+    shopId !== undefined && shopId !== null && shopId !== ""
+      ? `?shop_id=${encodeURIComponent(shopId)}`
+      : "";
+  return apiRequest(`/attendance/${encodeURIComponent(id)}${query}`, {
     method: "DELETE",
     ...(body ? { body } : {}),
   });

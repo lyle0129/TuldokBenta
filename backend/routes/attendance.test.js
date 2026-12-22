@@ -876,3 +876,392 @@ describe("attendanceController manager operations", () => {
     assert.equal(auditEvents[0].event.changes.reason, "Duplicate entry");
   });
 });
+
+describe("attendanceController cross-shop calendar & mutations", () => {
+  test("listAttendance with invalid scope returns 400", async () => {
+    const { listAttendance } = makeAttendanceHandlers({
+      sql: createMockSql([]),
+    });
+    const res = await invokeHandler(listAttendance, {
+      shopId: 1,
+      user: { id: 5, role: "manager", shops: [1, 2] },
+      query: { from: "2026-12-01", to: "2026-12-31", scope: "invalid" },
+    });
+    assert.equal(res.statusCode, 400);
+    assert.match(res.body.message, /scope must be/i);
+  });
+
+  test("listAttendance scope=all isolates per-shop fold splits and includes shop_name", async () => {
+    const sql = createMockSql([
+      // 1. Accessible shops
+      [
+        { id: 1, name: "Main Branch" },
+        { id: 2, name: "West Branch" },
+      ],
+      // 2. Active workers in manager scope
+      [
+        { user_id: 10, username: "ana", full_name: "Ana Santos", role: "worker", is_active: true, manager_id: null },
+        { user_id: 11, username: "ben", full_name: "Ben Cruz", role: "worker", is_active: true, manager_id: null },
+        { user_id: 12, username: "cara", full_name: "Cara Lim", role: "worker", is_active: true, manager_id: null },
+      ],
+      // 3. Attendance logs across both shops on the same date
+      [
+        {
+          id: 201,
+          shop_id: 1,
+          shop_name: "Main Branch",
+          user_id: 10,
+          username: "ana",
+          full_name: "Ana Santos",
+          work_date: "2026-12-14",
+          time_in: "2026-12-14 00:00:00",
+          time_out: "2026-12-14 09:00:00",
+          break_minutes: 60,
+          day_fraction: "1.00",
+          ot_hours: "0.00",
+          fold_share_override: null,
+          source: "worker",
+          notes: null,
+          edited_by: null,
+        },
+        {
+          id: 202,
+          shop_id: 1,
+          shop_name: "Main Branch",
+          user_id: 11,
+          username: "ben",
+          full_name: "Ben Cruz",
+          work_date: "2026-12-14",
+          time_in: "2026-12-14 00:00:00",
+          time_out: "2026-12-14 09:00:00",
+          break_minutes: 60,
+          day_fraction: "1.00",
+          ot_hours: "0.00",
+          fold_share_override: null,
+          source: "worker",
+          notes: null,
+          edited_by: null,
+        },
+        {
+          id: 203,
+          shop_id: 2,
+          shop_name: "West Branch",
+          user_id: 12,
+          username: "cara",
+          full_name: "Cara Lim",
+          work_date: "2026-12-14",
+          time_in: null,
+          time_out: null,
+          break_minutes: 0,
+          day_fraction: "1.00",
+          ot_hours: "0.00",
+          fold_share_override: null,
+          source: "manager",
+          notes: null,
+          edited_by: 5,
+        },
+      ],
+      // 4. Services with fold_count across both shops
+      [
+        { shop_id: 1, service_name: "Wash & Fold", fold_count: 10 },
+        { shop_id: 2, service_name: "Wash & Fold", fold_count: 5 },
+      ],
+      // 5. Open sales
+      [
+        { shop_id: 1, work_date: "2026-12-14", items: [{ type: "service", service_name: "Wash & Fold", qty: 2 }] },
+      ],
+      // 6. Closed sales
+      [
+        { shop_id: 2, work_date: "2026-12-14", items: [{ type: "service", service_name: "Wash & Fold", qty: 3 }] },
+      ],
+    ]);
+
+    const { listAttendance } = makeAttendanceHandlers({ sql });
+    const res = await invokeHandler(listAttendance, {
+      shopId: 1,
+      user: { id: 5, role: "manager", shops: [1, 2] },
+      query: { from: "2026-12-01", to: "2026-12-31", scope: "all" },
+    });
+
+    assert.equal(res.statusCode, 200);
+    assert.equal(res.body.scope, "all");
+    assert.equal(res.body.has_fold_services, true);
+    assert.deepEqual(res.body.shops, [
+      { id: 1, name: "Main Branch" },
+      { id: 2, name: "West Branch" },
+    ]);
+
+    // Shop 1: 20 folds / 2 on duty = 10 each; Shop 2: 15 folds / 1 on duty = 15
+    assert.deepEqual(res.body.daily_folds_by_shop["1:2026-12-14"], {
+      shop_id: 1,
+      work_date: "2026-12-14",
+      shop_day_folds: 20,
+      on_duty_count: 2,
+      auto_fold_share: 10,
+    });
+    assert.deepEqual(res.body.daily_folds_by_shop["2:2026-12-14"], {
+      shop_id: 2,
+      work_date: "2026-12-14",
+      shop_day_folds: 15,
+      on_duty_count: 1,
+      auto_fold_share: 15,
+    });
+    assert.deepEqual(res.body.daily_folds["2026-12-14"], {
+      work_date: "2026-12-14",
+      shop_day_folds: 35,
+      on_duty_count: 3,
+      auto_fold_share: null,
+    });
+
+    const mainLog = res.body.logs.find((l) => l.id === 201);
+    const westLog = res.body.logs.find((l) => l.id === 203);
+    assert.equal(mainLog.shop_name, "Main Branch");
+    assert.equal(mainLog.auto_fold_share, 10);
+    assert.equal(westLog.shop_name, "West Branch");
+    assert.equal(westLog.auto_fold_share, 15);
+  });
+
+  test("listAttendance with unauthorized shop_id returns 403 for manager", async () => {
+    const sql = createMockSql([
+      [{ id: 1, name: "Main Branch" }],
+    ]);
+    const { listAttendance } = makeAttendanceHandlers({ sql });
+    const res = await invokeHandler(listAttendance, {
+      shopId: 1,
+      user: { id: 5, role: "manager", shops: [1] },
+      query: { from: "2026-12-01", to: "2026-12-31", shop_id: "9" },
+    });
+    assert.equal(res.statusCode, 403);
+    assert.match(res.body.message, /do not have access/i);
+  });
+
+  test("createAttendance allows explicit authorized shop_id and writes audit for target shop", async () => {
+    const auditEvents = [];
+    const trackingAuditQuery = (req, event) => {
+      auditEvents.push(event);
+      return Promise.resolve({ __audit: true });
+    };
+
+    const sql = createMockSql([
+      // 1. Verify target shop active
+      [{ id: 2, name: "West Branch" }],
+      // 2. Worker lookup
+      [{ id: 10, username: "ana", full_name: "Ana Santos", role: "worker", is_active: true, manager_id: null }],
+      // 3. Duplicate check
+      [],
+      // 4. Insert returning
+      [
+        {
+          id: 301,
+          shop_id: 2,
+          user_id: 10,
+          work_date: "2026-12-15",
+          time_in: null,
+          time_out: null,
+          break_minutes: 0,
+          day_fraction: "1.00",
+          ot_hours: "0.00",
+          fold_share_override: null,
+          source: "manager",
+          notes: "Covered West",
+          edited_by: 5,
+        },
+      ],
+    ]);
+
+    const { createAttendance } = makeAttendanceHandlers({
+      sql,
+      auditQuery: trackingAuditQuery,
+    });
+
+    const res = await invokeHandler(createAttendance, {
+      shopId: 1,
+      user: { id: 5, role: "manager", shops: [1, 2] },
+      body: {
+        shop_id: 2,
+        user_id: 10,
+        work_date: "2026-12-15",
+        day_fraction: 1,
+        ot_hours: 0,
+        notes: "Covered West",
+      },
+    });
+
+    assert.equal(res.statusCode, 201);
+    assert.equal(res.body.attendance.shop_id, 2);
+    assert.equal(res.body.attendance.shop_name, "West Branch");
+    assert.equal(auditEvents.length, 1);
+    assert.equal(auditEvents[0].shop_id, 2);
+  });
+
+  test("createAttendance rejects unauthorized shop_id for manager with 403", async () => {
+    const { createAttendance } = makeAttendanceHandlers({
+      sql: createMockSql([]),
+    });
+    const res = await invokeHandler(createAttendance, {
+      shopId: 1,
+      user: { id: 5, role: "manager", shops: [1] },
+      body: {
+        shop_id: 9,
+        user_id: 10,
+        work_date: "2026-12-15",
+        day_fraction: 1,
+      },
+    });
+    assert.equal(res.statusCode, 403);
+  });
+
+  test("updateAttendance and deleteAttendance support explicit authorized shop_id", async () => {
+    const auditEvents = [];
+    const trackingAuditQuery = (_req, event) => {
+      auditEvents.push(event);
+      return Promise.resolve({ __audit: true });
+    };
+
+    const updateSql = createMockSql([
+      // 1. Target shop active
+      [{ id: 2, name: "West Branch" }],
+      // 2. Existing log in target shop
+      [
+        {
+          id: 301,
+          shop_id: 2,
+          user_id: 10,
+          work_date: "2026-12-15",
+          time_in: null,
+          time_out: null,
+          break_minutes: 0,
+          day_fraction: "1.00",
+          ot_hours: "0.00",
+          fold_share_override: null,
+          source: "manager",
+          notes: null,
+          edited_by: 5,
+          username: "ana",
+          full_name: "Ana Santos",
+          role: "worker",
+          is_active: true,
+          manager_id: null,
+        },
+      ],
+      // 3. Updated row
+      [
+        {
+          id: 301,
+          shop_id: 2,
+          user_id: 10,
+          work_date: "2026-12-15",
+          time_in: null,
+          time_out: null,
+          break_minutes: 0,
+          day_fraction: "0.50",
+          ot_hours: "1.00",
+          fold_share_override: null,
+          source: "manager",
+          notes: "Half day",
+          edited_by: 5,
+        },
+      ],
+    ]);
+
+    const { updateAttendance, deleteAttendance } = makeAttendanceHandlers({
+      sql: updateSql,
+      auditQuery: trackingAuditQuery,
+    });
+
+    const updateRes = await invokeHandler(updateAttendance, {
+      shopId: 1,
+      params: { id: "301" },
+      user: { id: 5, role: "manager", shops: [1, 2] },
+      body: { shop_id: 2, day_fraction: 0.5, ot_hours: 1, notes: "Half day" },
+    });
+    assert.equal(updateRes.statusCode, 200);
+    assert.equal(updateRes.body.attendance.shop_id, 2);
+    assert.equal(updateRes.body.attendance.shop_name, "West Branch");
+    assert.equal(auditEvents[0].shop_id, 2);
+
+    const deleteSql = createMockSql([
+      // 1. Target shop active
+      [{ id: 2, name: "West Branch" }],
+      // 2. Existing log
+      [
+        {
+          id: 301,
+          shop_id: 2,
+          user_id: 10,
+          work_date: "2026-12-15",
+          username: "ana",
+          full_name: "Ana Santos",
+          role: "worker",
+          manager_id: null,
+        },
+      ],
+      // 3. Deleted row
+      [
+        {
+          id: 301,
+          shop_id: 2,
+          user_id: 10,
+          work_date: "2026-12-15",
+          time_in: null,
+          time_out: null,
+          break_minutes: 0,
+          day_fraction: "0.50",
+          ot_hours: "1.00",
+          fold_share_override: null,
+          source: "manager",
+          notes: "Half day",
+          edited_by: 5,
+        },
+      ],
+    ]);
+
+    const { deleteAttendance: deleteHandler } = makeAttendanceHandlers({
+      sql: deleteSql,
+      auditQuery: trackingAuditQuery,
+    });
+
+    const deleteRes = await invokeHandler(deleteHandler, {
+      shopId: 1,
+      params: { id: "301" },
+      query: { shop_id: "2" },
+      user: { id: 5, role: "manager", shops: [1, 2] },
+      body: { reason: "Moved shift" },
+    });
+    assert.equal(deleteRes.statusCode, 200);
+    assert.equal(deleteRes.body.deleted, true);
+    assert.equal(auditEvents[1].shop_id, 2);
+
+    // Unauthorized shop_id rejected on update/delete
+    const badUpdateRes = await invokeHandler(updateAttendance, {
+      shopId: 1,
+      params: { id: "301" },
+      user: { id: 5, role: "manager", shops: [1] },
+      body: { shop_id: 9, day_fraction: 0.5 },
+    });
+    assert.equal(badUpdateRes.statusCode, 403);
+
+    const badDeleteRes = await invokeHandler(deleteAttendance, {
+      shopId: 1,
+      params: { id: "301" },
+      query: { shop_id: "9" },
+      user: { id: 5, role: "manager", shops: [1] },
+      body: {},
+    });
+    assert.equal(badDeleteRes.statusCode, 403);
+  });
+
+  test("updateAttendance rejects shop_id-only body as empty update", async () => {
+    const { updateAttendance } = makeAttendanceHandlers({
+      sql: createMockSql([]),
+    });
+    const res = await invokeHandler(updateAttendance, {
+      shopId: 1,
+      params: { id: "301" },
+      user: { id: 5, role: "manager", shops: [1, 2] },
+      body: { shop_id: 2 },
+    });
+    assert.equal(res.statusCode, 400);
+    assert.match(res.body.message, /No valid attendance fields/i);
+  });
+});

@@ -5,6 +5,8 @@ import { renderWithQuery } from "./utils/renderWithQuery.jsx";
 import { clearSession } from "../utils/session";
 import {
   fromManilaDateTimeLocal,
+  manilaMonthString,
+  monthDateRange,
   suggestShiftMetrics,
   toManilaDateTimeLocal,
 } from "../hooks/useAttendance";
@@ -173,7 +175,10 @@ describe("Attendance (manager+ workspace)", () => {
       await screen.findByText(/No services have a fold count configured yet/i)
     ).toBeInTheDocument();
 
-    const table = screen.getByRole("table");
+    // Switch from default Calendar view to List view
+    fireEvent.click(screen.getByRole("button", { name: "List" }));
+
+    const table = await screen.findByRole("table");
     expect(within(table).getByText("Ana Santos")).toBeInTheDocument();
     expect(within(table).getByText("Ben Cruz")).toBeInTheDocument();
     expect(within(table).getByText("12.5 folds")).toBeInTheDocument();
@@ -263,6 +268,270 @@ describe("Attendance (manager+ workspace)", () => {
 
     await waitFor(() => expect(deletePayloads).toHaveLength(1));
     expect(deletePayloads[0]).toEqual({ reason: "Duplicate entry" });
+  });
+
+  it("renders Collective, Per Shop, and Per Employee calendar views with cross-shop create, edit, and delete", async () => {
+    const month = manilaMonthString();
+    const range = monthDateRange(month);
+    const day14 = `${month}-14`;
+    const day15 = `${month}-15`;
+
+    const postPayloads = [];
+    const putPayloads = [];
+    const deleteUrls = [];
+
+    const shops = [
+      { id: 1, name: "Main Branch" },
+      { id: 2, name: "West Branch" },
+    ];
+    const workers = [
+      { user_id: 10, username: "ana", full_name: "Ana Santos", role: "worker", is_active: true },
+      { user_id: 11, username: "ben", full_name: "Ben Cruz", role: "worker", is_active: true },
+    ];
+    const logs = [
+      {
+        id: 201,
+        shop_id: 1,
+        shop_name: "Main Branch",
+        user_id: 10,
+        username: "ana",
+        full_name: "Ana Santos",
+        work_date: day14,
+        time_in: `${day14}T00:00:00.000Z`,
+        time_out: `${day14}T09:00:00.000Z`,
+        break_minutes: 60,
+        day_fraction: 1,
+        ot_hours: 0,
+        fold_share_override: null,
+        source: "worker",
+        notes: "Morning shift",
+        shop_day_folds: 20,
+        on_duty_count: 1,
+        auto_fold_share: 20,
+        effective_fold_share: 20,
+      },
+      {
+        id: 202,
+        shop_id: 2,
+        shop_name: "West Branch",
+        user_id: 10,
+        username: "ana",
+        full_name: "Ana Santos",
+        work_date: day15,
+        time_in: `${day15}T00:00:00.000Z`,
+        time_out: `${day15}T04:00:00.000Z`,
+        break_minutes: 0,
+        day_fraction: 0.5,
+        ot_hours: 1,
+        fold_share_override: null,
+        source: "manager",
+        notes: "Cover West",
+        shop_day_folds: 10,
+        on_duty_count: 1,
+        auto_fold_share: 10,
+        effective_fold_share: 10,
+      },
+      {
+        id: 203,
+        shop_id: 2,
+        shop_name: "West Branch",
+        user_id: 11,
+        username: "ben",
+        full_name: "Ben Cruz",
+        work_date: day14,
+        time_in: null,
+        time_out: null,
+        break_minutes: 0,
+        day_fraction: 1,
+        ot_hours: 0,
+        fold_share_override: null,
+        source: "manager",
+        notes: null,
+        shop_day_folds: 15,
+        on_duty_count: 1,
+        auto_fold_share: 15,
+        effective_fold_share: 15,
+      },
+    ];
+
+    const fetchMock = vi.fn((url, options = {}) => {
+      const u = String(url);
+      const method = (options.method || "GET").toUpperCase();
+
+      if (method === "POST" && u.endsWith("/attendance")) {
+        const body = JSON.parse(options.body);
+        postPayloads.push(body);
+        return Promise.resolve(
+          jsonResponse(201, { attendance: { id: 299, ...body } })
+        );
+      }
+      if (method === "PUT" && u.includes("/attendance/202")) {
+        const body = JSON.parse(options.body);
+        putPayloads.push(body);
+        return Promise.resolve(
+          jsonResponse(200, { attendance: { ...logs[1], ...body } })
+        );
+      }
+      if (method === "DELETE" && u.includes("/attendance/202")) {
+        deleteUrls.push(u);
+        return Promise.resolve(jsonResponse(200, { deleted: true, id: 202 }));
+      }
+
+      return Promise.resolve(
+        jsonResponse(200, {
+          from: range.from,
+          to: range.to,
+          scope: "all",
+          shops,
+          has_fold_services: true,
+          workers,
+          daily_folds: {
+            [day14]: {
+              work_date: day14,
+              shop_day_folds: 35,
+              on_duty_count: 2,
+              auto_fold_share: null,
+            },
+          },
+          daily_folds_by_shop: {
+            [`1:${day14}`]: {
+              shop_id: 1,
+              work_date: day14,
+              shop_day_folds: 20,
+              on_duty_count: 1,
+              auto_fold_share: 20,
+            },
+            [`2:${day14}`]: {
+              shop_id: 2,
+              work_date: day14,
+              shop_day_folds: 15,
+              on_duty_count: 1,
+              auto_fold_share: 15,
+            },
+            [`2:${day15}`]: {
+              shop_id: 2,
+              work_date: day15,
+              shop_day_folds: 10,
+              on_duty_count: 1,
+              auto_fold_share: 10,
+            },
+          },
+          logs,
+        })
+      );
+    });
+    vi.stubGlobal("fetch", fetchMock);
+
+    renderWithQuery(<Attendance />);
+
+    // Default Collective calendar renders both shops' legend and chips
+    const grid = await screen.findByTestId("attendance-calendar-grid");
+    const legend = screen.getByLabelText("Shop color legend");
+    expect(within(legend).getByText("Main Branch")).toBeInTheDocument();
+    expect(within(legend).getByText("West Branch")).toBeInTheDocument();
+
+    expect(
+      within(grid).getByRole("button", {
+        name: `Edit attendance for Ana Santos at Main Branch on ${day14}`,
+      })
+    ).toBeInTheDocument();
+    expect(
+      within(grid).getByRole("button", {
+        name: `Edit attendance for Ben Cruz at West Branch on ${day14}`,
+      })
+    ).toBeInTheDocument();
+
+    // Switch to Per Shop (active shop is 1 -> Main Branch)
+    fireEvent.click(screen.getByRole("tab", { name: "Per Shop" }));
+    expect(
+      within(grid).getByRole("button", {
+        name: `Edit attendance for Ana Santos at Main Branch on ${day14}`,
+      })
+    ).toBeInTheDocument();
+    expect(
+      within(grid).queryByRole("button", {
+        name: `Edit attendance for Ben Cruz at West Branch on ${day14}`,
+      })
+    ).toBeNull();
+
+    // Switch to Per Employee (defaults to Ana Santos -> shows both shops!)
+    fireEvent.click(screen.getByRole("tab", { name: "Per Employee" }));
+    expect(
+      within(grid).getByRole("button", {
+        name: `Edit attendance for Ana Santos at Main Branch on ${day14}`,
+      })
+    ).toBeInTheDocument();
+    const westAnaChip = within(grid).getByRole("button", {
+      name: `Edit attendance for Ana Santos at West Branch on ${day15}`,
+    });
+    expect(westAnaChip).toBeInTheDocument();
+    expect(
+      within(grid).queryByRole("button", {
+        name: `Edit attendance for Ben Cruz at West Branch on ${day14}`,
+      })
+    ).toBeNull();
+
+    // Click West Branch chip -> Edit Attendance sends shop_id: 2
+    fireEvent.click(westAnaChip);
+    const editDialog = screen.getByRole("dialog", {
+      name: "Edit Attendance · Ana Santos",
+    });
+    expect(within(editDialog).getByLabelText("Shop")).toBeDisabled();
+    expect(within(editDialog).getByLabelText("Shop")).toHaveValue("2");
+    const dayFractionInput = within(editDialog).getByLabelText("Day Fraction");
+    const otInput = within(editDialog).getByLabelText("OT Hours");
+    expect(dayFractionInput).toHaveAttribute("step", "0.01");
+    expect(otInput).toHaveAttribute("step", "0.01");
+    fireEvent.change(otInput, { target: { value: "1.95" } });
+    expect(otInput.checkValidity()).toBe(true);
+    fireEvent.change(otInput, {
+      target: { value: "2" },
+    });
+    fireEvent.click(
+      within(editDialog).getByRole("button", { name: "Save Changes" })
+    );
+
+    await waitFor(() => expect(putPayloads).toHaveLength(1));
+    expect(putPayloads[0]).toMatchObject({ shop_id: 2, ot_hours: 2 });
+
+    // Click "+" on day 14 -> Log Attendance prefilled with date & allows choosing West Branch
+    fireEvent.click(
+      within(grid).getByRole("button", {
+        name: `Log attendance on ${day14}`,
+      })
+    );
+    const createDialog = screen.getByRole("dialog", { name: "Log Attendance" });
+    expect(within(createDialog).getByLabelText("Work Date")).toHaveValue(day14);
+    expect(within(createDialog).getByLabelText("Worker")).toHaveValue("10");
+    fireEvent.change(within(createDialog).getByLabelText("Shop"), {
+      target: { value: "2" },
+    });
+    fireEvent.click(
+      within(createDialog).getByRole("button", { name: "Save Attendance" })
+    );
+
+    await waitFor(() => expect(postPayloads).toHaveLength(1));
+    expect(postPayloads[0]).toMatchObject({
+      shop_id: 2,
+      user_id: 10,
+      work_date: day14,
+    });
+
+    // Click West Branch chip -> click Delete button in Edit footer -> sends shop_id=2
+    fireEvent.click(westAnaChip);
+    const editDialog2 = screen.getByRole("dialog", {
+      name: "Edit Attendance · Ana Santos",
+    });
+    fireEvent.click(within(editDialog2).getByRole("button", { name: "Delete" }));
+    const deleteDialog = screen.getByRole("dialog", {
+      name: "Delete Attendance Log",
+    });
+    fireEvent.click(
+      within(deleteDialog).getByRole("button", { name: "Confirm Delete" })
+    );
+
+    await waitFor(() => expect(deleteUrls).toHaveLength(1));
+    expect(deleteUrls[0]).toContain("/attendance/202?shop_id=2");
   });
 });
 
