@@ -132,7 +132,7 @@ describe("buildSaleItems", () => {
     expect(buildSaleItems([{ type: "mystery", name: "?" }])).toEqual([]);
   });
 
-  it("carries fold_count when defined on the cart service item", () => {
+  it("carries fold_count only when positive so zero doesn't block catalog backfill", () => {
     expect(
       buildSaleItems([
         cartFullService({ fold_count: 2, freebies: [] }),
@@ -140,7 +140,7 @@ describe("buildSaleItems", () => {
       ])
     ).toEqual([
       { type: "service", service_name: "Full Service", qty: 1, price: 170, fold_count: 2 },
-      { type: "service", service_name: "Wash", qty: 1, price: 170, fold_count: 0 },
+      { type: "service", service_name: "Wash", qty: 1, price: 170 },
     ]);
   });
 

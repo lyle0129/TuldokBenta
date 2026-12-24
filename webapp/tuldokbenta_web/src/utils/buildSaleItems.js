@@ -77,8 +77,8 @@ export const buildSaleItems = (cart) =>
           service_name: i.name,
           qty: i.quantity,
           price: i.price,
-          ...(i.fold_count !== undefined
-            ? { fold_count: Number(i.fold_count) || 0 }
+          ...(Number(i.fold_count) > 0
+            ? { fold_count: Number(i.fold_count) }
             : {}),
         },
         ...freebieLinesFor(clampFreebieChoices(i.freebies || [], i.quantity)),

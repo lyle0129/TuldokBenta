@@ -256,8 +256,11 @@ export function computeSaleFolds(saleRows = [], serviceFoldMap = new Map()) {
 
     for (const line of items) {
       if (!line || line.type !== "service") continue;
+      const snapshotFolds = Number(line.fold_count);
       const rawPerUnit =
-        line.fold_count ?? serviceFoldMap.get(line.service_name) ?? 0;
+        Number.isFinite(snapshotFolds) && snapshotFolds > 0
+          ? snapshotFolds
+          : (serviceFoldMap.get(line.service_name) ?? 0);
       const perUnit = Number(rawPerUnit);
       if (!Number.isFinite(perUnit) || perUnit <= 0) continue;
       const qty = Number(line.qty) || 1;

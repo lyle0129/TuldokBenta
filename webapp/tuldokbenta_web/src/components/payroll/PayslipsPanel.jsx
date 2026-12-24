@@ -740,7 +740,7 @@ const PayslipsPanel = () => {
                   ) : (
                     <div className="overflow-x-auto border border-gray-200 dark:border-gray-700 rounded-lg">
                       <table className="min-w-full text-xs sm:text-sm divide-y divide-gray-200 dark:divide-gray-700">
-                        <thead className="bg-gray-50 dark:bg-gray-800 text-gray-600 dark:text-gray-300">
+                        <thead className="bg-gray-100 dark:bg-gray-800 text-gray-700 dark:text-gray-200">
                           <tr>
                             <th className="px-3 py-2 text-left font-medium">
                               Date
@@ -768,12 +768,13 @@ const PayslipsPanel = () => {
                             </th>
                           </tr>
                         </thead>
-                        <tbody className="divide-y divide-gray-200 dark:divide-gray-700">
+                        <tbody className="bg-white dark:bg-gray-900/60 text-gray-800 dark:text-gray-100 divide-y divide-gray-200 dark:divide-gray-700">
                           {preview.daily_breakdown.map((row) => (
                             <tr
                               key={`${row.work_date}-${row.attendance_id ?? ""}`}
+                              className="hover:bg-gray-50 dark:hover:bg-gray-800/70 transition-colors"
                             >
-                              <td className="px-3 py-2 font-mono whitespace-nowrap">
+                              <td className="px-3 py-2 font-mono text-gray-900 dark:text-gray-100 whitespace-nowrap">
                                 {row.work_date}
                               </td>
                               <td className="px-3 py-2 text-right">
@@ -784,7 +785,7 @@ const PayslipsPanel = () => {
                               </td>
                               <td className="px-3 py-2 text-right whitespace-nowrap">
                                 {row.shop_day_folds} / {row.on_duty_count} →{" "}
-                                <span className="font-semibold">
+                                <span className="font-semibold text-gray-900 dark:text-white">
                                   {row.effective_fold_share}
                                 </span>
                               </td>
@@ -797,12 +798,38 @@ const PayslipsPanel = () => {
                               <td className="px-3 py-2 text-right whitespace-nowrap">
                                 {formatCurrency(row.fold_commission)}
                               </td>
-                              <td className="px-3 py-2 text-right font-semibold whitespace-nowrap">
+                              <td className="px-3 py-2 text-right font-semibold text-gray-900 dark:text-white whitespace-nowrap">
                                 {formatCurrency(row.day_total)}
                               </td>
                             </tr>
                           ))}
                         </tbody>
+                        <tfoot className="bg-gray-50 dark:bg-gray-800/90 text-gray-900 dark:text-white font-semibold border-t border-gray-200 dark:border-gray-700">
+                          <tr>
+                            <td className="px-3 py-2 text-left">Total</td>
+                            <td className="px-3 py-2 text-right">
+                              {preview.total_days}
+                            </td>
+                            <td className="px-3 py-2 text-right">
+                              {preview.total_ot_hours}
+                            </td>
+                            <td className="px-3 py-2 text-right whitespace-nowrap">
+                              {preview.total_folds} folds
+                            </td>
+                            <td className="px-3 py-2 text-right whitespace-nowrap">
+                              {formatCurrency(preview.basic_pay)}
+                            </td>
+                            <td className="px-3 py-2 text-right whitespace-nowrap">
+                              {formatCurrency(preview.ot_pay)}
+                            </td>
+                            <td className="px-3 py-2 text-right whitespace-nowrap">
+                              {formatCurrency(preview.fold_commission)}
+                            </td>
+                            <td className="px-3 py-2 text-right whitespace-nowrap">
+                              {formatCurrency(preview.gross_pay)}
+                            </td>
+                          </tr>
+                        </tfoot>
                       </table>
                     </div>
                   )}

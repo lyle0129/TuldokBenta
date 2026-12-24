@@ -377,6 +377,15 @@ describe("Payroll workspace (PayslipsPanel & AdjustmentsPanel)", () => {
       )
     ).toBeInTheDocument();
 
+    // Daily Breakdown table has readable dark-mode text color and totals footer row
+    const breakdownTable = within(createDialog).getByRole("table");
+    const tbody = breakdownTable.querySelector("tbody");
+    const tfoot = breakdownTable.querySelector("tfoot");
+    expect(tbody).toHaveClass("dark:text-gray-100");
+    expect(tfoot).not.toBeNull();
+    expect(within(tfoot).getByText("Total")).toBeInTheDocument();
+    expect(within(tfoot).getByText("10 folds")).toBeInTheDocument();
+
     // Overlap warning banner shown & Create Draft stays disabled until checkbox checked
     expect(
       within(createDialog).getByText(/Overlapping finalized\/paid payslip period/)

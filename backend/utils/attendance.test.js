@@ -175,14 +175,16 @@ describe("computeSaleFolds & computeDailyFoldSplit", () => {
           work_date: "2026-12-14",
           items: JSON.stringify([
             { type: "service", service_name: "Full Service", qty: 2 },
+            // Stale 0 snapshot should fall back to serviceFoldMap (Full Service = 1)
+            { type: "service", service_name: "Full Service", qty: 3, fold_count: 0 },
           ]),
         },
       ],
       serviceFoldMap
     );
 
-    // (3*2) + (4*1) + (2*1) = 12
-    assert.equal(foldsByDate.get("2026-12-14"), 12);
+    // (3*2) + (4*1) + (2*1) + (3*1) = 15
+    assert.equal(foldsByDate.get("2026-12-14"), 15);
   });
 
   test("splits folds equally across on-duty workers and respects fold_share_override", () => {

@@ -76,7 +76,7 @@ const PayslipDocument = ({ payslip, adjustments = [] }) => {
           <span className="text-xs text-gray-500 dark:text-gray-400 print:text-gray-600 block">
             Daily Rate Snapshot
           </span>
-          <span className="font-semibold">
+          <span className="font-semibold text-gray-900 dark:text-gray-100 print:text-black">
             {formatCurrency(payslip.daily_rate_snapshot)} / day
           </span>
         </div>
@@ -84,7 +84,7 @@ const PayslipDocument = ({ payslip, adjustments = [] }) => {
           <span className="text-xs text-gray-500 dark:text-gray-400 print:text-gray-600 block">
             OT Hourly Rate Snapshot
           </span>
-          <span className="font-semibold">
+          <span className="font-semibold text-gray-900 dark:text-gray-100 print:text-black">
             {formatCurrency(payslip.ot_hourly_rate_snapshot)} / hr
           </span>
         </div>
@@ -92,7 +92,7 @@ const PayslipDocument = ({ payslip, adjustments = [] }) => {
           <span className="text-xs text-gray-500 dark:text-gray-400 print:text-gray-600 block">
             Fold Rate Snapshot
           </span>
-          <span className="font-semibold">
+          <span className="font-semibold text-gray-900 dark:text-gray-100 print:text-black">
             {formatCurrency(payslip.fold_rate_snapshot)} / fold
           </span>
         </div>
@@ -104,7 +104,7 @@ const PayslipDocument = ({ payslip, adjustments = [] }) => {
           <div className="text-xs text-gray-500 dark:text-gray-400 print:text-gray-600">
             Basic ({payslip.total_days}d)
           </div>
-          <div className="font-semibold text-base">
+          <div className="font-semibold text-base text-gray-900 dark:text-gray-100 print:text-black">
             {formatCurrency(payslip.basic_pay)}
           </div>
         </div>
@@ -112,7 +112,7 @@ const PayslipDocument = ({ payslip, adjustments = [] }) => {
           <div className="text-xs text-gray-500 dark:text-gray-400 print:text-gray-600">
             OT ({payslip.total_ot_hours}h)
           </div>
-          <div className="font-semibold text-base">
+          <div className="font-semibold text-base text-gray-900 dark:text-gray-100 print:text-black">
             {formatCurrency(payslip.ot_pay)}
           </div>
         </div>
@@ -120,7 +120,7 @@ const PayslipDocument = ({ payslip, adjustments = [] }) => {
           <div className="text-xs text-gray-500 dark:text-gray-400 print:text-gray-600">
             Fold Comm. ({payslip.total_folds})
           </div>
-          <div className="font-semibold text-base">
+          <div className="font-semibold text-base text-gray-900 dark:text-gray-100 print:text-black">
             {formatCurrency(payslip.fold_commission)}
           </div>
         </div>
@@ -128,7 +128,7 @@ const PayslipDocument = ({ payslip, adjustments = [] }) => {
           <div className="text-xs text-gray-500 dark:text-gray-400 print:text-gray-600">
             Gross Pay
           </div>
-          <div className="font-semibold text-base">
+          <div className="font-semibold text-base text-gray-900 dark:text-gray-100 print:text-black">
             {formatCurrency(payslip.gross_pay)}
           </div>
         </div>
@@ -170,7 +170,7 @@ const PayslipDocument = ({ payslip, adjustments = [] }) => {
         ) : (
           <div className="overflow-x-auto border border-gray-200 dark:border-gray-700 print:border-gray-300 rounded-lg">
             <table className="min-w-full text-xs sm:text-sm divide-y divide-gray-200 dark:divide-gray-700 print:divide-gray-300">
-              <thead className="bg-gray-50 dark:bg-gray-800 print:bg-gray-100 text-gray-600 dark:text-gray-300 print:text-black">
+              <thead className="bg-gray-100 dark:bg-gray-800 print:bg-gray-100 text-gray-700 dark:text-gray-200 print:text-black">
                 <tr>
                   <th className="px-3 py-2 text-left font-medium">Date</th>
                   <th className="px-3 py-2 text-right font-medium">Days</th>
@@ -184,17 +184,20 @@ const PayslipDocument = ({ payslip, adjustments = [] }) => {
                   <th className="px-3 py-2 text-right font-medium">Day Total</th>
                 </tr>
               </thead>
-              <tbody className="divide-y divide-gray-200 dark:divide-gray-700 print:divide-gray-300">
+              <tbody className="bg-white dark:bg-gray-900/60 print:bg-white text-gray-800 dark:text-gray-100 print:text-black divide-y divide-gray-200 dark:divide-gray-700 print:divide-gray-300">
                 {breakdown.map((row) => (
-                  <tr key={`${row.work_date}-${row.attendance_id ?? ""}`}>
-                    <td className="px-3 py-2 font-mono whitespace-nowrap">
+                  <tr
+                    key={`${row.work_date}-${row.attendance_id ?? ""}`}
+                    className="hover:bg-gray-50 dark:hover:bg-gray-800/70 print:hover:bg-transparent transition-colors"
+                  >
+                    <td className="px-3 py-2 font-mono text-gray-900 dark:text-gray-100 print:text-black whitespace-nowrap">
                       {row.work_date}
                     </td>
                     <td className="px-3 py-2 text-right">{row.day_fraction}</td>
                     <td className="px-3 py-2 text-right">{row.ot_hours}</td>
                     <td className="px-3 py-2 text-right whitespace-nowrap">
                       {row.shop_day_folds} / {row.on_duty_count} →{" "}
-                      <span className="font-semibold">
+                      <span className="font-semibold text-gray-900 dark:text-white print:text-black">
                         {row.effective_fold_share}
                       </span>
                       {row.fold_share_override !== null &&
@@ -213,7 +216,7 @@ const PayslipDocument = ({ payslip, adjustments = [] }) => {
                     <td className="px-3 py-2 text-right whitespace-nowrap">
                       {formatCurrency(row.fold_commission)}
                     </td>
-                    <td className="px-3 py-2 text-right font-semibold whitespace-nowrap">
+                    <td className="px-3 py-2 text-right font-semibold text-gray-900 dark:text-white print:text-black whitespace-nowrap">
                       {formatCurrency(row.day_total)}
                     </td>
                   </tr>

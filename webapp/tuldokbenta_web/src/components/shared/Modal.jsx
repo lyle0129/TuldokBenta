@@ -118,7 +118,7 @@ const Modal = ({
           </div>
         )}
 
-        <div className="flex-1 overflow-y-auto px-5 sm:px-6 py-4">{children}</div>
+        <div className="flex-1 overflow-y-auto px-5 sm:px-6 py-4 text-gray-900 dark:text-gray-100">{children}</div>
 
         {footer && (
           <div className="border-t border-gray-200 dark:border-gray-700 px-5 sm:px-6 py-4 pb-[calc(1rem+env(safe-area-inset-bottom))] sm:pb-4">
