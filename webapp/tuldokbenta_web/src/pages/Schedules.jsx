@@ -1,6 +1,7 @@
 // pages/Schedules.jsx
 import { useMemo, useState } from "react";
-import { CalendarDays, ChevronLeft, ChevronRight, Save, Trash2, Wand2 } from "lucide-react";
+import { CalendarDays, ChevronLeft, ChevronRight, Save, Table, Trash2, Wand2 } from "lucide-react";
+import ScheduleCalendar from "../components/schedules/ScheduleCalendar";
 import Modal from "../components/shared/Modal";
 import { useFeedback } from "../context/FeedbackContext";
 import {
@@ -75,6 +76,10 @@ const Schedules = () => {
     saveSchedules,
   } = useSchedules(month);
 
+  // View mode controls
+  const [viewMode, setViewMode] = useState("calendar"); // "calendar" | "grid"
+  const [calendarWorkerId, setCalendarWorkerId] = useState("");
+
   // Staged edits keyed by month -> cellKey -> entry payload
   const [draftsByMonth, setDraftsByMonth] = useState({});
   const [selectedQuickWorkerId, setSelectedQuickWorkerId] = useState("");
@@ -136,10 +141,47 @@ const Schedules = () => {
     });
   };
 
-  const openCellEditor = (worker, day) => {
+  const openCellEditor = (worker, day, { allowWorkerPick = false } = {}) => {
     const { row } = getEffectiveCell(worker.user_id, day.date);
     setEditorError(null);
-    setEditingCell({ worker, day });
+    setEditingCell({ worker, day, allowWorkerPick });
+    setEditorForm({
+      shift_label: row?.shift_label ?? "Full Day",
+      start_time: normalizeTimeInput(row?.start_time),
+      end_time: normalizeTimeInput(row?.end_time),
+      notes: row?.notes ?? "",
+    });
+  };
+
+  const handleAddForDate = (day) => {
+    if (workers.length === 0) return;
+    if (calendarWorkerId) {
+      const target = workers.find(
+        (w) => String(w.user_id) === String(calendarWorkerId)
+      );
+      if (target) {
+        openCellEditor(target, day, { allowWorkerPick: false });
+        return;
+      }
+    }
+    const firstUnassigned = workers.find(
+      (w) => !getEffectiveCell(w.user_id, day.date).row
+    );
+    const fallback =
+      workers.find((w) => String(w.user_id) === String(resolvedQuickWorkerId)) ??
+      workers[0];
+    openCellEditor(firstUnassigned ?? fallback, day, { allowWorkerPick: true });
+  };
+
+  const handleEditorWorkerChange = (nextUserId) => {
+    if (!editingCell) return;
+    const nextWorker = workers.find(
+      (w) => String(w.user_id) === String(nextUserId)
+    );
+    if (!nextWorker) return;
+    const { row } = getEffectiveCell(nextWorker.user_id, editingCell.day.date);
+    setEditorError(null);
+    setEditingCell((prev) => (prev ? { ...prev, worker: nextWorker } : prev));
     setEditorForm({
       shift_label: row?.shift_label ?? "Full Day",
       start_time: normalizeTimeInput(row?.start_time),
@@ -296,6 +338,41 @@ const Schedules = () => {
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
+          <div
+            role="tablist"
+            aria-label="Schedule view mode"
+            className="inline-flex rounded-md border border-gray-300 dark:border-gray-600 bg-gray-100 dark:bg-gray-900 p-0.5"
+          >
+            <button
+              type="button"
+              role="tab"
+              aria-selected={viewMode === "calendar"}
+              onClick={() => setViewMode("calendar")}
+              className={`min-h-10 px-3 rounded text-sm font-medium flex items-center gap-1.5 transition-colors ${
+                viewMode === "calendar"
+                  ? "bg-white dark:bg-gray-800 text-blue-700 dark:text-blue-300 shadow-sm"
+                  : "text-gray-600 dark:text-gray-300 hover:text-gray-900 dark:hover:text-white"
+              }`}
+            >
+              <CalendarDays size={15} aria-hidden="true" />
+              Calendar
+            </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={viewMode === "grid"}
+              onClick={() => setViewMode("grid")}
+              className={`min-h-10 px-3 rounded text-sm font-medium flex items-center gap-1.5 transition-colors ${
+                viewMode === "grid"
+                  ? "bg-white dark:bg-gray-800 text-blue-700 dark:text-blue-300 shadow-sm"
+                  : "text-gray-600 dark:text-gray-300 hover:text-gray-900 dark:hover:text-white"
+              }`}
+            >
+              <Table size={15} aria-hidden="true" />
+              Grid
+            </button>
+          </div>
+
           <button
             type="button"
             onClick={() => handleMonthChange(shiftMonth(month, -1))}
@@ -410,8 +487,25 @@ const Schedules = () => {
         </div>
       )}
 
-      {/* Monthly Roster Grid */}
-      <div className="bg-white dark:bg-gray-800 border border-gray-200 dark:border-gray-700 rounded-xl shadow-sm overflow-hidden">
+      {/* Monthly Calendar or Matrix Roster Grid */}
+      {viewMode === "calendar" ? (
+        <ScheduleCalendar
+          month={month}
+          today={today}
+          days={days}
+          workers={workers}
+          getEffectiveCell={getEffectiveCell}
+          selectedWorkerId={calendarWorkerId}
+          onSelectWorker={setCalendarWorkerId}
+          shiftBadgeClass={shiftBadgeClass}
+          shortLabel={shortLabel}
+          isLoading={isLoading}
+          isFetching={isFetching}
+          onEditCell={openCellEditor}
+          onAddForDate={handleAddForDate}
+        />
+      ) : (
+        <div className="bg-white dark:bg-gray-800 border border-gray-200 dark:border-gray-700 rounded-xl shadow-sm overflow-hidden">
         <div className="px-4 py-3 border-b border-gray-200 dark:border-gray-700 flex items-center justify-between">
           <h2 className="font-semibold text-gray-800 dark:text-gray-100">
             {formatMonthHeading(month)}
@@ -541,6 +635,7 @@ const Schedules = () => {
           </div>
         )}
       </div>
+      )}
 
       {/* Shift Cell Editor Modal */}
       <Modal
@@ -590,6 +685,26 @@ const Schedules = () => {
 
         {editorForm && (
           <div className="space-y-4">
+            {editingCell?.allowWorkerPick && workers.length > 1 && (
+              <div>
+                <label className={labelClass} htmlFor="schedule-editor-worker">
+                  Worker
+                </label>
+                <select
+                  id="schedule-editor-worker"
+                  value={String(editingCell.worker.user_id)}
+                  onChange={(e) => handleEditorWorkerChange(e.target.value)}
+                  className={inputClass}
+                >
+                  {workers.map((w) => (
+                    <option key={w.user_id} value={String(w.user_id)}>
+                      {w.full_name || w.username}
+                    </option>
+                  ))}
+                </select>
+              </div>
+            )}
+
             <div>
               <span className={labelClass}>Quick Presets</span>
               <div className="flex flex-wrap gap-2">

@@ -100,7 +100,8 @@ describe("Schedules (manager grid)", () => {
 
     renderWithQuery(<Schedules />);
 
-    // Switch to deterministic December 2026
+    // Switch to Grid view and deterministic December 2026
+    fireEvent.click(screen.getByRole("tab", { name: "Grid" }));
     const monthInput = screen.getByLabelText("Schedule month");
     fireEvent.change(monthInput, { target: { value: "2026-12" } });
 
@@ -177,6 +178,7 @@ describe("Schedules (manager grid)", () => {
     vi.stubGlobal("fetch", fetchMock);
 
     renderWithQuery(<Schedules />);
+    fireEvent.click(screen.getByRole("tab", { name: "Grid" }));
     fireEvent.change(screen.getByLabelText("Schedule month"), {
       target: { value: "2026-12" },
     });
@@ -196,6 +198,169 @@ describe("Schedules (manager grid)", () => {
     expect(
       screen.getByRole("button", { name: "Ana Santos on 2026-12-05: Unassigned" })
     ).toBeInTheDocument();
+  });
+});
+
+describe("Schedules (monthly calendar view)", () => {
+  const buildFetch = () => {
+    const bulkRequests = [];
+    const fetchMock = vi.fn((url, options) => {
+      const u = String(url);
+      if (u.includes("/schedules/bulk")) {
+        const body = JSON.parse(options.body);
+        bulkRequests.push(body);
+        return Promise.resolve(
+          jsonResponse(200, {
+            month: body.month,
+            upserted_count: body.entries.filter((e) => e.action !== "delete").length,
+            deleted_count: body.entries.filter((e) => e.action === "delete").length,
+            upserted: [],
+            deleted: [],
+          })
+        );
+      }
+      return Promise.resolve(
+        jsonResponse(200, {
+          month: "2026-12",
+          start_date: "2026-12-01",
+          end_date: "2026-12-31",
+          days_in_month: 31,
+          workers: [
+            { user_id: 10, username: "ana", full_name: "Ana Santos", role: "worker", is_active: true },
+            { user_id: 11, username: "ben", full_name: "Ben Cruz", role: "worker", is_active: true },
+          ],
+          schedules: [
+            {
+              id: 1,
+              shop_id: 1,
+              user_id: 10,
+              duty_date: "2026-12-01",
+              shift_label: "Opening",
+              start_time: "07:00:00",
+              end_time: "15:00:00",
+              notes: "Open till",
+            },
+          ],
+        })
+      );
+    });
+    vi.stubGlobal("fetch", fetchMock);
+    return { bulkRequests };
+  };
+
+  it("defaults to Calendar view, edits a shift chip, and preserves drafts across Calendar/Grid toggle", async () => {
+    buildFetch();
+    renderWithQuery(<Schedules />);
+    fireEvent.change(screen.getByLabelText("Schedule month"), {
+      target: { value: "2026-12" },
+    });
+
+    expect(screen.getByRole("tab", { name: "Calendar" })).toHaveAttribute(
+      "aria-selected",
+      "true"
+    );
+
+    const anaChip = await screen.findByRole("button", {
+      name: "Ana Santos on 2026-12-01: Opening",
+    });
+    expect(anaChip).toBeInTheDocument();
+    expect(screen.getByText(/Assigned Shifts:/)).toBeInTheDocument();
+
+    // Edit existing chip on calendar
+    fireEvent.click(anaChip);
+    const dialog = screen.getByRole("dialog", { name: "Ana Santos · 2026-12-01" });
+    fireEvent.click(within(dialog).getByRole("button", { name: "Closing" }));
+    fireEvent.click(within(dialog).getByRole("button", { name: "Apply Shift" }));
+
+    expect(screen.getByText("1 unsaved change")).toBeInTheDocument();
+    expect(
+      screen.getByRole("button", { name: "Ana Santos on 2026-12-01: Closing" })
+    ).toBeInTheDocument();
+
+    // Switch to Grid -> staged edit persists
+    fireEvent.click(screen.getByRole("tab", { name: "Grid" }));
+    expect(
+      screen.getByRole("button", { name: "Ana Santos on 2026-12-01: Closing" })
+    ).toBeInTheDocument();
+
+    // Switch back to Calendar -> still persists
+    fireEvent.click(screen.getByRole("tab", { name: "Calendar" }));
+    expect(
+      screen.getByRole("button", { name: "Ana Santos on 2026-12-01: Closing" })
+    ).toBeInTheDocument();
+  });
+
+  it("assigns a shift via + button with worker picker and supports single-worker filter", async () => {
+    buildFetch();
+    renderWithQuery(<Schedules />);
+    fireEvent.change(screen.getByLabelText("Schedule month"), {
+      target: { value: "2026-12" },
+    });
+
+    await screen.findByRole("button", {
+      name: "Ana Santos on 2026-12-01: Opening",
+    });
+
+    // Click + on 2026-12-02 in All Workers mode -> shows Worker picker
+    fireEvent.click(
+      screen.getByRole("button", { name: "Assign shift on 2026-12-02" })
+    );
+    const dialog = screen.getByRole("dialog", { name: /2026-12-02/ });
+    const workerSelect = within(dialog).getByLabelText("Worker");
+    fireEvent.change(workerSelect, { target: { value: "11" } });
+    fireEvent.click(within(dialog).getByRole("button", { name: "Half Day" }));
+    fireEvent.click(within(dialog).getByRole("button", { name: "Apply Shift" }));
+
+    expect(
+      screen.getByRole("button", { name: "Ben Cruz on 2026-12-02: Half Day" })
+    ).toBeInTheDocument();
+
+    // Filter calendar to Ana -> Ben's chip hides
+    fireEvent.change(screen.getByLabelText("Filter calendar by worker"), {
+      target: { value: "10" },
+    });
+    expect(
+      screen.queryByRole("button", { name: "Ben Cruz on 2026-12-02: Half Day" })
+    ).toBeNull();
+    expect(
+      screen.getByRole("button", { name: "Ana Santos on 2026-12-01: Opening" })
+    ).toBeInTheDocument();
+
+    // Clicking + in single-worker mode opens directly for Ana without Worker picker
+    fireEvent.click(
+      screen.getByRole("button", { name: "Assign shift on 2026-12-03" })
+    );
+    const anaDialog = screen.getByRole("dialog", { name: "Ana Santos · 2026-12-03" });
+    expect(within(anaDialog).queryByLabelText("Worker")).toBeNull();
+    fireEvent.click(within(anaDialog).getByRole("button", { name: "Apply Shift" }));
+    expect(
+      screen.getByRole("button", { name: "Ana Santos on 2026-12-03: Full Day" })
+    ).toBeInTheDocument();
+  });
+
+  it("reflects quick-fill weekdays immediately on Calendar and saves via bulk API", async () => {
+    const { bulkRequests } = buildFetch();
+    renderWithQuery(<Schedules />);
+    fireEvent.change(screen.getByLabelText("Schedule month"), {
+      target: { value: "2026-12" },
+    });
+
+    await screen.findByRole("button", {
+      name: "Ana Santos on 2026-12-01: Opening",
+    });
+
+    fireEvent.click(
+      screen.getByRole("button", { name: "Fill Weekdays Full Day" })
+    );
+
+    expect(screen.getByText("23 unsaved changes")).toBeInTheDocument();
+    expect(
+      screen.getByRole("button", { name: "Ana Santos on 2026-12-01: Full Day" })
+    ).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: "Save Schedule" }));
+    await waitFor(() => expect(bulkRequests).toHaveLength(1));
+    expect(bulkRequests[0].entries).toHaveLength(23);
   });
 });
 
