@@ -453,3 +453,134 @@ describe("schedulesController.getMySchedules", () => {
     assert.equal(res.statusCode, 400);
   });
 });
+
+describe("schedulesController multi-shop support", () => {
+  test("listSchedules scope=all returns accessible shops and multi-shop schedules with shop_name", async () => {
+    const sql = createMockSql([
+      // 1. resolveAccessibleShops
+      [
+        { id: 1, name: "Main Branch" },
+        { id: 2, name: "West Branch" },
+      ],
+      // 2. fetchWorkers
+      [
+        { user_id: 10, username: "ana", full_name: "Ana Santos", role: "worker", is_active: true, manager_id: null },
+      ],
+      // 3. duty_schedules across shops
+      [
+        { id: 1, shop_id: 1, shop_name: "Main Branch", user_id: 10, duty_date: "2026-12-01", shift_label: "Opening", start_time: "07:00:00", end_time: "15:00:00", notes: null },
+        { id: 2, shop_id: 2, shop_name: "West Branch", user_id: 10, duty_date: "2026-12-02", shift_label: "Closing", start_time: "13:00:00", end_time: "21:00:00", notes: null },
+      ],
+    ]);
+
+    const { listSchedules } = makeScheduleHandlers({ sql });
+    const res = await invokeHandler(listSchedules, {
+      shopId: 1,
+      user: { id: 5, role: "manager", shops: [1, 2] },
+      query: { month: "2026-12", scope: "all" },
+    });
+
+    assert.equal(res.statusCode, 200);
+    assert.equal(res.body.scope, "all");
+    assert.deepEqual(res.body.shops, [
+      { id: 1, name: "Main Branch" },
+      { id: 2, name: "West Branch" },
+    ]);
+    assert.equal(res.body.schedules.length, 2);
+    assert.equal(res.body.schedules[1].shop_name, "West Branch");
+  });
+
+  test("listSchedules rejects invalid scope with 400 and unauthorized shop_id with 403", async () => {
+    const { listSchedules: badScopeFn } = makeScheduleHandlers({ sql: createMockSql() });
+    const badRes = await invokeHandler(badScopeFn, {
+      shopId: 1,
+      user: { id: 5, role: "manager", shops: [1] },
+      query: { month: "2026-12", scope: "bogus" },
+    });
+    assert.equal(badRes.statusCode, 400);
+
+    const unauthSql = createMockSql([[{ id: 1, name: "Main Branch" }]]);
+    const { listSchedules: unauthFn } = makeScheduleHandlers({ sql: unauthSql });
+    const unauthRes = await invokeHandler(unauthFn, {
+      shopId: 1,
+      user: { id: 5, role: "manager", shops: [1] },
+      query: { month: "2026-12", shop_id: "9" },
+    });
+    assert.equal(unauthRes.statusCode, 403);
+  });
+
+  test("bulkUpsertSchedules supports authorized cross-shop move and denies unauthorized shop_id", async () => {
+    const auditEvents = [];
+    const sql = createMockSql([
+      // 1. resolveAccessibleShops
+      [
+        { id: 1, name: "Main Branch" },
+        { id: 2, name: "West Branch" },
+      ],
+      // 2. target workers
+      [
+        { id: 10, username: "ana", full_name: "Ana Santos", role: "worker", is_active: true, manager_id: null },
+      ],
+      // 3. upsert on shop 2
+      [
+        { id: 50, shop_id: 2, user_id: 10, duty_date: "2026-12-01", shift_label: "Opening", start_time: "07:00:00", end_time: "15:00:00", notes: null },
+      ],
+      // 4. delete on shop 1
+      [
+        { id: 1, shop_id: 1, user_id: 10, duty_date: "2026-12-01" },
+      ],
+      // 5-6. audit queries (one per shop)
+      [],
+      [],
+    ]);
+
+    const { bulkUpsertSchedules } = makeScheduleHandlers({
+      sql,
+      auditQuery: (_req, event) => {
+        auditEvents.push(event);
+        return Promise.resolve([]);
+      },
+    });
+
+    const res = await invokeHandler(bulkUpsertSchedules, {
+      shopId: 1,
+      user: { id: 5, role: "manager", shops: [1, 2] },
+      body: {
+        month: "2026-12",
+        entries: [
+          { shop_id: 1, user_id: 10, duty_date: "2026-12-01", action: "delete" },
+          { shop_id: 2, user_id: 10, duty_date: "2026-12-01", action: "upsert", shift_label: "Opening", start_time: "07:00", end_time: "15:00" },
+        ],
+      },
+    });
+
+    assert.equal(res.statusCode, 200);
+    assert.equal(res.body.upserted_count, 1);
+    assert.equal(res.body.deleted_count, 1);
+    assert.equal(res.body.upserted[0].shop_id, 2);
+    assert.equal(res.body.upserted[0].shop_name, "West Branch");
+    assert.equal(res.body.deleted[0].shop_id, 1);
+    assert.equal(auditEvents.length, 2);
+    assert.deepEqual(
+      auditEvents.map((e) => e.shop_id).sort(),
+      [1, 2]
+    );
+
+    const unauthSql = createMockSql([[{ id: 1, name: "Main Branch" }]]);
+    const { bulkUpsertSchedules: unauthBulk } = makeScheduleHandlers({
+      sql: unauthSql,
+      auditQuery: () => Promise.resolve([]),
+    });
+    const unauthRes = await invokeHandler(unauthBulk, {
+      shopId: 1,
+      user: { id: 5, role: "manager", shops: [1] },
+      body: {
+        month: "2026-12",
+        entries: [
+          { shop_id: 9, user_id: 10, duty_date: "2026-12-01", action: "upsert", shift_label: "Full Day" },
+        ],
+      },
+    });
+    assert.equal(unauthRes.statusCode, 403);
+  });
+});

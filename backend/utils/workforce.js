@@ -293,15 +293,24 @@ export function parseScheduleEntries(entries, monthInfo = null) {
       );
     }
 
+    let shopId = null;
+    if (entry.shop_id !== undefined && entry.shop_id !== null && entry.shop_id !== "") {
+      shopId = parsePositiveIntId(entry.shop_id);
+      if (!shopId) {
+        throw badRequest("Each schedule entry must have a valid shop_id");
+      }
+    }
+
     const action = entry.action === undefined ? "upsert" : entry.action;
     if (action !== "upsert" && action !== "delete") {
       throw badRequest("Schedule entry action must be 'upsert' or 'delete'");
     }
 
-    const cellKey = `${userId}:${entry.duty_date}`;
+    const cellKey = `${shopId ?? ""}:${userId}:${entry.duty_date}`;
 
     if (action === "delete") {
       byCell.set(cellKey, {
+        ...(shopId !== null ? { shop_id: shopId } : {}),
         user_id: userId,
         duty_date: entry.duty_date,
         action: "delete",
@@ -337,6 +346,7 @@ export function parseScheduleEntries(entries, monthInfo = null) {
     }
 
     byCell.set(cellKey, {
+      ...(shopId !== null ? { shop_id: shopId } : {}),
       user_id: userId,
       duty_date: entry.duty_date,
       action: "upsert",
