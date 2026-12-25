@@ -94,15 +94,19 @@ const FreebieEditor = ({
                   <option value="">-- Select --</option>
                   {options.map((inv) => {
                     const outOfStock = isItemOutOfStock(inv);
+                    const hasStock = inv?.stock !== undefined && inv?.stock !== null;
+                    const label = outOfStock
+                      ? `${inv.item_name} (Out of stock)`
+                      : hasStock
+                        ? `${inv.item_name} (Stock: ${inv.stock})`
+                        : inv.item_name;
                     return (
                       <option
                         key={inv.id}
                         value={inv.item_name}
                         disabled={outOfStock}
                       >
-                        {outOfStock
-                          ? `${inv.item_name} (Out of stock)`
-                          : inv.item_name}
+                        {label}
                       </option>
                     );
                   })}

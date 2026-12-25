@@ -138,7 +138,7 @@ describe("FreebieEditor slot limit enforcement", () => {
     );
 
     const arielOpt = screen.getByRole("option", { name: "[Detergent] Ariel (Out of stock)" });
-    const breezeOpt = screen.getByRole("option", { name: "[Detergent] Breeze" });
+    const breezeOpt = screen.getByRole("option", { name: "[Detergent] Breeze (Stock: 5)" });
     expect(arielOpt).toBeDisabled();
     expect(breezeOpt).toBeEnabled();
 
