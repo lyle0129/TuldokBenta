@@ -12,9 +12,11 @@ import {
   isFreeLine,
 } from "../../utils/buildSaleItems";
 import {
+  appendFreebieChoice,
   freebieGapsFromSaleItems,
   describeFreebieGaps,
   clampFreebieChoices,
+  setFreebieChoiceQty,
 } from "../../utils/freebies";
 import { formatCurrency } from "../../utils/format";
 
@@ -190,7 +192,9 @@ const EditSaleModal = ({
     mapLine(idx, (it) => ({
       ...it,
       freebies: it.freebies.map((f) =>
-        f.classification === classification ? { ...f, choices: fn(f.choices || []) } : f
+        f.classification === classification
+          ? { ...f, choices: fn(f.choices || [], Number(it.qty) || 0) }
+          : f
       ),
     }));
 
@@ -200,14 +204,14 @@ const EditSaleModal = ({
     );
 
   const updateModalFreebieQuantity = (idx, classification, cIdx, value) =>
-    mapFreebies(idx, classification, (choices) =>
-      choices.map((c, i) =>
-        i === cIdx ? { ...c, qty: Math.max(1, Math.floor(Number(value) || 1)) } : c
-      )
+    mapFreebies(idx, classification, (choices, slots) =>
+      setFreebieChoiceQty(choices, cIdx, value, slots)
     );
 
   const addModalFreebieChoice = (idx, classification) =>
-    mapFreebies(idx, classification, (choices) => [...choices, { item: "", qty: 1 }]);
+    mapFreebies(idx, classification, (choices, slots) =>
+      appendFreebieChoice(choices, slots)
+    );
 
   const removeModalFreebieChoice = (idx, classification, cIdx) =>
     mapFreebies(idx, classification, (choices) => choices.filter((_, i) => i !== cIdx));

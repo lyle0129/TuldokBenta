@@ -111,6 +111,66 @@ export const clampFreebieChoices = (freebies = [], slots) => {
 };
 
 /**
+ * Remaining slot budget available to one choice row, counting every other row
+ * in the same classification against `slots`.
+ *
+ * @param {{item: string, qty: number}[]} choices
+ * @param {number} cIdx
+ * @param {number} slots
+ * @returns {number}
+ */
+export const freebieChoiceMaxQty = (choices = [], cIdx, slots) => {
+  const list = Array.isArray(choices) ? choices : [];
+  const otherUsed = list.reduce(
+    (sum, c, i) => (i === cIdx ? sum : sum + (Number(c?.qty) || 0)),
+    0
+  );
+  return Math.max(0, (Number(slots) || 0) - otherUsed);
+};
+
+/**
+ * Sets one freebie choice's quantity without exceeding the classification's
+ * slot budget and without silently dropping sibling choice rows.
+ *
+ * @param {{item: string, qty: number}[]} choices
+ * @param {number} cIdx
+ * @param {number|string} requestedQty
+ * @param {number} slots
+ */
+export const setFreebieChoiceQty = (choices = [], cIdx, requestedQty, slots) => {
+  const list = Array.isArray(choices) ? choices : [];
+  const budgetForChoice = freebieChoiceMaxQty(list, cIdx, slots);
+
+  if (budgetForChoice < 1) {
+    return clampFreebieChoices([{ classification: "", choices: list }], slots)[0]
+      .choices;
+  }
+
+  const nextQty = Math.min(
+    Math.max(1, Math.floor(Number(requestedQty) || 1)),
+    budgetForChoice
+  );
+
+  return list.map((choice, i) =>
+    i === cIdx ? { ...choice, qty: nextQty } : choice
+  );
+};
+
+/**
+ * Appends a blank freebie choice row only while the classification still has
+ * unclaimed slots remaining.
+ *
+ * @param {{item: string, qty: number}[]} choices
+ * @param {number} slots
+ */
+export const appendFreebieChoice = (choices = [], slots) => {
+  const list = Array.isArray(choices) ? choices : [];
+  const used = list.reduce((sum, c) => sum + (Number(c?.qty) || 0), 0);
+  if (used >= (Number(slots) || 0)) return list;
+  return [...list, { item: "", qty: 1 }];
+};
+
+/**
  * Human-readable lines for the confirmation dialog, e.g.
  * "Full Service — 1 Detergent not claimed" / "Full Service — a Plastic freebie has no item chosen".
  */

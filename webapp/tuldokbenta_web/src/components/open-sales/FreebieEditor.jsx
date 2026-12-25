@@ -1,5 +1,6 @@
 // components/open-sales/FreebieEditor.jsx
 import QuantityStepper from "../shared/QuantityStepper";
+import { freebieChoiceMaxQty } from "../../utils/freebies";
 
 /**
  * Picks the concrete inventory items for a service's freebie slots.
@@ -43,17 +44,27 @@ const FreebieEditor = ({
                 Free {f.classification}
               </span>
               <span
+                role={remaining < 0 ? "alert" : undefined}
                 className={`text-xs font-medium ${
-                  remaining > 0
-                    ? "text-orange-600 dark:text-orange-400"
-                    : "text-gray-500 dark:text-gray-400"
+                  remaining < 0
+                    ? "text-red-600 dark:text-red-400 font-semibold"
+                    : remaining > 0
+                      ? "text-orange-600 dark:text-orange-400"
+                      : "text-gray-500 dark:text-gray-400"
                 }`}
               >
-                {remaining > 0 ? `${remaining} left to claim` : "All claimed"}
+                {remaining < 0
+                  ? `Over limit by ${Math.abs(remaining)}`
+                  : remaining > 0
+                    ? `${remaining} left to claim`
+                    : "All claimed"}
               </span>
             </div>
 
-            {choices.map((choice, cIdx) => (
+            {choices.map((choice, cIdx) => {
+              const choiceMax = freebieChoiceMaxQty(choices, cIdx, slots);
+
+              return (
               // The stepper is three controls wide, so the picker gets a line
               // of its own on a phone rather than being squeezed to a sliver
               // beside it. Still one row from `sm:` up.
@@ -89,7 +100,7 @@ const FreebieEditor = ({
                     label={`Free ${f.classification} quantity`}
                     decreaseLabel={`Claim one fewer free ${f.classification}`}
                     increaseLabel={`Claim one more free ${f.classification}`}
-                    max={slots}
+                    max={choiceMax}
                     focusRing="focus:ring-green-500"
                   />
 
@@ -103,7 +114,8 @@ const FreebieEditor = ({
                   </button>
                 </div>
               </div>
-            ))}
+              );
+            })}
 
             {options.length === 0 ? (
               <p className="text-xs italic text-gray-500 dark:text-gray-400">

@@ -1,6 +1,10 @@
 // hooks/useCart.js
 import { useEffect, useState } from "react";
-import { clampFreebieChoices } from "../utils/freebies";
+import {
+  appendFreebieChoice,
+  clampFreebieChoices,
+  setFreebieChoiceQty,
+} from "../utils/freebies";
 import { setCartDirty } from "../utils/cartDirty";
 
 /**
@@ -105,7 +109,10 @@ export function useCart() {
                 f.classification === classification
                   ? {
                       ...f,
-                      choices: [...(f.choices || []), { item: "", qty: 1 }],
+                      choices: appendFreebieChoice(
+                        f.choices || [],
+                        cartItem.quantity
+                      ),
                     }
                   : f
               ),
@@ -153,20 +160,19 @@ export function useCart() {
         if (cartItem.id === itemId && cartItem.type === "service") {
           return {
             ...cartItem,
-            freebies: cartItem.freebies.map((f) => {
-              if (f.classification === classification) {
-                const requested = {
-                  ...f,
-                  choices: f.choices.map((c, i) =>
-                    i === cIdx
-                      ? { ...c, qty: Math.max(1, Math.floor(Number(qty) || 1)) }
-                      : c
-                  ),
-                };
-                return clampFreebieChoices([requested], cartItem.quantity)[0];
-              }
-              return f;
-            }),
+            freebies: cartItem.freebies.map((f) =>
+              f.classification === classification
+                ? {
+                    ...f,
+                    choices: setFreebieChoiceQty(
+                      f.choices || [],
+                      cIdx,
+                      qty,
+                      cartItem.quantity
+                    ),
+                  }
+                : f
+            ),
           };
         }
         return cartItem;

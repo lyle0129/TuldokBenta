@@ -13,6 +13,9 @@ import {
   freebieGapsFromSaleItems,
   describeFreebieGaps,
   clampFreebieChoices,
+  freebieChoiceMaxQty,
+  setFreebieChoiceQty,
+  appendFreebieChoice,
 } from "../utils/freebies";
 
 const line = (overrides = {}) => ({
@@ -241,5 +244,56 @@ describe("clampFreebieChoices", () => {
   it("tolerates a service line whose freebies came back null", () => {
     expect(clampFreebieChoices(null, 2)).toBe(null);
     expect(clampFreebieChoices(undefined, 2)).toEqual([]);
+  });
+});
+
+describe("freebieChoiceMaxQty, setFreebieChoiceQty, appendFreebieChoice", () => {
+  it("computes remaining allowance per row excluding only that row", () => {
+    const choices = [
+      { item: "[Detergent] Ariel", qty: 1 },
+      { item: "[Detergent] Breeze", qty: 1 },
+    ];
+    expect(freebieChoiceMaxQty(choices, 0, 2)).toBe(1);
+    expect(freebieChoiceMaxQty(choices, 1, 2)).toBe(1);
+    expect(freebieChoiceMaxQty(choices, 0, 3)).toBe(2);
+    expect(freebieChoiceMaxQty(choices, 1, 3)).toBe(2);
+    expect(freebieChoiceMaxQty(choices, 0, 1)).toBe(0);
+  });
+
+  it("caps the edited row without silently dropping sibling items", () => {
+    const choices = [
+      { item: "[Detergent] Ariel", qty: 1 },
+      { item: "[Detergent] Breeze", qty: 1 },
+    ];
+    expect(setFreebieChoiceQty(choices, 0, 2, 2)).toEqual([
+      { item: "[Detergent] Ariel", qty: 1 },
+      { item: "[Detergent] Breeze", qty: 1 },
+    ]);
+    expect(setFreebieChoiceQty(choices, 0, 5, 3)).toEqual([
+      { item: "[Detergent] Ariel", qty: 2 },
+      { item: "[Detergent] Breeze", qty: 1 },
+    ]);
+  });
+
+  it("clamps over-claimed rows safely if budget is already exhausted", () => {
+    const over = [
+      { item: "[Detergent] Ariel", qty: 2 },
+      { item: "[Detergent] Breeze", qty: 1 },
+    ];
+    expect(setFreebieChoiceQty(over, 1, 2, 2)).toEqual([
+      { item: "[Detergent] Ariel", qty: 2 },
+    ]);
+  });
+
+  it("refuses to append another freebie row once slots are fully claimed", () => {
+    const full = [
+      { item: "[Detergent] Ariel", qty: 1 },
+      { item: "[Detergent] Breeze", qty: 1 },
+    ];
+    expect(appendFreebieChoice(full, 2)).toBe(full);
+    expect(appendFreebieChoice(full, 3)).toEqual([
+      ...full,
+      { item: "", qty: 1 },
+    ]);
   });
 });
