@@ -312,7 +312,7 @@ const LowStockSettingsModal = ({
                           reminder_interval_hours: hrs,
                         }))
                       }
-                      className={`px-2.5 py-1 rounded-full text-xs font-medium border transition-colors ${
+                      className={`px-2.5 py-1 rounded-md text-xs font-medium border transition-colors ${
                         active
                           ? "bg-blue-600 border-blue-600 text-white"
                           : "bg-white dark:bg-gray-800 border-gray-300 dark:border-gray-600 text-gray-700 dark:text-gray-300 hover:bg-gray-100 dark:hover:bg-gray-700"

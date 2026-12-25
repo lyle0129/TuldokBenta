@@ -24,7 +24,7 @@ const DOTS = {
 
 const Badge = ({ tone = "neutral", dot = false, className = "", children }) => (
   <span
-    className={`inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full border text-xs font-medium tabular-nums whitespace-nowrap ${
+    className={`inline-flex items-center gap-1.5 px-2 py-0.5 rounded-md border text-xs font-medium tabular-nums whitespace-nowrap ${
       TONES[tone] ?? TONES.neutral
     } ${className}`}
   >

@@ -107,7 +107,7 @@ const CatalogGrid = ({ inventory = [], services = [], onAddItem, onAddService })
   const isEmpty = shownItems.length === 0 && shownServices.length === 0;
 
   const chipClass = (active) =>
-    `px-3.5 min-h-10 rounded-full border text-xs sm:text-sm font-medium whitespace-nowrap flex-shrink-0 transition-colors ${
+    `px-3.5 min-h-10 rounded-md border text-xs sm:text-sm font-medium whitespace-nowrap flex-shrink-0 transition-colors ${
       active
         ? "bg-blue-600 border-blue-600 text-white dark:bg-blue-500 dark:border-blue-500"
         : "bg-white dark:bg-gray-800 border-gray-200 dark:border-gray-700 text-gray-600 dark:text-gray-300 hover:bg-gray-100 hover:text-gray-900 dark:hover:bg-gray-700 dark:hover:text-gray-100"
@@ -131,11 +131,11 @@ const CatalogGrid = ({ inventory = [], services = [], onAddItem, onAddService })
         <div
           role="tablist"
           aria-label="Filter catalog"
-          className="relative flex w-full sm:w-56 flex-shrink-0 rounded-full border border-gray-200 dark:border-gray-700 bg-gray-100 dark:bg-gray-800 p-1"
+          className="relative flex w-full sm:w-56 flex-shrink-0 rounded-lg border border-gray-200 dark:border-gray-700 bg-gray-100 dark:bg-gray-800 p-1"
         >
           <span
             aria-hidden="true"
-            className={`absolute inset-y-1 left-1 w-[calc(50%-0.25rem)] rounded-full bg-blue-600 dark:bg-blue-500 shadow-xs transition-transform duration-200 motion-reduce:transition-none ${
+            className={`absolute inset-y-1 left-1 w-[calc(50%-0.25rem)] rounded-md bg-blue-600 dark:bg-blue-500 shadow-xs transition-transform duration-200 motion-reduce:transition-none ${
               effectiveTab === "items" ? "translate-x-full" : "translate-x-0"
             }`}
           />
@@ -146,7 +146,7 @@ const CatalogGrid = ({ inventory = [], services = [], onAddItem, onAddService })
               role="tab"
               aria-selected={effectiveTab === t.id}
               onClick={() => selectTab(t.id)}
-              className={`relative z-10 flex-1 min-h-11 rounded-full text-sm font-medium transition-colors ${
+              className={`relative z-10 flex-1 min-h-11 rounded-md text-sm font-medium transition-colors ${
                 effectiveTab === t.id
                   ? "text-white"
                   : "text-gray-700 dark:text-gray-300"

@@ -247,7 +247,7 @@ const Inventory = () => {
             type="button"
             aria-pressed={lowOnly}
             onClick={() => setLowOnly(!lowOnly)}
-            className={`px-3.5 min-h-10 rounded-full border text-xs sm:text-sm font-semibold transition-colors ${
+            className={`px-3.5 min-h-10 rounded-md border text-xs sm:text-sm font-semibold transition-colors ${
               lowOnly
                 ? "bg-amber-500 border-amber-500 text-white"
                 : "bg-white dark:bg-gray-800 border-amber-300 dark:border-amber-700 text-amber-800 dark:text-amber-200 hover:bg-amber-50 dark:hover:bg-amber-900/40"
