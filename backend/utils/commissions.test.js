@@ -184,4 +184,78 @@ describe("commission calculation engine", () => {
     assert.equal(split.total_commission, 135);
     assert.equal(split.fold.effective_fold_share, 5);
   });
+
+  test("computeSaleCommissions and computeDailyCommissionSplits handle fixed_amount item_sales and exclude freebies", () => {
+    const typesWithItems = [
+      ...TYPES.filter((t) => t.is_active),
+      {
+        id: 5,
+        code: "item_sales",
+        name: "Item Sales",
+        unit_label: "₱",
+        default_rate: 1,
+        split_mode: "even_on_duty",
+        calc_mode: "fixed_amount",
+        is_active: true,
+      },
+    ];
+    const itemMap = new Map([
+      ["[Detergent] Ariel", 2.5],
+      ["[Fabcon] Downy", 3],
+    ]);
+
+    const sales = [
+      {
+        work_date: "2026-12-01",
+        items: [
+          // Paid item with snapshot override: 4 * 2 = 8
+          { type: "item", item_name: "[Detergent] Ariel", qty: 2, price: 25, commission_amount: 4 },
+          // Paid item without snapshot -> live catalog fallback: 3 * 3 = 9
+          { type: "item", item_name: "[Fabcon] Downy", qty: 3, price: 20 },
+          // Freebie at ₱0 -> EXCLUDED!
+          { type: "item", item_name: "[Detergent] Ariel", qty: 5, price: 0, commission_amount: 4 },
+          // Tagged freebie even if price > 0 -> EXCLUDED!
+          { type: "item", item_name: "[Fabcon] Downy", qty: 2, price: 20, is_freebie: true, commission_amount: 3 },
+        ],
+      },
+    ];
+
+    const byDate = computeSaleCommissions(sales, new Map(), typesWithItems, itemMap);
+    assert.equal(byDate.get("2026-12-01").get("item_sales"), 17);
+
+    const evenSplit = computeDailyCommissionSplits({
+      activeTypes: typesWithItems,
+      shopDayUnitsByCode: byDate.get("2026-12-01"),
+      eligibleOnDutyByCode: new Map([["item_sales", 2]]),
+      dayFraction: 1,
+      workerRatesByCode: new Map([["item_sales", { rate: 1, is_enabled: true }]]),
+    });
+    const itemEntry = evenSplit.commissions.find((c) => c.code === "item_sales");
+    assert.equal(itemEntry.calc_mode, "fixed_amount");
+    assert.equal(itemEntry.auto_share, 8.5);
+    assert.equal(itemEntry.amount, 8.5);
+
+    const disabledSplit = computeDailyCommissionSplits({
+      activeTypes: typesWithItems,
+      shopDayUnitsByCode: byDate.get("2026-12-01"),
+      eligibleOnDutyByCode: new Map([["item_sales", 1]]),
+      dayFraction: 1,
+      workerRatesByCode: new Map([["item_sales", { rate: 1, is_enabled: false }]]),
+    });
+    const disabledEntry = disabledSplit.commissions.find((c) => c.code === "item_sales");
+    assert.equal(disabledEntry.auto_share, 0);
+    assert.equal(disabledEntry.amount, 0);
+
+    const overrideSplit = computeDailyCommissionSplits({
+      activeTypes: typesWithItems,
+      shopDayUnitsByCode: byDate.get("2026-12-01"),
+      eligibleOnDutyByCode: new Map([["item_sales", 2]]),
+      dayFraction: 1,
+      workerRatesByCode: new Map([["item_sales", { rate: 1, is_enabled: true }]]),
+      overrides: { item_sales: 12 },
+    });
+    const overrideEntry = overrideSplit.commissions.find((c) => c.code === "item_sales");
+    assert.equal(overrideEntry.effective_units, 12);
+    assert.equal(overrideEntry.amount, 12);
+  });
 });

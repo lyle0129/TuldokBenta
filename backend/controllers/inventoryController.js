@@ -22,6 +22,17 @@ const invalidStock = (stock) =>
 const invalidPrice = (price) =>
   price !== undefined && price !== null && (!Number.isFinite(Number(price)) || Number(price) < 0);
 
+const invalidCommissionEnabled = (val) =>
+  val !== undefined && val !== null && typeof val !== "boolean";
+
+const invalidCommissionAmount = (val) => {
+  if (val === undefined || val === null) return false;
+  const n = Number(val);
+  return !Number.isFinite(n) || n < 0 || n > 99999999.99;
+};
+
+const round2 = (n) => Math.round(Number(n) * 100) / 100;
+
 /** Ordering used everywhere: the admin's custom order, then name for un-numbered rows. */
 const selectOrdered = (shopId) =>
   sql`SELECT * FROM inventory WHERE shop_id = ${shopId} AND deleted_at IS NULL ORDER BY sort_order NULLS LAST, item_name ASC`;
@@ -46,7 +57,14 @@ export const getInventory = async (req, res) => {
 // POST /api/inventory (create or restock)
 export const createOrRestockItem = async (req, res) => {
   try {
-    const { item_name, price, stock, item_classification } = req.body;
+    const {
+      item_name,
+      price,
+      stock,
+      item_classification,
+      commission_enabled,
+      commission_amount,
+    } = req.body;
     if (!item_name || price === undefined) {
       return res.status(400).json({ message: "Item name and price are required" });
     }
@@ -56,6 +74,19 @@ export const createOrRestockItem = async (req, res) => {
     if (invalidPrice(price)) {
       return res.status(400).json({ message: "Price must be a number of 0 or more" });
     }
+    if (invalidCommissionEnabled(commission_enabled)) {
+      return res.status(400).json({ message: "commission_enabled must be a boolean" });
+    }
+    if (invalidCommissionAmount(commission_amount)) {
+      return res.status(400).json({ message: "Commission amount must be a number of 0 or more" });
+    }
+
+    const commEnabledParam =
+      commission_enabled === undefined ? null : commission_enabled;
+    const commAmountParam =
+      commission_amount === undefined || commission_amount === null
+        ? null
+        : round2(commission_amount);
 
     const existing =
       await sql`SELECT * FROM inventory WHERE shop_id = ${req.shopId} AND item_name = ${item_name} AND deleted_at IS NULL`;
@@ -64,7 +95,9 @@ export const createOrRestockItem = async (req, res) => {
         UPDATE inventory
         SET stock = stock + ${stock || 0},
             price = ${price},
-            item_classification = COALESCE(${item_classification}, item_classification)
+            item_classification = COALESCE(${item_classification}, item_classification),
+            commission_enabled = COALESCE(${commEnabledParam}, commission_enabled),
+            commission_amount = COALESCE(${commAmountParam}, commission_amount)
         WHERE shop_id = ${req.shopId} AND item_name = ${item_name} AND deleted_at IS NULL
         RETURNING *
       `;
@@ -77,7 +110,13 @@ export const createOrRestockItem = async (req, res) => {
         entity_type: "inventory",
         entity_id: updated[0].id,
         entity_label: updated[0].item_name,
-        changes: diff(existing[0], updated[0], ["stock", "price", "item_classification"]),
+        changes: diff(existing[0], updated[0], [
+          "stock",
+          "price",
+          "item_classification",
+          "commission_enabled",
+          "commission_amount",
+        ]),
       });
       return;
     } else {
@@ -87,9 +126,13 @@ export const createOrRestockItem = async (req, res) => {
       // The subquery is scoped too, or a new shop's first item inherits another
       // shop's ordering and starts at MAX(everyone) + 1 instead of 1.
       const item = await sql`
-        INSERT INTO inventory (shop_id, item_name, price, stock, item_classification, sort_order)
+        INSERT INTO inventory (
+          shop_id, item_name, price, stock, item_classification,
+          commission_enabled, commission_amount, sort_order
+        )
         VALUES (
           ${req.shopId}, ${item_name}, ${price}, ${stock || 0}, ${item_classification},
+          ${commEnabledParam ?? false}, ${commAmountParam ?? 0},
           (SELECT COALESCE(MAX(sort_order), 0) + 1 FROM inventory WHERE shop_id = ${req.shopId} AND deleted_at IS NULL)
         )
         RETURNING *
@@ -106,6 +149,8 @@ export const createOrRestockItem = async (req, res) => {
           price: item[0].price,
           stock: item[0].stock,
           item_classification: item[0].item_classification,
+          commission_enabled: item[0].commission_enabled,
+          commission_amount: item[0].commission_amount,
         },
       });
       return;
@@ -120,13 +165,32 @@ export const createOrRestockItem = async (req, res) => {
 export const updateItem = async (req, res) => {
   try {
     const { id } = req.params;
-    const { item_name, price, stock, item_classification } = req.body;
+    const {
+      item_name,
+      price,
+      stock,
+      item_classification,
+      commission_enabled,
+      commission_amount,
+    } = req.body;
     if (invalidStock(stock)) {
       return res.status(400).json({ message: "Stock must be a whole number of 0 or more" });
     }
     if (invalidPrice(price)) {
       return res.status(400).json({ message: "Price must be a number of 0 or more" });
     }
+    if (invalidCommissionEnabled(commission_enabled)) {
+      return res.status(400).json({ message: "commission_enabled must be a boolean" });
+    }
+    if (invalidCommissionAmount(commission_amount)) {
+      return res.status(400).json({ message: "Commission amount must be a number of 0 or more" });
+    }
+    const commEnabledParam =
+      commission_enabled === undefined ? null : commission_enabled;
+    const commAmountParam =
+      commission_amount === undefined || commission_amount === null
+        ? null
+        : round2(commission_amount);
     // `stock` here is an absolute set, not a delta — this is the admin
     // correction path, so whatever the admin typed wins. Routine restocking
     // goes through restockItem below, which increments instead; sending an
@@ -150,7 +214,9 @@ export const updateItem = async (req, res) => {
       SET item_name = COALESCE(${item_name}, item_name),
           price = COALESCE(${price}, price),
           stock = COALESCE(${stock}, stock),
-          item_classification = COALESCE(${item_classification}, item_classification)
+          item_classification = COALESCE(${item_classification}, item_classification),
+          commission_enabled = COALESCE(${commEnabledParam}, commission_enabled),
+          commission_amount = COALESCE(${commAmountParam}, commission_amount)
       WHERE id = ${id} AND shop_id = ${req.shopId} AND deleted_at IS NULL
       RETURNING *
     `;
@@ -167,6 +233,8 @@ export const updateItem = async (req, res) => {
         "price",
         "stock",
         "item_classification",
+        "commission_enabled",
+        "commission_amount",
       ]),
     });
   } catch (error) {

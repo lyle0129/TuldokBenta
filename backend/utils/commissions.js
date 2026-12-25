@@ -11,6 +11,11 @@ export const VALID_SPLIT_MODES = Object.freeze([
   "manual",
 ]);
 
+export const VALID_CALC_MODES = Object.freeze([
+  "per_unit_rate",
+  "fixed_amount",
+]);
+
 export const MAX_COMMISSION_NAME_LENGTH = 100;
 export const MAX_COMMISSION_CODE_LENGTH = 50;
 export const MAX_UNIT_LABEL_LENGTH = 40;
@@ -389,12 +394,17 @@ export function formatCommissionTypeRow(row) {
     unit_label: row.unit_label ?? "unit",
     default_rate: round2(Number(row.default_rate ?? 0)),
     split_mode: row.split_mode ?? "even_on_duty",
+    calc_mode: row.calc_mode ?? "per_unit_rate",
     is_active: row.is_active === undefined ? true : Boolean(row.is_active),
     sort_order: Number(row.sort_order ?? 0),
     service_count:
       row.service_count === undefined || row.service_count === null
         ? 0
         : Number(row.service_count),
+    item_count:
+      row.item_count === undefined || row.item_count === null
+        ? 0
+        : Number(row.item_count),
     created_by:
       row.created_by === undefined || row.created_by === null
         ? null
@@ -451,19 +461,29 @@ export function resolveEffectiveWorkerRates(
         byCode.get(code) ??
         null;
 
-      const defaultRate = round2(Number(t.default_rate ?? 0));
+      const calcMode = t.calc_mode ?? "per_unit_rate";
+      const isFixedAmount = calcMode === "fixed_amount";
+      const defaultRate = isFixedAmount ? 1 : round2(Number(t.default_rate ?? 0));
       const fallbackRate =
-        code === "fold" && defaultRate === 0 && Number(legacyFoldRate) > 0
+        !isFixedAmount &&
+        code === "fold" &&
+        defaultRate === 0 &&
+        Number(legacyFoldRate) > 0
           ? round2(Number(legacyFoldRate))
           : defaultRate;
 
       const hasCustomRate =
+        !isFixedAmount &&
         override !== null &&
         override.rate !== null &&
         override.rate !== undefined &&
         Number.isFinite(Number(override.rate));
 
-      const rate = hasCustomRate ? round2(Number(override.rate)) : fallbackRate;
+      const rate = isFixedAmount
+        ? 1
+        : hasCustomRate
+          ? round2(Number(override.rate))
+          : fallbackRate;
       const isEnabled =
         override === null || override.is_enabled === undefined
           ? true
@@ -474,8 +494,9 @@ export function resolveEffectiveWorkerRates(
           t.id !== undefined && t.id !== null ? Number(t.id) : null,
         code,
         name: String(t.name),
-        unit_label: t.unit_label ?? "unit",
+        unit_label: t.unit_label ?? (isFixedAmount ? "₱" : "unit"),
         split_mode: t.split_mode ?? "even_on_duty",
+        calc_mode: calcMode,
         default_rate: defaultRate,
         custom_rate: hasCustomRate ? rate : null,
         rate,
@@ -486,19 +507,29 @@ export function resolveEffectiveWorkerRates(
 
 /**
  * Aggregates daily units per active non-manual commission type across sale rows.
- * `serviceCommissionMap` maps `service_name -> Map<code, units_per_qty>`.
- * Returns `Map<workDate, Map<code, units>>`.
+ * - `serviceCommissionMap` maps `service_name -> Map<code, units_per_qty>` for `per_unit_rate` types.
+ * - `itemCommissionMap` maps `item_name -> commission_amount` (₱) for `fixed_amount` types.
+ *   Only paid inventory lines (`!line.is_freebie && Number(line.price) > 0`) earn item commissions.
+ * Returns `Map<workDate, Map<code, units_or_pesos>>`.
  */
 export function computeSaleCommissions(
   saleRows = [],
   serviceCommissionMap = new Map(),
-  activeTypes = []
+  activeTypes = [],
+  itemCommissionMap = new Map()
 ) {
   const pooledTypes = (Array.isArray(activeTypes) ? activeTypes : []).filter(
     (t) => t && t.is_active !== false && t.split_mode !== "manual"
   );
+  const serviceTypes = pooledTypes.filter(
+    (t) => (t.calc_mode ?? "per_unit_rate") !== "fixed_amount"
+  );
+  const itemTypes = pooledTypes.filter(
+    (t) => (t.calc_mode ?? "per_unit_rate") === "fixed_amount"
+  );
+
   const unitsByDate = new Map();
-  if (pooledTypes.length === 0) return unitsByDate;
+  if (serviceTypes.length === 0 && itemTypes.length === 0) return unitsByDate;
 
   for (const row of saleRows) {
     const workDate =
@@ -515,41 +546,72 @@ export function computeSaleCommissions(
     let dateMap = unitsByDate.get(workDate);
 
     for (const line of items) {
-      if (!line || line.type !== "service") continue;
+      if (!line) continue;
       const qty = Number(line.qty) || 1;
       if (!Number.isFinite(qty) || qty <= 0) continue;
 
-      const lineCommissions =
-        line.commissions && typeof line.commissions === "object"
-          ? line.commissions
-          : null;
-      const serviceMap = serviceCommissionMap.get(line.service_name) ?? null;
+      if (line.type === "service" && serviceTypes.length > 0) {
+        const lineCommissions =
+          line.commissions && typeof line.commissions === "object"
+            ? line.commissions
+            : null;
+        const serviceMap = serviceCommissionMap.get(line.service_name) ?? null;
 
-      for (const ct of pooledTypes) {
-        const code = String(ct.code);
+        for (const ct of serviceTypes) {
+          const code = String(ct.code);
 
-        let perUnit = 0;
-        const snapshotVal = Number(lineCommissions?.[code]);
-        if (Number.isFinite(snapshotVal) && snapshotVal > 0) {
-          perUnit = snapshotVal;
-        } else if (code === "fold") {
-          const legacyVal = Number(line.fold_count);
-          if (Number.isFinite(legacyVal) && legacyVal > 0) {
-            perUnit = legacyVal;
+          let perUnit = 0;
+          const snapshotVal = Number(lineCommissions?.[code]);
+          if (Number.isFinite(snapshotVal) && snapshotVal > 0) {
+            perUnit = snapshotVal;
+          } else if (code === "fold") {
+            const legacyVal = Number(line.fold_count);
+            if (Number.isFinite(legacyVal) && legacyVal > 0) {
+              perUnit = legacyVal;
+            } else {
+              perUnit = Number(serviceMap?.get(code) ?? 0);
+            }
           } else {
             perUnit = Number(serviceMap?.get(code) ?? 0);
           }
-        } else {
-          perUnit = Number(serviceMap?.get(code) ?? 0);
-        }
 
-        if (!Number.isFinite(perUnit) || perUnit <= 0) continue;
+          if (!Number.isFinite(perUnit) || perUnit <= 0) continue;
+
+          if (!dateMap) {
+            dateMap = new Map();
+            unitsByDate.set(workDate, dateMap);
+          }
+          dateMap.set(code, round2((dateMap.get(code) ?? 0) + perUnit * qty));
+        }
+        continue;
+      }
+
+      if (
+        itemTypes.length > 0 &&
+        line.type !== "service" &&
+        line.item_name &&
+        !line.is_freebie &&
+        Number(line.price) > 0
+      ) {
+        const snapshotAmount = Number(line.commission_amount);
+        const perItemAmount =
+          Number.isFinite(snapshotAmount) && snapshotAmount > 0
+            ? snapshotAmount
+            : Number(itemCommissionMap.get(line.item_name) ?? 0);
+
+        if (!Number.isFinite(perItemAmount) || perItemAmount <= 0) continue;
 
         if (!dateMap) {
           dateMap = new Map();
           unitsByDate.set(workDate, dateMap);
         }
-        dateMap.set(code, round2((dateMap.get(code) ?? 0) + perUnit * qty));
+        for (const ct of itemTypes) {
+          const code = String(ct.code);
+          dateMap.set(
+            code,
+            round2((dateMap.get(code) ?? 0) + perItemAmount * qty)
+          );
+        }
       }
     }
   }
@@ -603,9 +665,11 @@ export function computeDailyCommissionSplits({
       workerRate === undefined || workerRate === null || workerRate.is_enabled === undefined
         ? true
         : Boolean(workerRate.is_enabled);
-    const rate = round2(
-      Number(workerRate?.rate ?? t.default_rate ?? 0)
-    );
+    const calcMode = t.calc_mode ?? "per_unit_rate";
+    const isFixedAmount = calcMode === "fixed_amount";
+    const rate = isFixedAmount
+      ? 1
+      : round2(Number(workerRate?.rate ?? t.default_rate ?? 0));
     const splitMode = t.split_mode ?? "even_on_duty";
 
     const shopDayUnits = round2(readBucket(shopDayUnitsByCode, code));
@@ -638,7 +702,9 @@ export function computeDailyCommissionSplits({
     const hasOverride = rawOverride !== null && Number.isFinite(rawOverride);
     const override = hasOverride ? round2(rawOverride) : null;
     const effectiveUnits = hasOverride ? override : autoShare;
-    const amount = round2(effectiveUnits * rate);
+    const amount = isFixedAmount
+      ? round2(effectiveUnits)
+      : round2(effectiveUnits * rate);
 
     totalCommissionSum += amount;
 
@@ -647,8 +713,9 @@ export function computeDailyCommissionSplits({
         t.id !== undefined && t.id !== null ? Number(t.id) : null,
       code,
       name: String(t.name),
-      unit_label: t.unit_label ?? "unit",
+      unit_label: t.unit_label ?? (isFixedAmount ? "₱" : "unit"),
       split_mode: splitMode,
+      calc_mode: calcMode,
       shop_day_units: shopDayUnits,
       eligible_count: eligibleCount,
       auto_share: autoShare,

@@ -30,6 +30,7 @@ export function makeCommissionHandlers({
           ct.unit_label,
           ct.default_rate,
           ct.split_mode,
+          ct.calc_mode,
           ct.is_active,
           ct.sort_order,
           ct.created_by,
@@ -43,7 +44,18 @@ export function makeCommissionHandlers({
             WHERE sc.shop_id = ct.shop_id
               AND sc.commission_type_id = ct.id
               AND sc.is_enabled = TRUE
-          ) AS service_count
+          ) AS service_count,
+          CASE
+            WHEN ct.calc_mode = 'fixed_amount' THEN (
+              SELECT COUNT(*)::int
+              FROM inventory inv
+              WHERE inv.shop_id = ct.shop_id
+                AND inv.deleted_at IS NULL
+                AND inv.commission_enabled = TRUE
+                AND inv.commission_amount > 0
+            )
+            ELSE 0
+          END AS item_count
         FROM commission_types ct
         WHERE ct.shop_id = ${req.shopId}
           AND ct.deleted_at IS NULL

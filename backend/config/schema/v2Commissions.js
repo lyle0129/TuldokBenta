@@ -100,19 +100,73 @@ export async function initV2Commissions() {
       ADD COLUMN IF NOT EXISTS total_commission DECIMAL(12,2) NOT NULL DEFAULT 0
   `;
 
+  // 4b. Per-item sales commission fields on inventory & calc_mode on commission_types
+  await sql`
+    ALTER TABLE inventory
+      ADD COLUMN IF NOT EXISTS commission_enabled BOOLEAN NOT NULL DEFAULT FALSE
+  `;
+
+  await sql`
+    ALTER TABLE inventory
+      ADD COLUMN IF NOT EXISTS commission_amount DECIMAL(10,2) NOT NULL DEFAULT 0
+  `;
+
+  await sql`
+    DO $$ BEGIN
+      ALTER TABLE inventory
+        ADD CONSTRAINT inventory_commission_amount_non_negative
+        CHECK (commission_amount >= 0) NOT VALID;
+    EXCEPTION WHEN duplicate_object THEN NULL; END $$;
+  `;
+
+  await sql`
+    ALTER TABLE commission_types
+      ADD COLUMN IF NOT EXISTS calc_mode VARCHAR(20) NOT NULL DEFAULT 'per_unit_rate'
+  `;
+
+  await sql`
+    DO $$ BEGIN
+      ALTER TABLE commission_types
+        ADD CONSTRAINT commission_types_calc_mode_check
+        CHECK (calc_mode IN ('per_unit_rate', 'fixed_amount'));
+    EXCEPTION WHEN duplicate_object THEN NULL; END $$;
+  `;
+
   // 5. Idempotent backfill — seed 'fold' commission type per shop if missing
   await sql`
     INSERT INTO commission_types (
-      shop_id, code, name, unit_label, default_rate, split_mode, is_active, sort_order
+      shop_id, code, name, unit_label, default_rate, split_mode, calc_mode, is_active, sort_order
     )
     SELECT
-      s.id, 'fold', 'Fold', 'fold', 0, 'even_on_duty', TRUE, 1
+      s.id, 'fold', 'Fold', 'fold', 0, 'even_on_duty', 'per_unit_rate', TRUE, 1
     FROM shops s
     WHERE NOT EXISTS (
       SELECT 1
       FROM commission_types ct
       WHERE ct.shop_id = s.id AND ct.code = 'fold'
     )
+  `;
+
+  // Seed 'item_sales' commission type per shop if missing
+  await sql`
+    INSERT INTO commission_types (
+      shop_id, code, name, unit_label, default_rate, split_mode, calc_mode, is_active, sort_order
+    )
+    SELECT
+      s.id, 'item_sales', 'Item Sales', '₱', 1, 'even_on_duty', 'fixed_amount', TRUE, 2
+    FROM shops s
+    WHERE NOT EXISTS (
+      SELECT 1
+      FROM commission_types ct
+      WHERE ct.shop_id = s.id AND ct.code = 'item_sales'
+    )
+  `;
+
+  await sql`
+    UPDATE commission_types
+    SET calc_mode = 'fixed_amount'
+    WHERE code = 'item_sales'
+      AND calc_mode <> 'fixed_amount'
   `;
 
   // Backfill existing services.fold_count > 0 into service_commissions

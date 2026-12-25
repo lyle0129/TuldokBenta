@@ -353,4 +353,103 @@ describe("multi-commission payslip preview", () => {
     assert.equal(res.body.commission_rates_snapshot.length, 3);
     assert.equal(res.body.daily_breakdown[0].commissions.length, 3);
   });
+
+  test("combines Fold service commission with paid Item Sales commission and excludes ₱0 freebies", async () => {
+    const sql = createMockSql([
+      // 1. fetchTargetWorkerForWrite
+      [{ id: 11, username: "rhod", full_name: "Rhod", role: "worker", is_active: true, manager_id: null }],
+      // 2. profile + commission_types + item_commissions + worker_commission_rates
+      [
+        {
+          daily_rate: "500.00",
+          ot_hourly_rate: "62.50",
+          fold_rate: "5.00",
+          standard_shift_hours: "8.00",
+          half_day_threshold_hours: "4.00",
+          commission_types: [
+            { id: 1, code: "fold", name: "Fold", unit_label: "fold", default_rate: 5, split_mode: "even_on_duty", calc_mode: "per_unit_rate", is_active: true, sort_order: 1 },
+            { id: 2, code: "item_sales", name: "Item Sales", unit_label: "₱", default_rate: 1, split_mode: "even_on_duty", calc_mode: "fixed_amount", is_active: true, sort_order: 2 },
+          ],
+          item_commissions: [
+            { item_name: "[Detergent] Ariel", commission_amount: 3 },
+          ],
+          worker_commission_rates: [
+            { commission_type_id: 1, code: "fold", rate: 5, is_enabled: true },
+            { commission_type_id: 2, code: "item_sales", rate: null, is_enabled: true },
+          ],
+        },
+      ],
+      // 3. allShopLogRows (2 workers both eligible)
+      [
+        {
+          id: 100,
+          shop_id: 2,
+          user_id: 11,
+          work_date: "2026-12-01",
+          day_fraction: "1.00",
+          ot_hours: "0.00",
+          fold_share_override: null,
+          commission_overrides: {},
+          disabled_commission_codes: [],
+        },
+        {
+          id: 101,
+          shop_id: 2,
+          user_id: 12,
+          work_date: "2026-12-01",
+          day_fraction: "1.00",
+          ot_hours: "0.00",
+          fold_share_override: null,
+          commission_overrides: {},
+          disabled_commission_codes: [],
+        },
+      ],
+      // 4. serviceRows
+      [
+        {
+          service_name: "Full Service",
+          fold_count: 2,
+          commissions: [{ code: "fold", units_per_qty: 2 }],
+        },
+      ],
+      // 5. openSaleRows (2 loads = 4 folds; 4 paid Ariel = ₱12; 2 free Ariel = ₱0 excluded!)
+      [
+        {
+          work_date: "2026-12-01",
+          items: [
+            { type: "service", service_name: "Full Service", qty: 2 },
+            { type: "item", item_name: "[Detergent] Ariel", qty: 4, price: 25, commission_amount: 3 },
+            { type: "item", item_name: "[Detergent] Ariel", qty: 2, price: 0, commission_amount: 3 },
+          ],
+        },
+      ],
+      // 6. closedSaleRows
+      [],
+      // 7. overlapRows
+      [],
+      // 8. unsettledRows
+      [],
+    ]);
+
+    const handlers = makePayrollHandlers({ sql });
+    const res = await invokeHandler(handlers.previewPayslip, {
+      shopId: 2,
+      user: { id: 1, role: "super_admin" },
+      body: {
+        user_id: 11,
+        period_start: "2026-12-01",
+        period_end: "2026-12-15",
+      },
+    });
+
+    assert.equal(res.statusCode, 200);
+    // Fold: 4 / 2 = 2 * 5 = ₱10
+    // Item Sales: ₱12 / 2 = ₱6
+    assert.equal(res.body.fold_commission, 10);
+    assert.equal(res.body.total_commission, 16);
+    assert.equal(res.body.gross_pay, 516);
+    const itemSummary = res.body.commission_summary.find((c) => c.code === "item_sales");
+    assert.equal(itemSummary.calc_mode, "fixed_amount");
+    assert.equal(itemSummary.total_amount, 6);
+  });
 });

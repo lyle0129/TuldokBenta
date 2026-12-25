@@ -184,6 +184,7 @@ export function computePayslipPreview({
         name: r.name,
         unit_label: r.unit_label,
         split_mode: r.split_mode,
+        calc_mode: r.calc_mode ?? "per_unit_rate",
         rate: r.rate,
         is_enabled: r.is_enabled,
         total_units: 0,
@@ -352,6 +353,7 @@ export function computePayslipPreview({
     name: r.name,
     unit_label: r.unit_label,
     split_mode: r.split_mode,
+    calc_mode: r.calc_mode ?? "per_unit_rate",
     rate: r.rate,
     is_enabled: r.is_enabled,
   }));
@@ -362,6 +364,7 @@ export function computePayslipPreview({
     name: item.name,
     unit_label: item.unit_label,
     split_mode: item.split_mode,
+    calc_mode: item.calc_mode ?? "per_unit_rate",
     rate: item.rate,
     is_enabled: item.is_enabled,
     total_units: round2(item.total_units),

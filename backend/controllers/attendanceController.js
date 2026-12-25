@@ -755,23 +755,61 @@ export function makeAttendanceHandlers({
         `;
 
         const commissionTypeRows = await sql`
-          SELECT id, code, name, unit_label, default_rate, split_mode, is_active, sort_order
-          FROM commission_types
-          WHERE shop_id = ${req.shopId}
-            AND deleted_at IS NULL
-            AND is_active = TRUE
-          ORDER BY sort_order ASC, id ASC
+          SELECT
+            ct.id,
+            ct.code,
+            ct.name,
+            ct.unit_label,
+            ct.default_rate,
+            ct.split_mode,
+            ct.calc_mode,
+            ct.is_active,
+            ct.sort_order,
+            CASE
+              WHEN ct.calc_mode = 'fixed_amount' THEN COALESCE(
+                (
+                  SELECT json_agg(
+                    json_build_object(
+                      'item_name', inv.item_name,
+                      'commission_amount', inv.commission_amount::float8
+                    )
+                  )
+                  FROM inventory inv
+                  WHERE inv.shop_id = ct.shop_id
+                    AND inv.deleted_at IS NULL
+                    AND inv.commission_enabled = TRUE
+                    AND inv.commission_amount > 0
+                ),
+                '[]'::json
+              )
+              ELSE '[]'::json
+            END AS item_commissions
+          FROM commission_types ct
+          WHERE ct.shop_id = ${req.shopId}
+            AND ct.deleted_at IS NULL
+            AND ct.is_active = TRUE
+          ORDER BY ct.sort_order ASC, ct.id ASC
         `;
-        const activeCommissionTypes = commissionTypeRows.map((ct) => ({
-          id: Number(ct.id),
-          code: String(ct.code),
-          name: String(ct.name),
-          unit_label: ct.unit_label ?? "unit",
-          default_rate: round2Comm(Number(ct.default_rate ?? 0)),
-          split_mode: ct.split_mode ?? "even_on_duty",
-          is_active: true,
-          sort_order: Number(ct.sort_order ?? 0),
-        }));
+        const itemCommissionMap = new Map();
+        const activeCommissionTypes = commissionTypeRows.map((ct) => {
+          for (const ic of parseJsonArray(ct.item_commissions)) {
+            const amt = Number(ic?.commission_amount);
+            if (ic?.item_name && Number.isFinite(amt) && amt > 0) {
+              itemCommissionMap.set(String(ic.item_name), amt);
+            }
+          }
+          return {
+            id: Number(ct.id),
+            code: String(ct.code),
+            name: String(ct.name),
+            unit_label: ct.unit_label ?? "unit",
+            default_rate: round2Comm(Number(ct.default_rate ?? 0)),
+            split_mode: ct.split_mode ?? "even_on_duty",
+            calc_mode: ct.calc_mode ?? "per_unit_rate",
+            is_active: true,
+            sort_order: Number(ct.sort_order ?? 0),
+          };
+        });
 
         const useMultiComm = activeCommissionTypes.length > 0;
         const onDutyCountByDate = new Map();
@@ -893,11 +931,13 @@ export function makeAttendanceHandlers({
 
         const allSalesRows = [...openSaleRows, ...closedSaleRows];
         const foldsByDate = computeSaleFolds(allSalesRows, serviceFoldMap);
+        const hasItemCommissions = itemCommissionMap.size > 0;
         const commUnitsByDate = useMultiComm
           ? computeSaleCommissions(
               allSalesRows,
               serviceCommissionMap,
-              activeCommissionTypes
+              activeCommissionTypes,
+              itemCommissionMap
             )
           : new Map();
 
@@ -936,6 +976,7 @@ export function makeAttendanceHandlers({
                 name: ct.name,
                 unit_label: ct.unit_label,
                 split_mode: ct.split_mode,
+                calc_mode: ct.calc_mode,
                 shop_day_units: totalUnits,
                 eligible_count: eligCount,
               };
@@ -996,7 +1037,8 @@ export function makeAttendanceHandlers({
           to,
           scope: "shop",
           has_fold_services: hasFoldServices,
-          has_commission_services: hasCommissionServices || hasFoldServices,
+          has_commission_services:
+            hasCommissionServices || hasFoldServices || hasItemCommissions,
           commission_types: activeCommissionTypes,
           workers,
           daily_folds,
@@ -1118,21 +1160,64 @@ export function makeAttendanceHandlers({
       `;
 
       const commissionTypeRows = await sql`
-        SELECT id, shop_id, code, name, unit_label, default_rate, split_mode, is_active, sort_order
-        FROM commission_types
-        WHERE shop_id = ANY(${targetShopIds}::int[])
-          AND deleted_at IS NULL
-          AND is_active = TRUE
-        ORDER BY sort_order ASC, id ASC
+        SELECT
+          ct.id,
+          ct.shop_id,
+          ct.code,
+          ct.name,
+          ct.unit_label,
+          ct.default_rate,
+          ct.split_mode,
+          ct.calc_mode,
+          ct.is_active,
+          ct.sort_order,
+          CASE
+            WHEN ct.calc_mode = 'fixed_amount' THEN COALESCE(
+              (
+                SELECT json_agg(
+                  json_build_object(
+                    'item_name', inv.item_name,
+                    'commission_amount', inv.commission_amount::float8
+                  )
+                )
+                FROM inventory inv
+                WHERE inv.shop_id = ct.shop_id
+                  AND inv.deleted_at IS NULL
+                  AND inv.commission_enabled = TRUE
+                  AND inv.commission_amount > 0
+              ),
+              '[]'::json
+            )
+            ELSE '[]'::json
+          END AS item_commissions
+        FROM commission_types ct
+        WHERE ct.shop_id = ANY(${targetShopIds}::int[])
+          AND ct.deleted_at IS NULL
+          AND ct.is_active = TRUE
+        ORDER BY ct.sort_order ASC, ct.id ASC
       `;
 
       const activeTypesByShop = new Map();
+      const itemCommissionMapByShop = new Map();
+      let hasItemCommissionsAny = false;
       for (const ct of commissionTypeRows) {
         const sid = Number(ct.shop_id);
         let list = activeTypesByShop.get(sid);
         if (!list) {
           list = [];
           activeTypesByShop.set(sid, list);
+        }
+        for (const ic of parseJsonArray(ct.item_commissions)) {
+          const amt = Number(ic?.commission_amount);
+          if (ic?.item_name && Number.isFinite(amt) && amt > 0) {
+            let shopItemMap = itemCommissionMapByShop.get(sid);
+            if (!shopItemMap) {
+              shopItemMap = new Map();
+              itemCommissionMapByShop.set(sid, shopItemMap);
+            }
+            shopItemMap.set(String(ic.item_name), amt);
+            hasItemCommissionsAny = true;
+          }
         }
         list.push({
           id: Number(ct.id),
@@ -1142,6 +1227,7 @@ export function makeAttendanceHandlers({
           unit_label: ct.unit_label ?? "unit",
           default_rate: round2Comm(Number(ct.default_rate ?? 0)),
           split_mode: ct.split_mode ?? "even_on_duty",
+          calc_mode: ct.calc_mode ?? "per_unit_rate",
           is_active: true,
           sort_order: Number(ct.sort_order ?? 0),
         });
@@ -1308,7 +1394,8 @@ export function makeAttendanceHandlers({
           const shopComms = computeSaleCommissions(
             shopSales,
             serviceCommissionMapByShop.get(sid) ?? new Map(),
-            shopTypes
+            shopTypes,
+            itemCommissionMapByShop.get(sid) ?? new Map()
           );
           for (const [workDate, codeMap] of shopComms.entries()) {
             const key = `${sid}:${workDate}`;
@@ -1416,7 +1503,8 @@ export function makeAttendanceHandlers({
         scope,
         shops: allowedShops,
         has_fold_services: hasFoldServices,
-        has_commission_services: hasCommissionServices || hasFoldServices,
+        has_commission_services:
+          hasCommissionServices || hasFoldServices || hasItemCommissionsAny,
         commission_types: activeTypesByShop.get(Number(req.shopId)) ?? [],
         workers,
         daily_folds,

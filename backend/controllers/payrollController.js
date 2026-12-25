@@ -166,6 +166,7 @@ export function makePayrollHandlers({
                 'unit_label', ct.unit_label,
                 'default_rate', ct.default_rate::float8,
                 'split_mode', ct.split_mode,
+                'calc_mode', ct.calc_mode,
                 'is_active', ct.is_active,
                 'sort_order', ct.sort_order
               )
@@ -178,6 +179,22 @@ export function makePayrollHandlers({
           ),
           '[]'::json
         ) AS commission_types,
+        COALESCE(
+          (
+            SELECT json_agg(
+              json_build_object(
+                'item_name', inv.item_name,
+                'commission_amount', inv.commission_amount::float8
+              )
+            )
+            FROM inventory inv
+            WHERE inv.shop_id = ${shopId}
+              AND inv.deleted_at IS NULL
+              AND inv.commission_enabled = TRUE
+              AND inv.commission_amount > 0
+          ),
+          '[]'::json
+        ) AS item_commissions,
         COALESCE(
           (
             SELECT json_agg(
@@ -234,6 +251,13 @@ export function makePayrollHandlers({
     const workerCommissionRates = parseJsonArray(
       profileRow?.worker_commission_rates
     );
+    const itemCommissionMap = new Map();
+    for (const ic of parseJsonArray(profileRow?.item_commissions)) {
+      const amt = Number(ic?.commission_amount);
+      if (ic?.item_name && Number.isFinite(amt) && amt > 0) {
+        itemCommissionMap.set(String(ic.item_name), amt);
+      }
+    }
 
     // Fetch all active shop logs in [periodStart, periodEnd] so shop-wide
     // on_duty_count per day is exact even for multi-worker days.
@@ -396,11 +420,13 @@ export function makePayrollHandlers({
 
     const allSalesRows = [...openSaleRows, ...closedSaleRows];
     const shopDailyFolds = computeSaleFolds(allSalesRows, serviceFoldMap);
+    const hasItemCommissions = itemCommissionMap.size > 0;
     const shopDailyCommissions = activeCommissionTypes
       ? computeSaleCommissions(
           allSalesRows,
           serviceCommissionMap,
-          activeCommissionTypes
+          activeCommissionTypes,
+          itemCommissionMap
         )
       : null;
 
@@ -440,7 +466,8 @@ export function makePayrollHandlers({
       eligibleOnDutyByDateByCode,
       eligibleDayFractionByDateByCode,
       has_fold_services: hasFoldServices,
-      has_commission_services: hasCommissionServices || hasFoldServices,
+      has_commission_services:
+        hasCommissionServices || hasFoldServices || hasItemCommissions,
       overlap_warnings,
     };
   };
