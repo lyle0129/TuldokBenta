@@ -21,6 +21,8 @@ import {
   parseExpenseSource,
   assertExpenseCategoryExists,
   parseExpenseListQuery,
+  parsePaginatedFlag,
+  DEFAULT_EXPENSE_PAGE_SIZE,
   escapeLikePattern,
   parseImportCheckHashes,
   parseRecordedAt,
@@ -256,6 +258,26 @@ describe("notes, source, category, and query helpers", () => {
       () => parseExpenseListQuery({ offset: "-1" }),
       (err) => err.status === 400
     );
+  });
+
+  test("parsePaginatedFlag accepts booleans, 1/0, empty, and rejects invalid values", () => {
+    assert.equal(DEFAULT_EXPENSE_PAGE_SIZE, 20);
+    assert.equal(parsePaginatedFlag(undefined), false);
+    assert.equal(parsePaginatedFlag(null), false);
+    assert.equal(parsePaginatedFlag(""), false);
+    assert.equal(parsePaginatedFlag(false), false);
+    assert.equal(parsePaginatedFlag("false"), false);
+    assert.equal(parsePaginatedFlag("0"), false);
+    assert.equal(parsePaginatedFlag(true), true);
+    assert.equal(parsePaginatedFlag("true"), true);
+    assert.equal(parsePaginatedFlag(" TRUE "), true);
+    assert.equal(parsePaginatedFlag("1"), true);
+    for (const bad of ["yes", "2", "maybe", {}]) {
+      assert.throws(
+        () => parsePaginatedFlag(bad),
+        (err) => err.status === 400
+      );
+    }
   });
 
   test("escapeLikePattern and toExpenseErrorResponse", () => {

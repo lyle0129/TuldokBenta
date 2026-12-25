@@ -8,6 +8,7 @@ export const CATEGORY_CODE_MAX = 60;
 export const CATEGORY_NAME_MAX = 100;
 export const MAX_EXPENSE_AMOUNT = 9_999_999_999.99;
 export const MAX_EXPENSE_LIST_LIMIT = 1000;
+export const DEFAULT_EXPENSE_PAGE_SIZE = 20;
 export const MAX_IMPORT_CHECK_HASHES = 2000;
 export const MAX_IMPORT_ROWS = 500;
 export const IMPORT_HASH_MAX = 64;
@@ -330,6 +331,23 @@ export const parseExpenseListQuery = (query = {}) => {
     limit,
     offset,
   };
+};
+
+/**
+ * Parses an optional `paginated` query flag (`true`/`1` -> `true`,
+ * empty/`false`/`0` -> `false`, anything else -> 400).
+ */
+export const parsePaginatedFlag = (raw) => {
+  if (raw === undefined || raw === null || raw === "") return false;
+  if (typeof raw === "boolean") return raw;
+  const normalized = String(raw).trim().toLowerCase();
+  if (normalized === "" || normalized === "false" || normalized === "0") {
+    return false;
+  }
+  if (normalized === "true" || normalized === "1") {
+    return true;
+  }
+  throw badRequest("paginated must be true or false");
 };
 
 /**

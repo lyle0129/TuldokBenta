@@ -1,9 +1,10 @@
 // pages/Expenses.jsx
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { Pencil, Plus, Trash2, Upload } from "lucide-react";
 import { useExpenseCategories, useExpenses } from "../hooks/useExpenses";
 import { useFeedback } from "../context/FeedbackContext";
 import SearchInput from "../components/shared/SearchInput";
+import Pagination from "../components/shared/Pagination";
 import ExpenseFormModal from "../components/expenses/ExpenseFormModal";
 import DeleteExpenseModal from "../components/expenses/DeleteExpenseModal";
 import CsvImportModal from "../components/expenses/CsvImportModal";
@@ -77,6 +78,8 @@ const SOURCE_BADGES = {
   },
 };
 
+const EXPENSES_PER_PAGE = 20;
+
 const Expenses = () => {
   const [activeTab, setActiveTab] = useState("ledger");
   const [focusAddSignal, setFocusAddSignal] = useState(0);
@@ -88,6 +91,7 @@ const Expenses = () => {
   const [categoryFilter, setCategoryFilter] = useState("");
   const [sourceFilter, setSourceFilter] = useState("all");
   const [searchQuery, setSearchQuery] = useState("");
+  const [page, setPage] = useState(1);
 
   const [isAddingExpense, setIsAddingExpense] = useState(false);
   const [editingExpense, setEditingExpense] = useState(null);
@@ -111,7 +115,10 @@ const Expenses = () => {
 
   const {
     expenses,
+    total,
+    summary,
     isLoading: expensesLoading,
+    isFetching: expensesFetching,
     error: expensesError,
     mutationError: expenseMutationError,
     isMutating: isExpenseMutating,
@@ -126,44 +133,27 @@ const Expenses = () => {
     category_id: categoryFilter,
     source: sourceFilter,
     q: searchQuery,
+    page,
+    pageSize: EXPENSES_PER_PAGE,
+    paginated: true,
   });
+
+  const totalPages = Math.max(1, Math.ceil(total / EXPENSES_PER_PAGE));
+
+  useEffect(() => {
+    if (!expensesLoading && page > totalPages) {
+      setPage(totalPages);
+    }
+  }, [expensesLoading, page, totalPages]);
 
   const categoryNameById = useMemo(
     () => new Map(categories.map((cat) => [Number(cat.id), cat.name])),
     [categories]
   );
 
-  const summary = useMemo(() => {
-    let total = 0;
-    let regularTotal = 0;
-    let regularCount = 0;
-    let adjustmentTotal = 0;
-    let adjustmentCount = 0;
-
-    for (const exp of expenses) {
-      const amt = Number(exp.amount) || 0;
-      total += amt;
-      if (exp.is_adjustment) {
-        adjustmentTotal += amt;
-        adjustmentCount += 1;
-      } else {
-        regularTotal += amt;
-        regularCount += 1;
-      }
-    }
-
-    return {
-      total,
-      count: expenses.length,
-      regularTotal,
-      regularCount,
-      adjustmentTotal,
-      adjustmentCount,
-    };
-  }, [expenses]);
-
   const handleSelectPreset = (nextPreset) => {
     setPreset(nextPreset);
+    setPage(1);
     if (nextPreset !== "custom") {
       const next = rangeForPreset(nextPreset);
       setFromDate(next.from);
@@ -346,6 +336,7 @@ const Expenses = () => {
                   onChange={(e) => {
                     setPreset("custom");
                     setFromDate(e.target.value);
+                    setPage(1);
                   }}
                   className={inputClass}
                 />
@@ -366,6 +357,7 @@ const Expenses = () => {
                   onChange={(e) => {
                     setPreset("custom");
                     setToDate(e.target.value);
+                    setPage(1);
                   }}
                   className={inputClass}
                 />
@@ -382,7 +374,10 @@ const Expenses = () => {
                   id="expenses-category-filter"
                   aria-label="Filter by category"
                   value={categoryFilter}
-                  onChange={(e) => setCategoryFilter(e.target.value)}
+                  onChange={(e) => {
+                    setCategoryFilter(e.target.value);
+                    setPage(1);
+                  }}
                   className={inputClass}
                 >
                   <option value="">All categories</option>
@@ -406,7 +401,10 @@ const Expenses = () => {
                   id="expenses-source-filter"
                   aria-label="Filter by source"
                   value={sourceFilter}
-                  onChange={(e) => setSourceFilter(e.target.value)}
+                  onChange={(e) => {
+                    setSourceFilter(e.target.value);
+                    setPage(1);
+                  }}
                   className={inputClass}
                 >
                   <option value="all">All sources</option>
@@ -419,7 +417,10 @@ const Expenses = () => {
 
             <SearchInput
               value={searchQuery}
-              onChange={setSearchQuery}
+              onChange={(val) => {
+                setSearchQuery(val);
+                setPage(1);
+              }}
               placeholder="Search notes or category…"
               ariaLabel="Search expenses"
             />
@@ -477,6 +478,12 @@ const Expenses = () => {
                   {expenseMutationError}
                 </div>
               )}
+
+            {expensesFetching && !expensesLoading && (
+              <p className="text-xs text-gray-500 dark:text-gray-400 text-right mb-3">
+                Updating…
+              </p>
+            )}
 
             {expensesLoading ? (
               <p className="py-10 text-center text-gray-500 dark:text-gray-400 animate-pulse">
@@ -578,6 +585,16 @@ const Expenses = () => {
                   );
                 })}
               </div>
+            )}
+
+            {!expensesLoading && !expensesError && expenses.length > 0 && (
+              <Pagination
+                currentPage={page}
+                totalPages={totalPages}
+                onPageChange={setPage}
+                totalItems={total}
+                pageSize={EXPENSES_PER_PAGE}
+              />
             )}
           </div>
         </>

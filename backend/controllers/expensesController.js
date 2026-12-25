@@ -19,6 +19,8 @@ import {
   parseExpenseSource,
   assertExpenseCategoryExists,
   parseExpenseListQuery,
+  parsePaginatedFlag,
+  DEFAULT_EXPENSE_PAGE_SIZE,
   escapeLikePattern,
   parseImportCheckHashes,
   allocateUniqueCategoryCode,
@@ -56,8 +58,88 @@ export const makeExpenseHandlers = (
     try {
       const { from, to, category_id: categoryId, source, q, limit, offset } =
         parseExpenseListQuery(req.query);
+      const paginated = parsePaginatedFlag(req.query?.paginated);
 
       const likePattern = q ? `%${escapeLikePattern(q)}%` : null;
+
+      if (paginated) {
+        const pageLimit = limit ?? DEFAULT_EXPENSE_PAGE_SIZE;
+        const pageQuery = sql`
+          SELECT
+            e.id,
+            e.shop_id,
+            TO_CHAR(e.expense_date, 'YYYY-MM-DD') AS expense_date,
+            e.recorded_at,
+            e.category_id,
+            e.category_name,
+            e.amount,
+            e.notes,
+            e.is_adjustment,
+            e.source,
+            e.import_hash,
+            e.created_by,
+            u.username AS created_by_username,
+            e.created_at,
+            e.updated_at
+          FROM expenses e
+          LEFT JOIN users u ON u.id = e.created_by
+          WHERE e.shop_id = ${req.shopId}
+            AND e.deleted_at IS NULL
+            AND (${from}::date IS NULL OR e.expense_date >= ${from}::date)
+            AND (${to}::date IS NULL OR e.expense_date <= ${to}::date)
+            AND (${categoryId}::int IS NULL OR e.category_id = ${categoryId})
+            AND (${source}::text IS NULL OR e.source = ${source})
+            AND (
+              ${likePattern}::text IS NULL
+              OR e.category_name ILIKE ${likePattern} ESCAPE '!'
+              OR COALESCE(e.notes, '') ILIKE ${likePattern} ESCAPE '!'
+            )
+          ORDER BY e.expense_date DESC, e.id DESC
+          LIMIT ${pageLimit} OFFSET ${offset}
+        `;
+
+        const summaryQuery = sql`
+          SELECT
+            COUNT(*)::int AS total_count,
+            COALESCE(SUM(e.amount), 0)::float8 AS total_amount,
+            COUNT(*) FILTER (WHERE NOT e.is_adjustment)::int AS regular_count,
+            COALESCE(SUM(e.amount) FILTER (WHERE NOT e.is_adjustment), 0)::float8 AS regular_total,
+            COUNT(*) FILTER (WHERE e.is_adjustment)::int AS adjustment_count,
+            COALESCE(SUM(e.amount) FILTER (WHERE e.is_adjustment), 0)::float8 AS adjustment_total
+          FROM expenses e
+          WHERE e.shop_id = ${req.shopId}
+            AND e.deleted_at IS NULL
+            AND (${from}::date IS NULL OR e.expense_date >= ${from}::date)
+            AND (${to}::date IS NULL OR e.expense_date <= ${to}::date)
+            AND (${categoryId}::int IS NULL OR e.category_id = ${categoryId})
+            AND (${source}::text IS NULL OR e.source = ${source})
+            AND (
+              ${likePattern}::text IS NULL
+              OR e.category_name ILIKE ${likePattern} ESCAPE '!'
+              OR COALESCE(e.notes, '') ILIKE ${likePattern} ESCAPE '!'
+            )
+        `;
+
+        const [rows, summaryRows] = await Promise.all([pageQuery, summaryQuery]);
+        const agg = summaryRows?.[0] ?? {};
+        const totalCount = Number(agg.total_count) || 0;
+        const round2 = (v) => Number((Number(v) || 0).toFixed(2)) || 0;
+
+        return res.status(200).json({
+          items: rows,
+          total: totalCount,
+          limit: pageLimit,
+          offset,
+          summary: {
+            total: round2(agg.total_amount),
+            count: totalCount,
+            regularTotal: round2(agg.regular_total),
+            regularCount: Number(agg.regular_count) || 0,
+            adjustmentTotal: round2(agg.adjustment_total),
+            adjustmentCount: Number(agg.adjustment_count) || 0,
+          },
+        });
+      }
 
       const rows =
         limit === null

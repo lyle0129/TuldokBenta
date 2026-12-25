@@ -29,6 +29,8 @@ const arrowClass =
  */
 const InventoryList = ({
   items,
+  startIndex = 0,
+  totalCount = items.length,
   lowStockConfig,
   canReorder,
   onMove,
@@ -50,6 +52,7 @@ const InventoryList = ({
   return (
     <div className="space-y-4 text-gray-800 dark:text-gray-100">
       {items.map((item, index) => {
+        const globalIndex = startIndex + index;
         const stock = Number(item.stock) || 0;
         const status = getItemStockStatus(item, normalizedConfig);
         const outOfStock = stock <= 0;
@@ -74,7 +77,7 @@ const InventoryList = ({
                   <button
                     type="button"
                     onClick={() => onMove(item.id, -1)}
-                    disabled={index === 0}
+                    disabled={globalIndex === 0}
                     aria-label={`Move ${item.item_name} up`}
                     className={arrowClass}
                   >
@@ -83,7 +86,7 @@ const InventoryList = ({
                   <button
                     type="button"
                     onClick={() => onMove(item.id, 1)}
-                    disabled={index === items.length - 1}
+                    disabled={globalIndex >= totalCount - 1}
                     aria-label={`Move ${item.item_name} down`}
                     className={arrowClass}
                   >

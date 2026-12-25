@@ -15,6 +15,8 @@ import {
 } from "lucide-react";
 import AttendanceCalendar from "../components/attendance/AttendanceCalendar";
 import Modal from "../components/shared/Modal";
+import Pagination from "../components/shared/Pagination";
+import { pageSlice } from "../utils/sortRows";
 import {
   alertClass,
   cancelButtonClass,
@@ -45,6 +47,8 @@ const DAY_FRACTION_PRESETS = [
   { label: "0.5 (Half Day)", value: "0.5" },
   { label: "1 (Full Day)", value: "1" },
 ];
+
+const LOGS_PER_PAGE = 20;
 
 const sourceBadgeClass = (source) =>
   source === "manager"
@@ -91,6 +95,7 @@ const Attendance = () => {
   const [to, setTo] = useState(initialRange.to);
   const [selectedUserId, setSelectedUserId] = useState("");
   const [listScope, setListScope] = useState("shop"); // "shop" | "all"
+  const [listPage, setListPage] = useState(1);
 
   const calendarRange = useMemo(() => monthDateRange(month), [month]);
 
@@ -197,6 +202,12 @@ const Attendance = () => {
     collectiveShopFilter,
     collectiveWorkerFilter,
   ]);
+
+  const {
+    rows: pagedLogs,
+    totalPages: listTotalPages,
+    page: safeListPage,
+  } = pageSlice(logs, listPage, LOGS_PER_PAGE);
 
   const [editorMode, setEditorMode] = useState(null); // "create" | "edit" | null
   const [editingRow, setEditingRow] = useState(null);
@@ -491,7 +502,10 @@ const Attendance = () => {
           >
             <button
               type="button"
-              onClick={() => setDisplayMode("calendar")}
+              onClick={() => {
+                setDisplayMode("calendar");
+                setListPage(1);
+              }}
               aria-pressed={displayMode === "calendar"}
               className={`min-h-10 px-3 rounded-md text-sm font-medium flex items-center gap-1.5 transition ${
                 displayMode === "calendar"
@@ -504,7 +518,10 @@ const Attendance = () => {
             </button>
             <button
               type="button"
-              onClick={() => setDisplayMode("list")}
+              onClick={() => {
+                setDisplayMode("list");
+                setListPage(1);
+              }}
               aria-pressed={displayMode === "list"}
               className={`min-h-10 px-3 rounded-md text-sm font-medium flex items-center gap-1.5 transition ${
                 displayMode === "list"
@@ -709,6 +726,7 @@ const Attendance = () => {
               value={from}
               onChange={(e) => {
                 setFrom(e.target.value);
+                setListPage(1);
               }}
               className={inputClass}
             />
@@ -724,6 +742,7 @@ const Attendance = () => {
               value={to}
               onChange={(e) => {
                 setTo(e.target.value);
+                setListPage(1);
               }}
               className={inputClass}
             />
@@ -736,7 +755,10 @@ const Attendance = () => {
             <select
               id="attendance-worker-filter"
               value={selectedUserId}
-              onChange={(e) => setSelectedUserId(e.target.value)}
+              onChange={(e) => {
+                setSelectedUserId(e.target.value);
+                setListPage(1);
+              }}
               className={inputClass}
             >
               <option value="">All Workers</option>
@@ -755,7 +777,10 @@ const Attendance = () => {
             <select
               id="attendance-list-scope"
               value={listScope}
-              onChange={(e) => setListScope(e.target.value)}
+              onChange={(e) => {
+                setListScope(e.target.value);
+                setListPage(1);
+              }}
               className={inputClass}
             >
               <option value="shop">Active Shop</option>
@@ -839,7 +864,7 @@ const Attendance = () => {
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-gray-200 dark:divide-gray-700">
-                    {logs.map((row) => {
+                    {pagedLogs.map((row) => {
                       const displayName =
                         row.full_name || row.username || `#${row.user_id}`;
                       const hasOverride =
@@ -979,7 +1004,7 @@ const Attendance = () => {
 
               {/* Mobile/tablet cards */}
               <div className="lg:hidden divide-y divide-gray-200 dark:divide-gray-700">
-                {logs.map((row) => {
+                {pagedLogs.map((row) => {
                   const displayName =
                     row.full_name || row.username || `#${row.user_id}`;
                   const hasOverride =
@@ -1068,6 +1093,18 @@ const Attendance = () => {
                   );
                 })}
               </div>
+
+              {listTotalPages > 1 && (
+                <div className="px-4 pb-4">
+                  <Pagination
+                    currentPage={safeListPage}
+                    totalPages={listTotalPages}
+                    onPageChange={setListPage}
+                    totalItems={logs.length}
+                    pageSize={LOGS_PER_PAGE}
+                  />
+                </div>
+              )}
             </>
           )}
         </div>

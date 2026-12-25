@@ -570,4 +570,94 @@ describe("Expenses page — ledger filters, summary, CRUD & adjustment rules", (
     expect(invalidated).toContainEqual(queryKeys.expenses(1));
     expect(invalidated).toContainEqual(queryKeys.expenseCategories(1));
   });
+
+  it("requests server-side pages, displays full-dataset summary KPIs, and resets to offset 0 on filter change", async () => {
+    const calls = [];
+    const allItems = Array.from({ length: 25 }, (_, i) => ({
+      id: 100 + i,
+      expense_date: "2026-12-10",
+      category_id: 1,
+      category_name: "Rent",
+      amount: "100.00",
+      notes: `Ledger entry #${i + 1}`,
+      is_adjustment: false,
+      source: "manual",
+    }));
+
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (url, options) => {
+        const method = options?.method ?? "GET";
+        const u = String(url);
+        calls.push({ url: u, method });
+
+        if (u.endsWith("/expense-categories") && method === "GET") {
+          return { ok: true, status: 200, json: async () => CATEGORIES };
+        }
+        if (u.includes("/expenses") && method === "GET") {
+          const parsed = new URL(u, "http://localhost");
+          const limit = Number(parsed.searchParams.get("limit")) || 20;
+          const offset = Number(parsed.searchParams.get("offset")) || 0;
+          return {
+            ok: true,
+            status: 200,
+            json: async () => ({
+              items: allItems.slice(offset, offset + limit),
+              total: allItems.length,
+              limit,
+              offset,
+              summary: {
+                total: 2500,
+                count: 25,
+                regularTotal: 2500,
+                regularCount: 25,
+                adjustmentTotal: 0,
+                adjustmentCount: 0,
+              },
+            }),
+          };
+        }
+        return { ok: true, status: 200, json: async () => [] };
+      })
+    );
+
+    renderWithQuery(<Expenses />);
+
+    expect(await screen.findByText("Ledger entry #1")).toBeInTheDocument();
+    expect(screen.getByText("Ledger entry #20")).toBeInTheDocument();
+    expect(screen.queryByText("Ledger entry #21")).toBeNull();
+    expect(screen.getByText("Showing 1–20 of 25")).toBeInTheDocument();
+    expect(screen.getByText("25 entries in filter")).toBeInTheDocument();
+    expect(screen.getAllByText("₱2500.00").length).toBeGreaterThanOrEqual(1);
+
+    fireEvent.click(screen.getByRole("button", { name: "Page 2" }));
+
+    expect(await screen.findByText("Ledger entry #21")).toBeInTheDocument();
+    expect(screen.getByText("Showing 21–25 of 25")).toBeInTheDocument();
+    expect(
+      calls.some(
+        (c) =>
+          c.method === "GET" &&
+          c.url.includes("limit=20") &&
+          c.url.includes("offset=20") &&
+          c.url.includes("paginated=true")
+      )
+    ).toBe(true);
+
+    calls.length = 0;
+    fireEvent.change(screen.getByLabelText("Filter by source"), {
+      target: { value: "manual" },
+    });
+
+    await waitFor(() =>
+      expect(
+        calls.some(
+          (c) =>
+            c.method === "GET" &&
+            c.url.includes("source=manual") &&
+            c.url.includes("offset=0")
+        )
+      ).toBe(true)
+    );
+  });
 });

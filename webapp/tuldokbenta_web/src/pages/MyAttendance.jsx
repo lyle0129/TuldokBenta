@@ -1,6 +1,8 @@
 // pages/MyAttendance.jsx
 import { useMemo, useState } from "react";
 import { Clock } from "lucide-react";
+import Pagination from "../components/shared/Pagination";
+import { pageSlice } from "../utils/sortRows";
 import {
   alertClass,
   inputClass,
@@ -13,13 +15,21 @@ import {
 } from "../hooks/useAttendance";
 
 const round2 = (n) => Math.round(n * 100) / 100;
+const LOGS_PER_PAGE = 20;
 
 const MyAttendance = () => {
   const initialRange = useMemo(() => defaultAttendanceRange(14), []);
   const [from, setFrom] = useState(initialRange.from);
   const [to, setTo] = useState(initialRange.to);
+  const [page, setPage] = useState(1);
 
   const { logs, isLoading, isFetching, error } = useMyAttendance({ from, to });
+
+  const {
+    rows: pagedLogs,
+    totalPages,
+    page: safePage,
+  } = pageSlice(logs, page, LOGS_PER_PAGE);
 
   const totals = useMemo(() => {
     let days = 0;
@@ -61,7 +71,10 @@ const MyAttendance = () => {
             id="my-att-from"
             type="date"
             value={from}
-            onChange={(e) => setFrom(e.target.value)}
+            onChange={(e) => {
+              setFrom(e.target.value);
+              setPage(1);
+            }}
             className={inputClass}
           />
         </div>
@@ -74,7 +87,10 @@ const MyAttendance = () => {
             id="my-att-to"
             type="date"
             value={to}
-            onChange={(e) => setTo(e.target.value)}
+            onChange={(e) => {
+              setTo(e.target.value);
+              setPage(1);
+            }}
             className={inputClass}
           />
         </div>
@@ -132,8 +148,9 @@ const MyAttendance = () => {
             No attendance logs recorded between {from} and {to}.
           </p>
         ) : (
-          <ul className="divide-y divide-gray-200 dark:divide-gray-700">
-            {logs.map((entry) => (
+          <>
+            <ul className="divide-y divide-gray-200 dark:divide-gray-700">
+              {pagedLogs.map((entry) => (
               <li
                 key={entry.id}
                 className="p-4 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2"
@@ -180,8 +197,20 @@ const MyAttendance = () => {
                   </span>
                 </div>
               </li>
-            ))}
-          </ul>
+              ))}
+            </ul>
+            {totalPages > 1 && (
+              <div className="px-4 pb-4">
+                <Pagination
+                  currentPage={safePage}
+                  totalPages={totalPages}
+                  onPageChange={setPage}
+                  totalItems={logs.length}
+                  pageSize={LOGS_PER_PAGE}
+                />
+              </div>
+            )}
+          </>
         )}
       </div>
     </div>

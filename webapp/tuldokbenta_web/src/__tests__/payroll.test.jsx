@@ -823,4 +823,85 @@ describe("MyPayslips (worker self-service view)", () => {
     );
     expect(printSpy).toHaveBeenCalledTimes(1);
   });
+
+  it("paginates PayslipsPanel and AdjustmentsPanel at 15 entries per page", async () => {
+    const payslips = Array.from({ length: 18 }, (_, i) => ({
+      id: 700 + i,
+      shop_id: 1,
+      shop_name: "Spincredible",
+      user_id: 10,
+      username: "ana",
+      full_name: "Ana Santos",
+      period_start: "2026-12-01",
+      period_end: "2026-12-07",
+      status: "draft",
+      daily_rate_snapshot: 550,
+      ot_hourly_rate_snapshot: 85,
+      fold_rate_snapshot: 12,
+      total_days: 1,
+      basic_pay: 550,
+      total_ot_hours: 0,
+      ot_pay: 0,
+      total_folds: 0,
+      fold_commission: 0,
+      gross_pay: 550,
+      total_additions: 0,
+      total_deductions: 0,
+      net_pay: 550,
+      daily_breakdown: [],
+      linked_expense_id: null,
+      paid_at: null,
+      notes: `Payslip note #${i + 1}`,
+    }));
+
+    const adjustments = Array.from({ length: 18 }, (_, i) => ({
+      id: 900 + i,
+      shop_id: 1,
+      user_id: 10,
+      username: "ana",
+      full_name: "Ana Santos",
+      adjustment_date: "2026-12-10",
+      type: "cash_advance",
+      amount: 100,
+      notes: `Adjustment note #${i + 1}`,
+      payslip_id: null,
+      linked_expense_id: null,
+    }));
+
+    vi.stubGlobal(
+      "fetch",
+      vi.fn((url) => {
+        const u = String(url);
+        if (u.includes("/payroll/profiles")) {
+          return Promise.resolve(jsonResponse(200, SAMPLE_WORKERS));
+        }
+        if (u.includes("/payroll/adjustments")) {
+          return Promise.resolve(jsonResponse(200, { adjustments }));
+        }
+        if (u.includes("/payroll/payslips")) {
+          return Promise.resolve(jsonResponse(200, { payslips }));
+        }
+        return Promise.resolve(jsonResponse(200, {}));
+      })
+    );
+
+    renderWithQuery(<Payroll />);
+
+    expect(await screen.findByText("Showing 1–15 of 18")).toBeInTheDocument();
+    expect(screen.getByText("#700")).toBeInTheDocument();
+    expect(screen.queryByText("#715")).toBeNull();
+
+    fireEvent.click(screen.getByRole("button", { name: "Page 2" }));
+    expect(await screen.findByText("Showing 16–18 of 18")).toBeInTheDocument();
+    expect(screen.getByText("#715")).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("tab", { name: "Adjustments & CA" }));
+    expect(await screen.findByText("Showing 1–15 of 18")).toBeInTheDocument();
+    expect(screen.getByText("Adjustment note #1")).toBeInTheDocument();
+    expect(screen.queryByText("Adjustment note #16")).toBeNull();
+
+    fireEvent.click(screen.getByRole("button", { name: "Page 2" }));
+    expect(await screen.findByText("Showing 16–18 of 18")).toBeInTheDocument();
+    expect(screen.getByText("Adjustment note #16")).toBeInTheDocument();
+  });
 });

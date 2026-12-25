@@ -394,6 +394,77 @@ describe("expensesController", () => {
     assert.equal(badRes.statusCode, 400);
   });
 
+  test("returns paginated envelope with SQL summary when paginated=true", async () => {
+    const { recordAudit } = createAuditRecorder();
+
+    const defaultSql = createMockSql([
+      [{ id: 2, amount: "300.00" }],
+      [
+        {
+          total_count: 25,
+          total_amount: 4250.5,
+          regular_count: 23,
+          regular_total: 4750.5,
+          adjustment_count: 2,
+          adjustment_total: -500,
+        },
+      ],
+    ]);
+    const defaultRes = await invokeHandler(
+      makeExpenseHandlers(defaultSql, recordAudit).getExpenses,
+      { shopId: 6, query: { paginated: "true" } }
+    );
+    assert.equal(defaultRes.statusCode, 200);
+    assert.equal(defaultSql.calls.length, 2);
+    assert.match(defaultSql.calls[0].queryText, /LIMIT \? OFFSET \?/);
+    assert.ok(defaultSql.calls[0].values.includes(20));
+    assert.ok(defaultSql.calls[0].values.includes(0));
+    assert.match(defaultSql.calls[1].queryText, /COUNT\(\*\)::int AS total_count/);
+    assert.deepEqual(defaultRes.body, {
+      items: [{ id: 2, amount: "300.00" }],
+      total: 25,
+      limit: 20,
+      offset: 0,
+      summary: {
+        total: 4250.5,
+        count: 25,
+        regularTotal: 4750.5,
+        regularCount: 23,
+        adjustmentTotal: -500,
+        adjustmentCount: 2,
+      },
+    });
+
+    const customSql = createMockSql([
+      [{ id: 21, amount: "100.00" }],
+      [
+        {
+          total_count: 25,
+          total_amount: 4250.5,
+          regular_count: 25,
+          regular_total: 4250.5,
+          adjustment_count: 0,
+          adjustment_total: 0,
+        },
+      ],
+    ]);
+    const customRes = await invokeHandler(
+      makeExpenseHandlers(customSql, recordAudit).getExpenses,
+      { shopId: 6, query: { paginated: "1", limit: "10", offset: "20" } }
+    );
+    assert.equal(customRes.statusCode, 200);
+    assert.ok(customSql.calls[0].values.includes(10));
+    assert.ok(customSql.calls[0].values.includes(20));
+    assert.equal(customRes.body.limit, 10);
+    assert.equal(customRes.body.offset, 20);
+
+    const badFlagRes = await invokeHandler(
+      makeExpenseHandlers(createMockSql(), recordAudit).getExpenses,
+      { shopId: 6, query: { paginated: "yes" } }
+    );
+    assert.equal(badFlagRes.statusCode, 400);
+  });
+
   test("creates manual expense resolving category_id in req.shopId and enforces adjustment rules", async () => {
     const { events, recordAudit } = createAuditRecorder();
 

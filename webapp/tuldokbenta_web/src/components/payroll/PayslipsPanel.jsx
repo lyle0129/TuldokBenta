@@ -21,7 +21,9 @@ import {
 } from "../../hooks/usePayroll";
 import { defaultAttendanceRange, manilaDateString } from "../../hooks/useAttendance";
 import { formatCurrency, formatRangeLabel } from "../../utils/format";
+import { pageSlice } from "../../utils/sortRows";
 import Modal from "../shared/Modal";
+import Pagination from "../shared/Pagination";
 import PayslipDocument from "./PayslipDocument";
 import {
   alertClass,
@@ -46,11 +48,14 @@ const emptyCreateForm = (defaultUserId) => {
   };
 };
 
+const PAYSLIPS_PER_PAGE = 15;
+
 const PayslipsPanel = () => {
   const [userIdFilter, setUserIdFilter] = useState("");
   const [statusFilter, setStatusFilter] = useState("all");
   const [fromFilter, setFromFilter] = useState("");
   const [toFilter, setToFilter] = useState("");
+  const [page, setPage] = useState(1);
 
   const { profiles: workers = [] } = usePayProfiles();
   const {
@@ -280,6 +285,11 @@ const PayslipsPanel = () => {
 
   const liveTotals = computeLivePreviewTotals(preview, selectedAdjustmentIds);
   const rangeInvalid = Boolean(fromFilter && toFilter && fromFilter > toFilter);
+  const {
+    rows: visiblePayslips,
+    totalPages,
+    page: safePage,
+  } = pageSlice(payslips, page, PAYSLIPS_PER_PAGE);
 
   const activeDetailPayslip = detailPayslip ?? viewTarget;
 
@@ -311,7 +321,10 @@ const PayslipsPanel = () => {
           <select
             id="payslip-filter-worker"
             value={userIdFilter}
-            onChange={(e) => setUserIdFilter(e.target.value)}
+            onChange={(e) => {
+              setUserIdFilter(e.target.value);
+              setPage(1);
+            }}
             className={inputClass}
           >
             <option value="">All Workers</option>
@@ -330,7 +343,10 @@ const PayslipsPanel = () => {
           <select
             id="payslip-filter-status"
             value={statusFilter}
-            onChange={(e) => setStatusFilter(e.target.value)}
+            onChange={(e) => {
+              setStatusFilter(e.target.value);
+              setPage(1);
+            }}
             className={inputClass}
           >
             <option value="all">All Statuses</option>
@@ -348,7 +364,10 @@ const PayslipsPanel = () => {
             id="payslip-filter-from"
             type="date"
             value={fromFilter}
-            onChange={(e) => setFromFilter(e.target.value)}
+            onChange={(e) => {
+              setFromFilter(e.target.value);
+              setPage(1);
+            }}
             className={inputClass}
           />
         </div>
@@ -361,7 +380,10 @@ const PayslipsPanel = () => {
             id="payslip-filter-to"
             type="date"
             value={toFilter}
-            onChange={(e) => setToFilter(e.target.value)}
+            onChange={(e) => {
+              setToFilter(e.target.value);
+              setPage(1);
+            }}
             className={inputClass}
           />
         </div>
@@ -398,7 +420,7 @@ const PayslipsPanel = () => {
           </p>
         ) : (
           <div className="space-y-4">
-            {payslips.map((p) => {
+            {visiblePayslips.map((p) => {
               const workerLabel = p.full_name || p.username || `Worker #${p.user_id}`;
               const statusMeta = PAYSLIP_STATUS_META[p.status] ?? {
                 label: p.status,
@@ -544,6 +566,13 @@ const PayslipsPanel = () => {
                 </div>
               );
             })}
+            <Pagination
+              currentPage={safePage}
+              totalPages={totalPages}
+              onPageChange={setPage}
+              totalItems={payslips.length}
+              pageSize={PAYSLIPS_PER_PAGE}
+            />
           </div>
         )}
       </div>

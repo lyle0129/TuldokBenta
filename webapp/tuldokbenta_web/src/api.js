@@ -421,11 +421,21 @@ export const deleteExpenseCategory = (id, reason) => {
 };
 
 /**
- * Lists expenses for the active shop with optional date, category, source, and search filters.
+ * Lists expenses for the active shop with optional date, category, source, search, and pagination filters.
  *
- * @param {{ from?: string, to?: string, category_id?: number|string, source?: string, q?: string, signal?: AbortSignal }} [params]
+ * @param {{ from?: string, to?: string, category_id?: number|string, source?: string, q?: string, limit?: number, offset?: number, paginated?: boolean, signal?: AbortSignal }} [params]
  */
-export const getExpenses = ({ from, to, category_id, source, q, signal } = {}) => {
+export const getExpenses = ({
+  from,
+  to,
+  category_id,
+  source,
+  q,
+  limit,
+  offset,
+  paginated,
+  signal,
+} = {}) => {
   const qs = new URLSearchParams();
   if (from) qs.set("from", from);
   if (to) qs.set("to", to);
@@ -434,6 +444,9 @@ export const getExpenses = ({ from, to, category_id, source, q, signal } = {}) =
   }
   if (source && source !== "all") qs.set("source", source);
   if (q && q.trim()) qs.set("q", q.trim());
+  if (limit !== undefined && limit !== null) qs.set("limit", String(limit));
+  if (offset !== undefined && offset !== null) qs.set("offset", String(offset));
+  if (paginated) qs.set("paginated", "true");
   const query = qs.toString();
   return apiRequest(query ? `/expenses?${query}` : "/expenses", { signal });
 };

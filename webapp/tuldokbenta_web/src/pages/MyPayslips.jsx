@@ -3,6 +3,8 @@ import { useState } from "react";
 import { Eye, FileSpreadsheet, Printer, Store } from "lucide-react";
 import PayslipDocument from "../components/payroll/PayslipDocument";
 import Modal from "../components/shared/Modal";
+import Pagination from "../components/shared/Pagination";
+import { pageSlice } from "../utils/sortRows";
 import {
   alertClass,
   cancelButtonClass,
@@ -15,9 +17,17 @@ import {
 import { PAYSLIP_STATUS_META, useMyPayslips } from "../hooks/usePayroll";
 import { formatCurrency, formatRangeLabel } from "../utils/format";
 
+const PAYSLIPS_PER_PAGE = 10;
+
 const MyPayslips = () => {
   const { payslips, isLoading, isFetching, error } = useMyPayslips();
   const [selectedPayslip, setSelectedPayslip] = useState(null);
+  const [page, setPage] = useState(1);
+  const {
+    rows: visiblePayslips,
+    totalPages,
+    page: safePage,
+  } = pageSlice(payslips, page, PAYSLIPS_PER_PAGE);
 
   return (
     <div className="max-w-5xl mx-auto px-2 sm:px-4 py-4 sm:py-6 space-y-5">
@@ -64,7 +74,7 @@ const MyPayslips = () => {
           </p>
         ) : (
           <div className="space-y-4">
-            {payslips.map((p) => {
+            {visiblePayslips.map((p) => {
               const statusMeta = PAYSLIP_STATUS_META[p.status] ?? {
                 label: p.status,
                 badgeClass:
@@ -167,6 +177,13 @@ const MyPayslips = () => {
                 </div>
               );
             })}
+            <Pagination
+              currentPage={safePage}
+              totalPages={totalPages}
+              onPageChange={setPage}
+              totalItems={payslips.length}
+              pageSize={PAYSLIPS_PER_PAGE}
+            />
           </div>
         )}
       </div>

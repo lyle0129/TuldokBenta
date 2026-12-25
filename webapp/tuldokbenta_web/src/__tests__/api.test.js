@@ -744,6 +744,12 @@ describe('v2 permissions & team workers API helpers', () => {
       source: 'csv_import',
       q: 'soap',
     })
+    await mod.getExpenses({
+      from: '2026-12-01',
+      limit: 20,
+      offset: 40,
+      paginated: true,
+    })
     await mod.createExpense({
       expense_date: '2026-12-14',
       category_id: 3,
@@ -779,6 +785,12 @@ describe('v2 permissions & team workers API helpers', () => {
       ['/expense-categories/9', 'DELETE', '6', { reason: 'Merged' }],
       [
         '/expenses?from=2026-12-01&to=2026-12-31&category_id=3&source=csv_import&q=soap',
+        'GET',
+        '6',
+        undefined,
+      ],
+      [
+        '/expenses?from=2026-12-01&limit=20&offset=40&paginated=true',
         'GET',
         '6',
         undefined,

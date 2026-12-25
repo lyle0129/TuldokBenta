@@ -6,7 +6,9 @@ import { usePayProfiles } from "../../hooks/usePayProfiles";
 import { ADJUSTMENT_TYPE_META, usePayrollAdjustments } from "../../hooks/usePayroll";
 import { manilaDateString } from "../../hooks/useAttendance";
 import { formatCurrency } from "../../utils/format";
+import { pageSlice } from "../../utils/sortRows";
 import Modal from "../shared/Modal";
+import Pagination from "../shared/Pagination";
 import {
   alertClass,
   cancelButtonClass,
@@ -28,11 +30,14 @@ const emptyFormFor = (defaultUserId, today) => ({
   post_to_expenses: false,
 });
 
+const ADJUSTMENTS_PER_PAGE = 15;
+
 const AdjustmentsPanel = () => {
   const [userIdFilter, setUserIdFilter] = useState("");
   const [settledFilter, setSettledFilter] = useState("all");
   const [fromFilter, setFromFilter] = useState("");
   const [toFilter, setToFilter] = useState("");
+  const [page, setPage] = useState(1);
 
   const { profiles: workers = [] } = usePayProfiles();
   const {
@@ -131,6 +136,11 @@ const AdjustmentsPanel = () => {
   };
 
   const rangeInvalid = Boolean(fromFilter && toFilter && fromFilter > toFilter);
+  const {
+    rows: visibleAdjustments,
+    totalPages,
+    page: safePage,
+  } = pageSlice(adjustments, page, ADJUSTMENTS_PER_PAGE);
 
   return (
     <div className="space-y-4">
@@ -160,7 +170,10 @@ const AdjustmentsPanel = () => {
           <select
             id="adj-filter-worker"
             value={userIdFilter}
-            onChange={(e) => setUserIdFilter(e.target.value)}
+            onChange={(e) => {
+              setUserIdFilter(e.target.value);
+              setPage(1);
+            }}
             className={inputClass}
           >
             <option value="">All Workers</option>
@@ -179,7 +192,10 @@ const AdjustmentsPanel = () => {
           <select
             id="adj-filter-settled"
             value={settledFilter}
-            onChange={(e) => setSettledFilter(e.target.value)}
+            onChange={(e) => {
+              setSettledFilter(e.target.value);
+              setPage(1);
+            }}
             className={inputClass}
           >
             <option value="all">All</option>
@@ -196,7 +212,10 @@ const AdjustmentsPanel = () => {
             id="adj-filter-from"
             type="date"
             value={fromFilter}
-            onChange={(e) => setFromFilter(e.target.value)}
+            onChange={(e) => {
+              setFromFilter(e.target.value);
+              setPage(1);
+            }}
             className={inputClass}
           />
         </div>
@@ -209,7 +228,10 @@ const AdjustmentsPanel = () => {
             id="adj-filter-to"
             type="date"
             value={toFilter}
-            onChange={(e) => setToFilter(e.target.value)}
+            onChange={(e) => {
+              setToFilter(e.target.value);
+              setPage(1);
+            }}
             className={inputClass}
           />
         </div>
@@ -246,7 +268,7 @@ const AdjustmentsPanel = () => {
           </p>
         ) : (
           <div className="space-y-3">
-            {adjustments.map((adj) => {
+            {visibleAdjustments.map((adj) => {
               const workerLabel = adj.full_name || adj.username || `Worker #${adj.user_id}`;
               const meta = ADJUSTMENT_TYPE_META[adj.type] ?? {
                 label: adj.type,
@@ -327,6 +349,13 @@ const AdjustmentsPanel = () => {
                 </div>
               );
             })}
+            <Pagination
+              currentPage={safePage}
+              totalPages={totalPages}
+              onPageChange={setPage}
+              totalItems={adjustments.length}
+              pageSize={ADJUSTMENTS_PER_PAGE}
+            />
           </div>
         )}
       </div>

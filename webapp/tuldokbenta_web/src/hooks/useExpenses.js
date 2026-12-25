@@ -1,6 +1,12 @@
 // hooks/useExpenses.js
 import { useMemo } from "react";
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import {
+  keepPreviousData,
+  useMutation,
+  useQuery,
+  useQueryClient,
+} from "@tanstack/react-query";
+import { pageSlice } from "../utils/sortRows";
 import {
   checkExpenseImportHashes as checkExpenseImportHashesApi,
   createExpense as createExpenseApi,
@@ -23,6 +29,35 @@ const normalizeCategories = (data) =>
 
 const normalizeExpenses = (data) =>
   Array.isArray(data) ? data : (data?.expenses ?? data?.items ?? []);
+
+const computeExpenseSummary = (rows) => {
+  let total = 0;
+  let regularTotal = 0;
+  let regularCount = 0;
+  let adjustmentTotal = 0;
+  let adjustmentCount = 0;
+
+  for (const exp of rows) {
+    const amt = Number(exp.amount) || 0;
+    total += amt;
+    if (exp.is_adjustment) {
+      adjustmentTotal += amt;
+      adjustmentCount += 1;
+    } else {
+      regularTotal += amt;
+      regularCount += 1;
+    }
+  }
+
+  return {
+    total,
+    count: rows.length,
+    regularTotal,
+    regularCount,
+    adjustmentTotal,
+    adjustmentCount,
+  };
+};
 
 const IMPORT_CHECK_BATCH_SIZE = 2000;
 const IMPORT_COMMIT_BATCH_SIZE = 200;
@@ -200,11 +235,16 @@ export const useExpenseCategories = () => {
 /**
  * Filtered expense ledger for the active shop, plus CRUD mutations.
  *
- * @param {{ from?: string, to?: string, category_id?: string|number, source?: string, q?: string }} [filters]
+ * @param {{ from?: string, to?: string, category_id?: string|number, source?: string, q?: string, page?: number, pageSize?: number|null, paginated?: boolean }} [filters]
  */
 export const useExpenses = (filters = {}) => {
   const queryClient = useQueryClient();
   const shopId = useActiveShopId();
+
+  const isPaginated = Boolean(filters?.paginated || filters?.pageSize);
+  const limit = isPaginated ? Number(filters?.pageSize) || 20 : null;
+  const safePage = isPaginated ? Math.max(1, Number(filters?.page) || 1) : 1;
+  const offset = isPaginated ? (safePage - 1) * limit : 0;
 
   const normalizedFilters = useMemo(
     () => ({
@@ -218,8 +258,18 @@ export const useExpenses = (filters = {}) => {
           : "",
       source: filters?.source || "all",
       q: typeof filters?.q === "string" ? filters.q.trim() : "",
+      ...(isPaginated ? { limit, offset, paginated: true } : {}),
     }),
-    [filters?.from, filters?.to, filters?.category_id, filters?.source, filters?.q]
+    [
+      filters?.from,
+      filters?.to,
+      filters?.category_id,
+      filters?.source,
+      filters?.q,
+      isPaginated,
+      limit,
+      offset,
+    ]
   );
 
   const { data, isLoading, isFetching, error } = useQuery({
@@ -227,9 +277,30 @@ export const useExpenses = (filters = {}) => {
     queryFn: ({ signal }) => getExpenses({ ...normalizedFilters, signal }),
     staleTime: staleTimes.expenses,
     enabled: Boolean(shopId),
+    ...(isPaginated ? { placeholderData: keepPreviousData } : {}),
   });
 
-  const expenses = useMemo(() => normalizeExpenses(data), [data]);
+  const { expenses, total, summary } = useMemo(() => {
+    if (
+      data &&
+      !Array.isArray(data) &&
+      Array.isArray(data.items) &&
+      typeof data.total === "number"
+    ) {
+      return {
+        expenses: data.items,
+        total: data.total,
+        summary: data.summary ?? computeExpenseSummary(data.items),
+      };
+    }
+
+    const allRows = normalizeExpenses(data);
+    return {
+      expenses: isPaginated ? pageSlice(allRows, safePage, limit).rows : allRows,
+      total: allRows.length,
+      summary: computeExpenseSummary(allRows),
+    };
+  }, [data, isPaginated, safePage, limit]);
 
   const invalidateExpensesAndCategories = () =>
     Promise.all([
@@ -359,6 +430,8 @@ export const useExpenses = (filters = {}) => {
 
   return {
     expenses,
+    total,
+    summary,
     isLoading,
     isFetching,
     error: error?.message ?? null,

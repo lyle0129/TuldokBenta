@@ -5,7 +5,9 @@ import { useInventory } from "../hooks/useInventory";
 import { useShopProfile } from "../hooks/useShopProfile";
 import { useFeedback } from "../context/FeedbackContext";
 import SearchInput from "../components/shared/SearchInput";
+import Pagination from "../components/shared/Pagination";
 import ConfirmDialog from "../components/shared/ConfirmDialog";
+import { pageSlice } from "../utils/sortRows";
 import InventoryList from "../components/inventory/InventoryList";
 import AddItemModal from "../components/inventory/AddItemModal";
 import EditItemModal from "../components/inventory/EditItemModal";
@@ -19,6 +21,7 @@ import {
 } from "../utils/lowStock";
 
 const ALL = "__all__";
+const ITEMS_PER_PAGE = 20;
 
 /**
  * The item catalog. Toolbar panel over list panel, mirroring Closed Sales.
@@ -55,10 +58,12 @@ const Inventory = () => {
     if (next) params.set("filter", "low");
     else params.delete("filter");
     setSearchParams(params, { replace: true });
+    setPage(1);
   };
 
   const [query, setQuery] = useState("");
   const [classification, setClassification] = useState(ALL);
+  const [page, setPage] = useState(1);
 
   const [isAdding, setIsAdding] = useState(false);
   const [isLowStockOpen, setIsLowStockOpen] = useState(false);
@@ -112,6 +117,12 @@ const Inventory = () => {
   // what is on screen is the full catalog.
   const isFiltered = term !== "" || classification !== ALL || lowOnly;
   const canReorder = !isFiltered;
+
+  const {
+    rows: pagedItems,
+    totalPages,
+    page: safePage,
+  } = pageSlice(visibleItems, page, ITEMS_PER_PAGE);
 
   const lowCount = lowStockAlerts.all.length;
   const commCount = inventory.filter(
@@ -219,7 +230,10 @@ const Inventory = () => {
         <div className="flex flex-col sm:flex-row gap-3">
           <SearchInput
             value={query}
-            onChange={setQuery}
+            onChange={(val) => {
+              setQuery(val);
+              setPage(1);
+            }}
             placeholder="Search items…"
             ariaLabel="Search inventory"
             className="flex-1"
@@ -276,7 +290,10 @@ const Inventory = () => {
               type="button"
               role="tab"
               aria-selected={classification === ALL}
-              onClick={() => setClassification(ALL)}
+              onClick={() => {
+                setClassification(ALL);
+                setPage(1);
+              }}
               className={tabClass(classification === ALL)}
             >
               All
@@ -287,7 +304,10 @@ const Inventory = () => {
                 type="button"
                 role="tab"
                 aria-selected={classification === cls}
-                onClick={() => setClassification(cls)}
+                onClick={() => {
+                  setClassification(cls);
+                  setPage(1);
+                }}
                 className={tabClass(classification === cls)}
               >
                 {cls}
@@ -346,20 +366,31 @@ const Inventory = () => {
             {error}
           </p>
         ) : (
-          <InventoryList
-            items={visibleItems}
-            lowStockConfig={lowStockConfig}
-            canReorder={canReorder}
-            onMove={moveItem}
-            onRestock={setRestockingItem}
-            onEdit={setEditingItem}
-            onDelete={setDeletingItem}
-            emptyMessage={
-              inventory.length === 0
-                ? "No items yet. Add your first one above."
-                : `No items match ${term ? `“${query}”` : "this filter"}.`
-            }
-          />
+          <>
+            <InventoryList
+              items={pagedItems}
+              startIndex={(safePage - 1) * ITEMS_PER_PAGE}
+              totalCount={visibleItems.length}
+              lowStockConfig={lowStockConfig}
+              canReorder={canReorder}
+              onMove={moveItem}
+              onRestock={setRestockingItem}
+              onEdit={setEditingItem}
+              onDelete={setDeletingItem}
+              emptyMessage={
+                inventory.length === 0
+                  ? "No items yet. Add your first one above."
+                  : `No items match ${term ? `“${query}”` : "this filter"}.`
+              }
+            />
+            <Pagination
+              currentPage={safePage}
+              totalPages={totalPages}
+              onPageChange={setPage}
+              totalItems={visibleItems.length}
+              pageSize={ITEMS_PER_PAGE}
+            />
+          </>
         )}
       </SurfaceCard>
 

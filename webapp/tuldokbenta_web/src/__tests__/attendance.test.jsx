@@ -724,4 +724,59 @@ describe("TimeClock (shop kiosk one-tap clock in & out)", () => {
       await screen.findByText(/This account is not configured to clock in workers/i)
     ).toBeInTheDocument();
   });
+
+  it("paginates Attendance list view at 20 logs per page", async () => {
+    const workers = [
+      { user_id: 10, username: "ana", full_name: "Ana Santos", role: "worker", is_active: true },
+    ];
+    const logs = Array.from({ length: 25 }, (_, i) => ({
+      id: 500 + i,
+      shop_id: 1,
+      user_id: 10,
+      username: "ana",
+      full_name: "Ana Santos",
+      work_date: `2026-12-${String((i % 28) + 1).padStart(2, "0")}`,
+      time_in: null,
+      time_out: null,
+      break_minutes: 60,
+      day_fraction: 1,
+      ot_hours: 0,
+      fold_share_override: null,
+      source: "manager",
+      notes: `Shift note #${i + 1}`,
+      shop_day_folds: 0,
+      on_duty_count: 1,
+      auto_fold_share: 0,
+      effective_fold_share: 0,
+    }));
+
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(() =>
+        Promise.resolve(
+          jsonResponse(200, {
+            from: "2026-12-01",
+            to: "2026-12-28",
+            has_fold_services: true,
+            workers,
+            daily_folds: {},
+            logs,
+          })
+        )
+      )
+    );
+
+    renderWithQuery(<Attendance />);
+    await screen.findByRole("button", { name: "List" });
+    fireEvent.click(screen.getByRole("button", { name: "List" }));
+
+    expect(await screen.findByText("Showing 1–20 of 25")).toBeInTheDocument();
+    expect(screen.getAllByText("Shift note #1").length).toBeGreaterThanOrEqual(1);
+    expect(screen.queryByText("Shift note #21")).toBeNull();
+
+    fireEvent.click(screen.getByRole("button", { name: "Page 2" }));
+    expect(await screen.findByText("Showing 21–25 of 25")).toBeInTheDocument();
+    expect(screen.getAllByText("Shift note #21").length).toBeGreaterThanOrEqual(1);
+    expect(screen.queryByText("Shift note #1")).toBeNull();
+  });
 });
