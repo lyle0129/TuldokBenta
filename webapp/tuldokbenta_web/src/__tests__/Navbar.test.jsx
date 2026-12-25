@@ -30,7 +30,12 @@ import { clearQueryCache } from "../queryClient";
 vi.mock("../api", () => ({ apiRequest: vi.fn(() => Promise.resolve({})) }));
 import { apiRequest } from "../api";
 
-const signIn = (role = ROLES.MANAGER, full_name = "Ada Reyes", permissions = undefined) =>
+const signIn = (
+  role = ROLES.MANAGER,
+  full_name = "Ada Reyes",
+  permissions = undefined,
+  extraUser = {}
+) =>
   setSession({
     accessToken: "access",
     refreshToken: "refresh",
@@ -41,6 +46,7 @@ const signIn = (role = ROLES.MANAGER, full_name = "Ada Reyes", permissions = und
       role,
       must_change_password: false,
       ...(permissions !== undefined ? { permissions } : {}),
+      ...extraUser,
     },
     shops: [{ id: 1, name: "Spincredible", slug: "spincredible" }],
   });
@@ -136,6 +142,18 @@ describe("sections follow the role", () => {
     expect(
       within(salesMenu).getByRole("menuitem", { name: "Daily Overview" })
     ).toHaveAttribute("href", "/daily-overview");
+  });
+
+  it("hides Time Clock for workers with can_use_time_clock set to false", () => {
+    signIn(ROLES.WORKER, "Rhod", undefined, { can_use_time_clock: false });
+    renderAt();
+
+    fireEvent.click(screen.getByRole("button", { name: /My Work/ }));
+    const myWorkMenu = screen.getByRole("menu", { name: "My Work" });
+    expect(within(myWorkMenu).queryByRole("menuitem", { name: "Time Clock" })).toBeNull();
+    expect(
+      within(myWorkMenu).getByRole("menuitem", { name: "My Schedule" })
+    ).toHaveAttribute("href", "/my-schedule");
   });
 
   it("gives a manager everything but the console", () => {

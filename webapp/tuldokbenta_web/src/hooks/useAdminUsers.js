@@ -10,7 +10,11 @@
 // of those rules changes.
 
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { apiRequest, updateUserPermissions as putUserPermissions } from "../api";
+import {
+  apiRequest,
+  setUserKioskWorkers as putUserKioskWorkers,
+  updateUserPermissions as putUserPermissions,
+} from "../api";
 import { queryKeys } from "../queryClient";
 
 /**
@@ -98,6 +102,11 @@ export const useAdminUsers = () => {
     onSuccess: invalidate,
   });
 
+  const kioskWorkersMutation = useMutation({
+    mutationFn: ({ id, workerIds }) => putUserKioskWorkers(id, workerIds),
+    onSuccess: invalidate,
+  });
+
   const mutations = [
     createMutation,
     updateMutation,
@@ -106,6 +115,7 @@ export const useAdminUsers = () => {
     passwordMutation,
     deleteMutation,
     permissionsMutation,
+    kioskWorkersMutation,
   ];
 
   const resetErrors = () => mutations.forEach((m) => m.reset());
@@ -144,6 +154,12 @@ export const useAdminUsers = () => {
         permissionsMutation,
         { id, permissions },
         "Error updating user permissions:"
+      ),
+    setUserKioskWorkers: (id, workerIds) =>
+      run(
+        kioskWorkersMutation,
+        { id, workerIds },
+        "Error updating Time Clock workers:"
       ),
   };
 };

@@ -14,6 +14,7 @@ import UsersList from "../components/admin/UsersList";
 import AddUserModal from "../components/admin/AddUserModal";
 import EditUserModal from "../components/admin/EditUserModal";
 import AssignShopsModal from "../components/admin/AssignShopsModal";
+import KioskWorkersModal from "../components/admin/KioskWorkersModal";
 import ResetPasswordModal from "../components/admin/ResetPasswordModal";
 import UserPermissionsModal from "../components/admin/UserPermissionsModal";
 import { alertClass } from "../components/shared/fieldStyles";
@@ -72,6 +73,7 @@ const AdminUsers = () => {
     updateUser,
     setUserActive,
     setUserShops,
+    setUserKioskWorkers,
     resetPassword,
     deleteUser,
     updateUserPermissions,
@@ -87,12 +89,24 @@ const AdminUsers = () => {
   const [isAdding, setIsAdding] = useState(false);
   const [editingUser, setEditingUser] = useState(null);
   const [assigningUser, setAssigningUser] = useState(null);
+  const [kioskUser, setKioskUser] = useState(null);
   const [permissionsUser, setPermissionsUser] = useState(null);
   const [resettingUser, setResettingUser] = useState(null);
   const [togglingUser, setTogglingUser] = useState(null);
   const [deletingUser, setDeletingUser] = useState(null);
 
   const byId = useMemo(() => shopsById(shops), [shops]);
+  const workerCandidates = useMemo(
+    () => users.filter((u) => u.role === "worker"),
+    [users]
+  );
+  const workersById = useMemo(() => {
+    const map = {};
+    for (const w of workerCandidates) {
+      map[w.id] = w;
+    }
+    return map;
+  }, [workerCandidates]);
   const term = query.trim().toLowerCase();
 
   const matchingUsers = useMemo(() => {
@@ -141,6 +155,13 @@ const AdminUsers = () => {
     if (await setUserShops(id, shopIds)) {
       setAssigningUser(null);
       showSuccess("Shop assignments updated.", "Shops Assigned");
+    }
+  };
+
+  const handleKioskWorkersSave = async (id, workerIds) => {
+    if (await setUserKioskWorkers(id, workerIds)) {
+      setKioskUser(null);
+      showSuccess("Time Clock workers updated.", "Time Clock Updated");
     }
   };
 
@@ -193,6 +214,7 @@ const AdminUsers = () => {
     isAdding ||
     editingUser !== null ||
     assigningUser !== null ||
+    kioskUser !== null ||
     permissionsUser !== null ||
     resettingUser !== null;
 
@@ -284,9 +306,11 @@ const AdminUsers = () => {
             <UsersList
               users={visibleUsers}
               shopsById={byId}
+              workersById={workersById}
               currentUserId={session?.user?.id ?? null}
               onEdit={openModal(setEditingUser)}
               onAssignShops={openModal(setAssigningUser)}
+              onKioskWorkers={openModal(setKioskUser)}
               onPermissions={openModal(setPermissionsUser)}
               onResetPassword={openModal(setResettingUser)}
               onToggleActive={openModal(setTogglingUser)}
@@ -334,6 +358,15 @@ const AdminUsers = () => {
         shops={shops}
         onClose={() => setAssigningUser(null)}
         onSubmit={handleAssignSave}
+        isSubmitting={isMutating}
+        errorMessage={mutationError}
+      />
+
+      <KioskWorkersModal
+        user={kioskUser}
+        candidates={workerCandidates}
+        onClose={() => setKioskUser(null)}
+        onSubmit={handleKioskWorkersSave}
         isSubmitting={isMutating}
         errorMessage={mutationError}
       />

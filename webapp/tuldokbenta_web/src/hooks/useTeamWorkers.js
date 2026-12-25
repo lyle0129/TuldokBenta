@@ -4,9 +4,11 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   createTeamWorker,
   deactivateTeamWorker,
+  getTeamClockInCandidates,
   getTeamWorkers,
   reactivateTeamWorker,
   resetTeamWorkerPassword,
+  setTeamWorkerKioskWorkers,
   updateTeamWorker,
 } from "../api";
 import { queryKeys } from "../queryClient";
@@ -16,6 +18,7 @@ export const useTeamWorkers = () => {
   const queryClient = useQueryClient();
   const shopId = useActiveShopId();
   const key = queryKeys.teamWorkers(shopId);
+  const candidatesKey = queryKeys.teamClockInCandidates(shopId);
 
   const { data, isLoading, error } = useQuery({
     queryKey: key,
@@ -24,7 +27,15 @@ export const useTeamWorkers = () => {
     staleTime: 0,
   });
 
+  const { data: candidatesData, isLoading: isLoadingCandidates } = useQuery({
+    queryKey: candidatesKey,
+    queryFn: ({ signal }) => getTeamClockInCandidates({ signal }),
+    enabled: Boolean(shopId),
+    staleTime: 0,
+  });
+
   const workers = Array.isArray(data) ? data : (data?.workers ?? []);
+  const clockInCandidates = Array.isArray(candidatesData) ? candidatesData : [];
 
   const invalidate = () =>
     shopId
@@ -52,11 +63,17 @@ export const useTeamWorkers = () => {
     onSuccess: invalidate,
   });
 
+  const kioskWorkersMutation = useMutation({
+    mutationFn: ({ id, workerIds }) => setTeamWorkerKioskWorkers(id, workerIds),
+    onSuccess: invalidate,
+  });
+
   const mutations = [
     createMutation,
     updateMutation,
     activeMutation,
     passwordMutation,
+    kioskWorkersMutation,
   ];
 
   const resetErrors = () => mutations.forEach((m) => m.reset());
@@ -74,7 +91,9 @@ export const useTeamWorkers = () => {
 
   return {
     workers,
+    clockInCandidates,
     isLoading: Boolean(shopId) && isLoading,
+    isLoadingCandidates: Boolean(shopId) && isLoadingCandidates,
     error: error?.message ?? null,
     mutationError: mutations.find((m) => m.error)?.error?.message ?? null,
     isMutating: mutations.some((m) => m.isPending),
@@ -84,6 +103,12 @@ export const useTeamWorkers = () => {
       run(createMutation, worker, "Error creating worker:"),
     updateWorker: (id, updates) =>
       run(updateMutation, { id, updates }, "Error updating worker:"),
+    setWorkerKioskWorkers: (id, workerIds) =>
+      run(
+        kioskWorkersMutation,
+        { id, workerIds },
+        "Error updating Time Clock workers:"
+      ),
     setWorkerActive: (id, active) =>
       run(activeMutation, { id, active }, "Error changing worker status:"),
     resetWorkerPassword: (id, password) =>

@@ -42,6 +42,7 @@ import {
   buildOverrideMap,
   parsePermissionOverridesPayload,
 } from "../utils/permissions.js";
+import { parseKioskWorkerIds } from "../utils/workforce.js";
 
 const UNIQUE_VIOLATION = "23505";
 /** foreign_key_violation — an unknown shop id, or an account that acted after we counted. */
@@ -110,9 +111,9 @@ const shopIdsFor = async (userId) => {
 // GET /api/admin/users
 export const makeListUsers = (db) => async (req, res) => {
   try {
-    // One grouped query for users+shops and one flat read of user_permissions
-    // (avoiding a Cartesian product between user_shops and user_permissions).
-    const [rows, permissionRows] = await Promise.all([
+    // One grouped query for users+shops, one flat read of user_permissions,
+    // and one flat read of kiosk_clock_in_workers (avoiding Cartesian products).
+    const [rows, permissionRows, kioskRows] = await Promise.all([
       db`
         SELECT u.id, u.username, u.full_name, u.role, u.is_active, u.must_change_password,
                u.last_login_at,
@@ -128,6 +129,11 @@ export const makeListUsers = (db) => async (req, res) => {
           FROM user_permissions
          ORDER BY user_id, permission
       `,
+      db`
+        SELECT kiosk_user_id, worker_user_id
+          FROM kiosk_clock_in_workers
+         ORDER BY kiosk_user_id, worker_user_id
+      `,
     ]);
 
     const overridesByUserId = new Map();
@@ -135,6 +141,13 @@ export const makeListUsers = (db) => async (req, res) => {
       const uid = Number(permRow.user_id);
       if (!overridesByUserId.has(uid)) overridesByUserId.set(uid, []);
       overridesByUserId.get(uid).push(permRow);
+    }
+
+    const kioskByUserId = new Map();
+    for (const kRow of kioskRows ?? []) {
+      const kid = Number(kRow.kiosk_user_id);
+      if (!kioskByUserId.has(kid)) kioskByUserId.set(kid, []);
+      kioskByUserId.get(kid).push(Number(kRow.worker_user_id));
     }
 
     // toPublicUser even though the SELECT is already narrow: it is the one shape
@@ -146,6 +159,7 @@ export const makeListUsers = (db) => async (req, res) => {
         return {
           ...toPublicUser(row),
           shop_ids: (row.shop_ids ?? []).map(Number),
+          kiosk_worker_ids: kioskByUserId.get(Number(row.id)) ?? [],
           permissions: resolveEffectivePermissions(row.role, userOverrides),
           permission_overrides: buildOverrideMap(userOverrides),
         };
@@ -546,6 +560,82 @@ export const makeUpdateUserPermissions = (db, writeAudit) => async (req, res) =>
 };
 
 export const updateUserPermissions = makeUpdateUserPermissions(sql, auditQuery);
+
+// PUT /api/admin/users/:id/kiosk-workers
+export const makeSetUserKioskWorkers = (db, writeAudit) => async (req, res) => {
+  try {
+    const id = asId(req.params.id);
+    if (!id) return res.status(400).json({ message: "Invalid user id" });
+
+    const [user] = await db`SELECT * FROM users WHERE id = ${id}`;
+    if (!user) return res.status(404).json({ message: "User not found" });
+
+    if (user.role !== "worker") {
+      return res.status(400).json({
+        message: "Time Clock worker lists can only be configured on worker accounts",
+      });
+    }
+
+    const parsed = parseKioskWorkerIds(req.body?.worker_ids, id);
+    if (!parsed.ok) {
+      return res.status(400).json({ message: parsed.message });
+    }
+    const workerIds = parsed.value;
+
+    if (workerIds.length > 0) {
+      const targetRows = await db`
+        SELECT id, role
+          FROM users
+         WHERE id = ANY(${workerIds}::int[])
+      `;
+      if (targetRows.length !== workerIds.length) {
+        return res
+          .status(400)
+          .json({ message: "One or more selected workers do not exist" });
+      }
+      if (targetRows.some((row) => row.role !== "worker")) {
+        return res.status(400).json({
+          message: "Only worker accounts can be added to a Time Clock list",
+        });
+      }
+    }
+
+    const beforeRows = await db`
+      SELECT worker_user_id
+        FROM kiosk_clock_in_workers
+       WHERE kiosk_user_id = ${id}
+       ORDER BY worker_user_id
+    `;
+    const before = beforeRows.map((row) => Number(row.worker_user_id));
+
+    await db.transaction([
+      db`DELETE FROM kiosk_clock_in_workers WHERE kiosk_user_id = ${id}`,
+      ...workerIds.map(
+        (workerId) => db`
+          INSERT INTO kiosk_clock_in_workers (kiosk_user_id, worker_user_id, assigned_by)
+          VALUES (${id}, ${workerId}, ${req.user?.id ?? null})
+        `
+      ),
+      writeAudit(req, {
+        action: ACTIONS.user.kioskWorkersChanged,
+        shop_id: null,
+        entity_type: "user",
+        entity_id: id,
+        entity_label: user.username,
+        changes: {
+          before: { worker_ids: before },
+          after: { worker_ids: workerIds },
+        },
+      }),
+    ]);
+
+    res.status(200).json({ ...toPublicUser(user), kiosk_worker_ids: workerIds });
+  } catch (error) {
+    return fail(res, error, "Error updating Time Clock workers");
+  }
+};
+
+export const setUserKioskWorkers = makeSetUserKioskWorkers(sql, auditQuery);
 
 // DELETE /api/admin/users/:id
 export const deleteUser = async (req, res) => {

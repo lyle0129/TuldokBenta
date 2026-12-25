@@ -703,4 +703,25 @@ describe("TimeClock (shop kiosk one-tap clock in & out)", () => {
       await screen.findByText(/Ana Santos clocked out \(1 day, 1 OT hrs\)\./)
     ).toBeInTheDocument();
   });
+
+  it("shows clear notice when account is not configured for Time Clock", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(() =>
+        Promise.resolve(
+          jsonResponse(200, {
+            today: "2026-12-14",
+            kiosk_configured: false,
+            workers: [],
+            logs: [],
+          })
+        )
+      )
+    );
+
+    renderWithQuery(<TimeClock />);
+    expect(
+      await screen.findByText(/This account is not configured to clock in workers/i)
+    ).toBeInTheDocument();
+  });
 });

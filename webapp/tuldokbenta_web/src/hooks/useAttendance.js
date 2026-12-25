@@ -374,6 +374,7 @@ export const useTimeClock = () => {
   return {
     data: data ?? null,
     today: data?.today ?? manilaDateString(),
+    kioskConfigured: data?.kiosk_configured ?? true,
     workers: data?.workers ?? [],
     logs,
     openShifts,

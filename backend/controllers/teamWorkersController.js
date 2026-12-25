@@ -23,6 +23,7 @@ import {
 import { toPublicUser } from "../utils/users.js";
 import { toErrorResponse } from "../utils/saleItems.js";
 import { auditQuery, diff, ACTIONS } from "../utils/audit.js";
+import { canActorManageWorker, parseKioskWorkerIds } from "../utils/workforce.js";
 
 const UNIQUE_VIOLATION = "23505";
 
@@ -65,6 +66,7 @@ const toPublicWorker = (row, shopIds) => ({
   ...toPublicUser(row),
   manager_id: row.manager_id ?? null,
   shop_ids: (shopIds ?? row.shop_ids ?? []).map(Number),
+  kiosk_worker_ids: (row.kiosk_worker_ids ?? []).map(Number),
 });
 
 /**
@@ -153,7 +155,16 @@ export const makeTeamWorkersHandlers = (
                  ARRAY_AGG(us_all.shop_id ORDER BY us_all.shop_id)
                    FILTER (WHERE us_all.shop_id IS NOT NULL),
                  '{}'::int[]
-               ) AS shop_ids
+               ) AS shop_ids,
+               COALESCE(
+                 ARRAY(
+                   SELECT kcw.worker_user_id
+                     FROM kiosk_clock_in_workers kcw
+                    WHERE kcw.kiosk_user_id = u.id
+                    ORDER BY kcw.worker_user_id
+                 ),
+                 '{}'::int[]
+               ) AS kiosk_worker_ids
           FROM users u
           INNER JOIN user_shops us_scope
              ON us_scope.user_id = u.id AND us_scope.shop_id = ${shopId}
@@ -392,10 +403,131 @@ export const makeTeamWorkersHandlers = (
     }
   };
 
+  // GET /api/team/workers/clock-in-candidates
+  const listClockInCandidates = async (req, res) => {
+    try {
+      const shopId = resolveShopContext(req, res);
+      if (!shopId) return;
+
+      const isSuperAdmin = req.user?.role === "super_admin";
+      const actorId = asId(req.user?.id);
+      if (!isSuperAdmin && !actorId) {
+        return res
+          .status(403)
+          .json({ message: "You do not have permission for this action" });
+      }
+
+      const rows = await db`
+        SELECT u.id, u.username, u.full_name, u.is_active
+          FROM users u
+         WHERE u.role = 'worker'
+           AND (${isSuperAdmin}::boolean OR u.manager_id IS NULL OR u.manager_id = ${actorId}::int)
+         ORDER BY u.is_active DESC, u.full_name ASC, u.username ASC
+      `;
+
+      return res.status(200).json(
+        rows.map((row) => ({
+          id: Number(row.id),
+          username: row.username,
+          full_name: row.full_name,
+          is_active: Boolean(row.is_active),
+        }))
+      );
+    } catch (error) {
+      return fail(res, error, "Error listing Time Clock worker candidates");
+    }
+  };
+
+  // PUT /api/team/workers/:id/kiosk-workers
+  const setWorkerKioskWorkers = async (req, res) => {
+    try {
+      const shopId = resolveShopContext(req, res);
+      if (!shopId) return;
+
+      const target = await findScopedWorker(db, req, res, shopId);
+      if (!target) return;
+
+      const parsed = parseKioskWorkerIds(req.body?.worker_ids, target.id);
+      if (!parsed.ok) {
+        return res.status(400).json({ message: parsed.message });
+      }
+      const workerIds = parsed.value;
+
+      const isSuperAdmin = req.user?.role === "super_admin";
+      if (workerIds.length > 0) {
+        const candidateRows = await db`
+          SELECT id, role, manager_id
+            FROM users
+           WHERE id = ANY(${workerIds}::int[])
+        `;
+        if (candidateRows.length !== workerIds.length) {
+          return res
+            .status(400)
+            .json({ message: "One or more selected workers do not exist" });
+        }
+        if (candidateRows.some((row) => row.role !== "worker")) {
+          return res.status(400).json({
+            message: "Only worker accounts can be added to a Time Clock list",
+          });
+        }
+        if (
+          !isSuperAdmin &&
+          candidateRows.some((row) => !canActorManageWorker(req.user, row))
+        ) {
+          return res.status(403).json({
+            message:
+              "You do not have permission to assign one or more of the selected workers",
+          });
+        }
+      }
+
+      const beforeRows = await db`
+        SELECT worker_user_id
+          FROM kiosk_clock_in_workers
+         WHERE kiosk_user_id = ${target.id}
+         ORDER BY worker_user_id
+      `;
+      const before = beforeRows.map((row) => Number(row.worker_user_id));
+
+      await db.transaction([
+        db`DELETE FROM kiosk_clock_in_workers WHERE kiosk_user_id = ${target.id}`,
+        ...workerIds.map(
+          (workerId) => db`
+            INSERT INTO kiosk_clock_in_workers (kiosk_user_id, worker_user_id, assigned_by)
+            VALUES (${target.id}, ${workerId}, ${req.user?.id ?? null})
+          `
+        ),
+        writeAudit(req, {
+          action: ACTIONS.user.kioskWorkersChanged,
+          shop_id: shopId,
+          entity_type: "user",
+          entity_id: target.id,
+          entity_label: target.username,
+          changes: {
+            before: { worker_ids: before },
+            after: { worker_ids: workerIds },
+          },
+        }),
+      ]);
+
+      return res.status(200).json({
+        ...toPublicWorker(
+          target,
+          filterShopIdsForActor(target.shop_ids, req, shopId)
+        ),
+        kiosk_worker_ids: workerIds,
+      });
+    } catch (error) {
+      return fail(res, error, "Error updating worker Time Clock list");
+    }
+  };
+
   return {
     listWorkers,
+    listClockInCandidates,
     createWorker,
     updateWorker,
+    setWorkerKioskWorkers,
     deactivateWorker: setWorkerActive(false),
     reactivateWorker: setWorkerActive(true),
     resetWorkerPassword,
@@ -404,8 +536,10 @@ export const makeTeamWorkersHandlers = (
 
 export const {
   listWorkers,
+  listClockInCandidates,
   createWorker,
   updateWorker,
+  setWorkerKioskWorkers,
   deactivateWorker,
   reactivateWorker,
   resetWorkerPassword,

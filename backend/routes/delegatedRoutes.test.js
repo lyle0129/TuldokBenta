@@ -145,8 +145,10 @@ describe("delegated routes & server mounting", () => {
   test("all /api/team/workers/* routes are guarded by workers.manage", () => {
     const expected = [
       ["get", "/workers"],
+      ["get", "/workers/clock-in-candidates"],
       ["post", "/workers"],
       ["put", "/workers/:id"],
+      ["put", "/workers/:id/kiosk-workers"],
       ["post", "/workers/:id/deactivate"],
       ["post", "/workers/:id/reactivate"],
       ["post", "/workers/:id/reset-password"],
@@ -772,5 +774,128 @@ describe("teamWorkersController", () => {
     assert.equal(events[2].event.action, ACTIONS.user.passwordReset);
     assert.equal(events[2].event.shop_id, 2);
     assert.equal(events[2].event.changes, null);
+  });
+
+  test("listClockInCandidates and setWorkerKioskWorkers enforce scoping, validation, and audit", async () => {
+    const { events, auditQuery } = createAuditTracker();
+
+    const candSql = createMockSql([
+      [
+        { id: 3, username: "rhod", full_name: "Rhod", is_active: true },
+        { id: 4, username: "jolly", full_name: "Jolly", is_active: true },
+      ],
+    ]);
+    const candRes = await invokeHandler(
+      makeTeamWorkersHandlers(candSql, auditQuery).listClockInCandidates,
+      { shopId: 1, user: { id: 5, role: "manager", shops: [1] } }
+    );
+    assert.equal(candRes.statusCode, 200);
+    assert.equal(candRes.body.length, 2);
+    assert.equal(candSql.calls[0].queryText.includes("user_shops"), false);
+
+    const kioskWorker = {
+      id: 2,
+      username: "spincredible-shop",
+      full_name: "Spincredible Shop",
+      role: "worker",
+      is_active: true,
+      must_change_password: false,
+      last_login_at: null,
+      manager_id: null,
+      in_shop: true,
+      shop_ids: [1],
+    };
+
+    // Out-of-shop target -> 404
+    const outRes = await invokeHandler(
+      makeTeamWorkersHandlers(
+        createMockSql([[{ ...kioskWorker, in_shop: false }]]),
+        auditQuery
+      ).setWorkerKioskWorkers,
+      {
+        shopId: 1,
+        user: { id: 5, role: "manager", shops: [1] },
+        params: { id: "2" },
+        body: { worker_ids: [3] },
+      }
+    );
+    assert.equal(outRes.statusCode, 404);
+
+    // Non-worker target -> 403
+    const nwRes = await invokeHandler(
+      makeTeamWorkersHandlers(
+        createMockSql([[{ ...kioskWorker, role: "manager" }]]),
+        auditQuery
+      ).setWorkerKioskWorkers,
+      {
+        shopId: 1,
+        user: { id: 5, role: "manager", shops: [1] },
+        params: { id: "2" },
+        body: { worker_ids: [3] },
+      }
+    );
+    assert.equal(nwRes.statusCode, 403);
+
+    // Self-inclusion -> 400
+    const selfRes = await invokeHandler(
+      makeTeamWorkersHandlers(createMockSql([[kioskWorker]]), auditQuery)
+        .setWorkerKioskWorkers,
+      {
+        shopId: 1,
+        user: { id: 5, role: "manager", shops: [1] },
+        params: { id: "2" },
+        body: { worker_ids: [2, 3] },
+      }
+    );
+    assert.equal(selfRes.statusCode, 400);
+
+    // Manager trying to assign a worker owned by another manager -> 403
+    const foreignRes = await invokeHandler(
+      makeTeamWorkersHandlers(
+        createMockSql([
+          [kioskWorker],
+          [{ id: 3, role: "worker", manager_id: 99 }],
+        ]),
+        auditQuery
+      ).setWorkerKioskWorkers,
+      {
+        shopId: 1,
+        user: { id: 5, role: "manager", shops: [1] },
+        params: { id: "2" },
+        body: { worker_ids: [3] },
+      }
+    );
+    assert.equal(foreignRes.statusCode, 403);
+
+    // Valid save -> 200 + transactional audit
+    const okSql = createMockSql([
+      [kioskWorker],
+      [
+        { id: 3, role: "worker", manager_id: null },
+        { id: 4, role: "worker", manager_id: 5 },
+      ],
+      [{ worker_user_id: 3 }],
+      [],
+      [],
+      [],
+    ]);
+    const okRes = await invokeHandler(
+      makeTeamWorkersHandlers(okSql, auditQuery).setWorkerKioskWorkers,
+      {
+        shopId: 1,
+        user: { id: 5, role: "manager", shops: [1] },
+        params: { id: "2" },
+        body: { worker_ids: [4, 3] },
+      }
+    );
+    assert.equal(okRes.statusCode, 200);
+    assert.deepEqual(okRes.body.kiosk_worker_ids, [3, 4]);
+    assert.equal(events.length, 1);
+    assert.equal(events[0].event.action, ACTIONS.user.kioskWorkersChanged);
+    assert.equal(events[0].event.shop_id, 1);
+    assert.deepEqual(events[0].event.changes, {
+      before: { worker_ids: [3] },
+      after: { worker_ids: [3, 4] },
+    });
   });
 });

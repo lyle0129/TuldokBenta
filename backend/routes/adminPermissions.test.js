@@ -6,7 +6,7 @@ process.env.JWT_ACCESS_SECRET = "a".repeat(40);
 process.env.JWT_REFRESH_SECRET = "b".repeat(40);
 
 const { default: adminRouter } = await import("./admin.js");
-const { makeListUsers, makeUpdateUserPermissions } = await import(
+const { makeListUsers, makeUpdateUserPermissions, makeSetUserKioskWorkers } = await import(
   "../controllers/adminUsersController.js"
 );
 const { ACTIONS, makeAuditQuery } = await import("../utils/audit.js");
@@ -129,6 +129,12 @@ describe("makeListUsers", () => {
           { user_id: 2, permission: PERMISSIONS.REPORTS_PNL, granted: false },
         ];
       }
+      if (sqlText.includes("FROM kiosk_clock_in_workers")) {
+        return [
+          { kiosk_user_id: 3, worker_user_id: 10 },
+          { kiosk_user_id: 3, worker_user_id: 11 },
+        ];
+      }
       return [];
     };
 
@@ -140,6 +146,7 @@ describe("makeListUsers", () => {
 
     assert.deepEqual(res.body[0].permissions, [...ALL_PERMISSIONS].sort());
     assert.deepEqual(res.body[0].permission_overrides, {});
+    assert.deepEqual(res.body[0].kiosk_worker_ids, []);
 
     assert.deepEqual(
       res.body[1].permissions,
@@ -149,9 +156,11 @@ describe("makeListUsers", () => {
       [PERMISSIONS.AUDIT_VIEW]: true,
       [PERMISSIONS.REPORTS_PNL]: false,
     });
+    assert.deepEqual(res.body[1].kiosk_worker_ids, []);
 
     assert.deepEqual(res.body[2].permissions, []);
     assert.deepEqual(res.body[2].permission_overrides, {});
+    assert.deepEqual(res.body[2].kiosk_worker_ids, [10, 11]);
   });
 });
 
@@ -301,5 +310,120 @@ describe("makeUpdateUserPermissions", () => {
       [PERMISSIONS.AUDIT_VIEW]: true,
       [PERMISSIONS.REPORTS_PNL]: false,
     });
+  });
+});
+
+describe("adminRouter kiosk-workers route & handler", () => {
+  test("PUT /users/:id/kiosk-workers is registered and requires super_admin", async () => {
+    const hasRoute = adminRouter.stack.some(
+      (layer) =>
+        layer.route &&
+        layer.route.path === "/users/:id/kiosk-workers" &&
+        layer.route.methods.put === true
+    );
+    assert.equal(hasRoute, true);
+
+    const unauth = await runRouter(adminRouter, "PUT", "/users/2/kiosk-workers");
+    assert.equal(unauth.statusCode, 401);
+
+    const mgrToken = signAccessToken(
+      { id: 2, username: "mgr", role: "manager" },
+      [1],
+      ALL_PERMISSIONS
+    );
+    const mgrRes = await runRouter(adminRouter, "PUT", "/users/2/kiosk-workers", {
+      authorization: `Bearer ${mgrToken}`,
+    });
+    assert.equal(mgrRes.statusCode, 403);
+  });
+
+  test("makeSetUserKioskWorkers validates target/payload, replaces rows, and audits", async () => {
+    const kioskUser = {
+      id: 2,
+      username: "spincredible-shop",
+      full_name: "Spincredible Shop",
+      role: "worker",
+      is_active: true,
+      must_change_password: false,
+      last_login_at: null,
+    };
+
+    const buildDb = ({ userRow = kioskUser, targetRows = [], beforeIds = [] } = {}) => {
+      const txBatches = [];
+      const db = (strings, ...values) => {
+        const sqlText = strings.join("?").replace(/\s+/g, " ").trim();
+        if (sqlText.includes("SELECT * FROM users WHERE id =")) {
+          return Promise.resolve(userRow ? [userRow] : []);
+        }
+        if (sqlText.includes("SELECT id, role FROM users WHERE id = ANY")) {
+          return Promise.resolve(targetRows);
+        }
+        if (sqlText.includes("SELECT worker_user_id FROM kiosk_clock_in_workers")) {
+          return Promise.resolve(beforeIds.map((id) => ({ worker_user_id: id })));
+        }
+        return { _tag: "stmt", sqlText, values, result: [] };
+      };
+      db.transaction = async (stmts) => {
+        txBatches.push(stmts);
+        return stmts.map((s) => s?.result ?? []);
+      };
+      return { db, txBatches };
+    };
+
+    // Non-worker target refused
+    const nonWorker = buildDb({ userRow: { ...kioskUser, role: "manager" } });
+    const nwRes = fakeRes();
+    await makeSetUserKioskWorkers(nonWorker.db, makeAuditQuery(nonWorker.db))(
+      makeControllerReq({ params: { id: "2" }, body: { worker_ids: [3] } }),
+      nwRes
+    );
+    assert.equal(nwRes.statusCode, 400);
+
+    // Self-inclusion refused
+    const selfDb = buildDb();
+    const selfRes = fakeRes();
+    await makeSetUserKioskWorkers(selfDb.db, makeAuditQuery(selfDb.db))(
+      makeControllerReq({ params: { id: "2" }, body: { worker_ids: [2, 3] } }),
+      selfRes
+    );
+    assert.equal(selfRes.statusCode, 400);
+
+    // Non-worker entry refused
+    const badEntry = buildDb({ targetRows: [{ id: 5, role: "manager" }] });
+    const beRes = fakeRes();
+    await makeSetUserKioskWorkers(badEntry.db, makeAuditQuery(badEntry.db))(
+      makeControllerReq({ params: { id: "2" }, body: { worker_ids: [5] } }),
+      beRes
+    );
+    assert.equal(beRes.statusCode, 400);
+
+    // Valid save replaces rows & writes audit
+    const ok = buildDb({
+      targetRows: [
+        { id: 3, role: "worker" },
+        { id: 4, role: "worker" },
+      ],
+      beforeIds: [3],
+    });
+    const okRes = fakeRes();
+    await makeSetUserKioskWorkers(ok.db, makeAuditQuery(ok.db))(
+      makeControllerReq({
+        params: { id: "2" },
+        user: { id: 1, username: "root", role: "super_admin" },
+        body: { worker_ids: [4, 3, 3] },
+      }),
+      okRes
+    );
+    assert.equal(okRes.statusCode, 200);
+    assert.deepEqual(okRes.body.kiosk_worker_ids, [3, 4]);
+    assert.equal(ok.txBatches.length, 1);
+    const batch = ok.txBatches[0];
+    // 1 DELETE + 2 INSERT + 1 audit_log INSERT
+    assert.equal(batch.length, 4);
+    assert.ok(batch[0].sqlText.includes("DELETE FROM kiosk_clock_in_workers"));
+    assert.equal(batch[3].values[4], ACTIONS.user.kioskWorkersChanged);
+    const changes = JSON.parse(batch[3].values[8]);
+    assert.deepEqual(changes.before.worker_ids, [3]);
+    assert.deepEqual(changes.after.worker_ids, [3, 4]);
   });
 });

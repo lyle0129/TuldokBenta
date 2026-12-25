@@ -349,7 +349,28 @@ describe("attendanceController self-service", () => {
     assert.equal(noShiftRes.statusCode, 404);
   });
 
-  test("getTimeClock lists active workers excluding signed-in user without user_shops join and returns today/open logs", async () => {
+  test("getTimeClock returns kiosk_configured: false for unconfigured worker accounts and configured allowlist otherwise", async () => {
+    // 1. Unconfigured worker caller -> empty list, no logs query
+    const unconfSql = createMockSql([[]]);
+    const unconfRes = await invokeHandler(
+      makeAttendanceHandlers({
+        sql: unconfSql,
+        now: () => new Date("2026-12-14T03:00:00.000Z"),
+      }).getTimeClock,
+      {
+        shopId: 5,
+        user: { id: 3, role: "worker", username: "rhod" },
+      }
+    );
+    assert.equal(unconfRes.statusCode, 200);
+    assert.equal(unconfRes.body.kiosk_configured, false);
+    assert.deepEqual(unconfRes.body.workers, []);
+    assert.deepEqual(unconfRes.body.logs, []);
+    assert.equal(unconfSql.calls.length, 1);
+    assert.match(unconfSql.calls[0].queryText, /kiosk_clock_in_workers/);
+    assert.deepEqual(unconfSql.calls[0].values, [3, 3]);
+
+    // 2. Configured kiosk worker caller -> only allowed workers + today/open logs
     const sql = createMockSql([
       [
         { user_id: 10, username: "ana", full_name: "Ana Santos", is_active: true },
@@ -388,16 +409,38 @@ describe("attendanceController self-service", () => {
 
     assert.equal(res.statusCode, 200);
     assert.equal(res.body.today, "2026-12-14");
+    assert.equal(res.body.kiosk_configured, true);
     assert.equal(res.body.workers.length, 2);
     assert.equal(res.body.logs.length, 1);
     assert.equal(res.body.logs[0].full_name, "Ana Santos");
     assert.equal(sql.calls[0].queryText.includes("user_shops"), false);
+    assert.match(sql.calls[0].queryText, /kiosk_clock_in_workers/);
     assert.match(sql.calls[0].queryText, /u\.id <> \?/);
-    assert.deepEqual(sql.calls[0].values, [2]);
+    assert.deepEqual(sql.calls[0].values, [2, 2]);
     assert.deepEqual(sql.calls[1].values, [5, "2026-12-14"]);
+
+    // 3. Manager/super_admin caller still sees all active workers without kiosk filter
+    const mgrSql = createMockSql([
+      [{ user_id: 10, username: "ana", full_name: "Ana Santos", is_active: true }],
+      [],
+    ]);
+    const mgrRes = await invokeHandler(
+      makeAttendanceHandlers({
+        sql: mgrSql,
+        now: () => new Date("2026-12-14T03:00:00.000Z"),
+      }).getTimeClock,
+      {
+        shopId: 5,
+        user: { id: 1, role: "manager", username: "mgr" },
+      }
+    );
+    assert.equal(mgrRes.statusCode, 200);
+    assert.equal(mgrRes.body.kiosk_configured, true);
+    assert.equal(mgrSql.calls[0].queryText.includes("kiosk_clock_in_workers"), false);
+    assert.deepEqual(mgrSql.calls[0].values, [1]);
   });
 
-  test("clockIn and clockOut accept explicit worker user_id for shop kiosk without user_shops join", async () => {
+  test("clockIn and clockOut enforce kiosk_clock_in_workers for worker callers while allowing managers", async () => {
     const auditEvents = [];
     const trackingAuditQuery = (req, event) => {
       auditEvents.push({ shopId: req.shopId, event });
@@ -429,10 +472,43 @@ describe("attendanceController self-service", () => {
     );
     assert.equal(missingRes.statusCode, 404);
 
-    // Succeeds for valid active worker via shop kiosk
+    // Rejects unconfigured worker trying to clock in another worker (403)
+    const deniedInSql = createMockSql([
+      [{ id: 10, username: "ana", full_name: "Ana Santos", role: "worker", is_active: true }],
+      [], // not in kiosk_clock_in_workers
+    ]);
+    const deniedInRes = await invokeHandler(
+      makeAttendanceHandlers({ sql: deniedInSql }).clockIn,
+      {
+        shopId: 5,
+        user: { id: 2, username: "shop1_pos", role: "worker" },
+        body: { user_id: 10 },
+      }
+    );
+    assert.equal(deniedInRes.statusCode, 403);
+    assert.match(deniedInRes.body.message, /not configured to clock in/i);
+
+    // Rejects unconfigured worker trying to clock out another worker (403)
+    const deniedOutSql = createMockSql([
+      [{ id: 10, username: "ana", full_name: "Ana Santos", role: "worker", is_active: true }],
+      [], // no kiosk_clock_in_workers rows for caller
+    ]);
+    const deniedOutRes = await invokeHandler(
+      makeAttendanceHandlers({ sql: deniedOutSql }).clockOut,
+      {
+        shopId: 5,
+        user: { id: 3, username: "rhod", role: "worker" },
+        body: { user_id: 10, break_minutes: 60 },
+      }
+    );
+    assert.equal(deniedOutRes.statusCode, 403);
+    assert.match(deniedOutRes.body.message, /not configured as a Time Clock/i);
+
+    // Succeeds for configured kiosk worker clocking in an allowed worker
     const kioskInSql = createMockSql([
       [{ id: 10, username: "ana", full_name: "Ana Santos", role: "worker", is_active: true }],
-      [],
+      [{ "?column?": 1 }], // allowed in kiosk_clock_in_workers
+      [], // no duplicate active shift
       [
         {
           id: 92,
@@ -468,12 +544,14 @@ describe("attendanceController self-service", () => {
     assert.equal(inRes.body.attendance.username, "ana");
     assert.equal(inRes.body.attendance.full_name, "Ana Santos");
     assert.equal(kioskInSql.calls[0].queryText.includes("user_shops"), false);
+    assert.match(kioskInSql.calls[1].queryText, /kiosk_clock_in_workers/);
     assert.equal(auditEvents[0].event.changes.user_id, 10);
     assert.equal(auditEvents[0].event.changes.via_kiosk, true);
 
-    // Kiosk clock-out for worker 10
+    // Kiosk clock-out succeeds for configured kiosk account (even if worker removed mid-shift)
     const kioskOutSql = createMockSql([
       [{ id: 10, username: "ana", full_name: "Ana Santos", role: "worker", is_active: true }],
+      [{ "?column?": 1 }], // caller has at least one kiosk worker configured
       [
         {
           id: 92,
@@ -531,6 +609,46 @@ describe("attendanceController self-service", () => {
     });
     assert.equal(auditEvents[1].event.changes.user_id, 10);
     assert.equal(auditEvents[1].event.changes.via_kiosk, true);
+
+    // Manager override can clock in any active worker without kiosk_clock_in_workers check
+    const mgrInSql = createMockSql([
+      [{ id: 10, username: "ana", full_name: "Ana Santos", role: "worker", is_active: true }],
+      [],
+      [
+        {
+          id: 93,
+          shop_id: 5,
+          user_id: 10,
+          work_date: "2026-12-14",
+          time_in: "2026-12-14 01:00:00",
+          time_out: null,
+          break_minutes: 0,
+          day_fraction: "1.00",
+          ot_hours: "0.00",
+          fold_share_override: null,
+          source: "worker",
+          notes: null,
+          edited_by: null,
+        },
+      ],
+    ]);
+    const mgrInRes = await invokeHandler(
+      makeAttendanceHandlers({
+        sql: mgrInSql,
+        auditQuery: trackingAuditQuery,
+        now: () => new Date("2026-12-14T01:00:00.000Z"),
+      }).clockIn,
+      {
+        shopId: 5,
+        user: { id: 1, username: "mgr", role: "manager" },
+        body: { user_id: 10 },
+      }
+    );
+    assert.equal(mgrInRes.statusCode, 201);
+    assert.equal(
+      mgrInSql.calls.some((c) => c.queryText.includes("kiosk_clock_in_workers")),
+      false
+    );
   });
 });
 

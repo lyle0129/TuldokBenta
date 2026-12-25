@@ -31,6 +31,7 @@ const TimeClock = () => {
   const { shop } = useActiveShop();
   const {
     today,
+    kioskConfigured,
     workers,
     logs,
     openShifts,
@@ -329,7 +330,9 @@ const TimeClock = () => {
         ) : filteredWorkers.length === 0 ? (
           <p className="py-8 text-center text-sm text-gray-500 dark:text-gray-400 italic">
             {workers.length === 0
-              ? "No active worker accounts found."
+              ? !kioskConfigured
+                ? "This account is not configured to clock in workers. Ask a manager or super admin to configure Time Clock workers for this account."
+                : "No active worker accounts found."
               : "No workers match your search."}
           </p>
         ) : (

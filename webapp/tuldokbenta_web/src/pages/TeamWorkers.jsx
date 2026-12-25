@@ -1,6 +1,6 @@
 // pages/TeamWorkers.jsx
 import { useEffect, useMemo, useState } from "react";
-import { KeyRound, Pencil, Plus } from "lucide-react";
+import { Clock, KeyRound, Pencil, Plus } from "lucide-react";
 import { useTeamWorkers } from "../hooks/useTeamWorkers";
 import { useFeedback } from "../context/FeedbackContext";
 import { useActiveShop } from "../hooks/useActiveShop";
@@ -11,6 +11,7 @@ import SortControl from "../components/shared/SortControl";
 import Pagination from "../components/shared/Pagination";
 import Modal from "../components/shared/Modal";
 import PasswordOnce, { PasswordField } from "../components/admin/PasswordOnce";
+import KioskWorkersModal from "../components/admin/KioskWorkersModal";
 import ResetPasswordModal from "../components/admin/ResetPasswordModal";
 import { generatePassword } from "../utils/generatePassword";
 import { sortRows, pageSlice } from "../utils/sortRows";
@@ -295,13 +296,16 @@ const TeamWorkers = () => {
   const { shop } = useActiveShop();
   const {
     workers,
+    clockInCandidates,
     isLoading,
+    isLoadingCandidates,
     error,
     mutationError,
     isMutating,
     resetErrors,
     createWorker,
     updateWorker,
+    setWorkerKioskWorkers,
     setWorkerActive,
     resetWorkerPassword,
   } = useTeamWorkers();
@@ -313,8 +317,17 @@ const TeamWorkers = () => {
   const [page, setPage] = useState(1);
   const [isAdding, setIsAdding] = useState(false);
   const [editingWorker, setEditingWorker] = useState(null);
+  const [kioskWorker, setKioskWorker] = useState(null);
   const [resettingWorker, setResettingWorker] = useState(null);
   const [togglingWorker, setTogglingWorker] = useState(null);
+
+  const candidatesById = useMemo(() => {
+    const map = {};
+    for (const c of clockInCandidates) {
+      map[c.id] = c;
+    }
+    return map;
+  }, [clockInCandidates]);
 
   const term = query.trim().toLowerCase();
 
@@ -359,6 +372,13 @@ const TeamWorkers = () => {
     }
   };
 
+  const handleKioskWorkersSave = async (id, workerIds) => {
+    if (await setWorkerKioskWorkers(id, workerIds)) {
+      setKioskWorker(null);
+      showSuccess("Time Clock workers updated.", "Time Clock Updated");
+    }
+  };
+
   const handleToggleConfirm = async () => {
     if (!togglingWorker) return;
     const label = togglingWorker.full_name || togglingWorker.username;
@@ -376,7 +396,10 @@ const TeamWorkers = () => {
   };
 
   const isFormOpen =
-    isAdding || editingWorker !== null || resettingWorker !== null;
+    isAdding ||
+    editingWorker !== null ||
+    kioskWorker !== null ||
+    resettingWorker !== null;
 
   return (
     <div className="max-w-6xl mx-auto px-4 sm:px-6 py-6 sm:py-8">
@@ -474,7 +497,17 @@ const TeamWorkers = () => {
         ) : (
           <>
             <div className="space-y-4 text-gray-800 dark:text-gray-100">
-              {visibleWorkers.map((worker) => (
+              {visibleWorkers.map((worker) => {
+                const kioskIds = worker.kiosk_worker_ids ?? [];
+                const kioskNames = kioskIds
+                  .map(
+                    (id) =>
+                      candidatesById[id]?.full_name ||
+                      candidatesById[id]?.username
+                  )
+                  .filter(Boolean);
+
+                return (
                 <div
                   key={worker.id}
                   className={`${rowCardClass} ${
@@ -505,6 +538,18 @@ const TeamWorkers = () => {
                         </span>
                       )}
                     </div>
+
+                    {kioskIds.length > 0 && (
+                      <p className="text-xs text-blue-700 dark:text-blue-300 mt-1.5 flex items-center gap-1">
+                        <Clock size={12} className="shrink-0" aria-hidden="true" />
+                        <span>
+                          Time Clock:{" "}
+                          {kioskNames.length > 0
+                            ? kioskNames.join(", ")
+                            : `${kioskIds.length} ${kioskIds.length === 1 ? "worker" : "workers"}`}
+                        </span>
+                      </p>
+                    )}
                   </div>
 
                   <div className={rowActionsClass}>
@@ -519,6 +564,19 @@ const TeamWorkers = () => {
                         aria-hidden="true"
                       />
                       Edit
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={() => openModal(setKioskWorker)(worker)}
+                      className={rowActionClass(rowActionAccents.blue)}
+                    >
+                      <Clock
+                        size={16}
+                        className="flex-shrink-0"
+                        aria-hidden="true"
+                      />
+                      Time Clock
                     </button>
 
                     <button
@@ -548,7 +606,8 @@ const TeamWorkers = () => {
                     </button>
                   </div>
                 </div>
-              ))}
+                );
+              })}
             </div>
 
             <Pagination
@@ -575,6 +634,16 @@ const TeamWorkers = () => {
         worker={editingWorker}
         onClose={() => setEditingWorker(null)}
         onSubmit={handleEditSave}
+        isSubmitting={isMutating}
+        errorMessage={mutationError}
+      />
+
+      <KioskWorkersModal
+        user={kioskWorker}
+        candidates={clockInCandidates}
+        isLoadingCandidates={isLoadingCandidates}
+        onClose={() => setKioskWorker(null)}
+        onSubmit={handleKioskWorkersSave}
         isSubmitting={isMutating}
         errorMessage={mutationError}
       />

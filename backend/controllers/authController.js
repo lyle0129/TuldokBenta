@@ -57,17 +57,30 @@ const shopsForUser = async (user) =>
 
 /** The payload half of a successful sign-in, shared by login and refresh. */
 const sessionFor = async (row) => {
-  const [shops, permissions] = await Promise.all([
+  const [shops, permissions, kioskRows] = await Promise.all([
     shopsForUser(row),
     loadUserPermissions(sql, row.id, row.role),
+    row.role === "worker"
+      ? sql`
+          SELECT 1
+          FROM kiosk_clock_in_workers
+          WHERE kiosk_user_id = ${row.id}
+          LIMIT 1
+        `
+      : Promise.resolve(null),
   ]);
+  const canUseTimeClock = row.role !== "worker" || kioskRows.length > 0;
   return {
     accessToken: signAccessToken(
       row,
       shops.map((shop) => shop.id),
       permissions
     ),
-    user: { ...toPublicUser(row), permissions },
+    user: {
+      ...toPublicUser(row),
+      permissions,
+      can_use_time_clock: canUseTimeClock,
+    },
     shops,
   };
 };

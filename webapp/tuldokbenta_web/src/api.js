@@ -316,9 +316,30 @@ export const updateUserPermissions = (userId, permissions) =>
     body: { permissions },
   });
 
+/**
+ * Replaces the list of worker accounts a kiosk worker account may clock in
+ * on the Shop Time Clock (super_admin only).
+ */
+export const setUserKioskWorkers = (userId, workerIds) =>
+  apiRequest(`/admin/users/${encodeURIComponent(userId)}/kiosk-workers`, {
+    method: "PUT",
+    body: { worker_ids: workerIds },
+  });
+
 /** Lists workers assigned to the active shop (`workers.manage` permission). */
 export const getTeamWorkers = ({ signal } = {}) =>
   apiRequest("/team/workers", { signal });
+
+/** Lists worker accounts eligible to be assigned to a shop Time Clock list. */
+export const getTeamClockInCandidates = ({ signal } = {}) =>
+  apiRequest("/team/workers/clock-in-candidates", { signal });
+
+/** Replaces the Time Clock allowlist for a worker account in the active shop. */
+export const setTeamWorkerKioskWorkers = (id, workerIds) =>
+  apiRequest(`/team/workers/${encodeURIComponent(id)}/kiosk-workers`, {
+    method: "PUT",
+    body: { worker_ids: workerIds },
+  });
 
 /** Creates a worker account assigned to the active shop. */
 export const createTeamWorker = (worker) =>

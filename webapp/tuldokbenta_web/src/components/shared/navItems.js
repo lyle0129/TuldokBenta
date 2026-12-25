@@ -74,7 +74,7 @@ export const NAV_GROUPS = [
     label: "My Work",
     roles: ALL,
     items: [
-      { to: "/time-clock", label: "Time Clock", icon: Clock },
+      { to: "/time-clock", label: "Time Clock", icon: Clock, requiresTimeClock: true },
       { to: "/my-schedule", label: "My Schedule", icon: Calendar },
       { to: "/my-attendance", label: "My Attendance", icon: Clock },
       { to: "/my-payslips", label: "My Payslips", icon: FileSpreadsheet },
@@ -189,6 +189,13 @@ export const canAccessItem = (userOrRole, item) => {
   if (!user || !user.role || !item) return false;
   if (Array.isArray(item.roles) && !item.roles.includes(user.role)) return false;
   if (item.permission && !hasPermission(user, item.permission)) return false;
+  if (
+    item.requiresTimeClock &&
+    user.role === ROLES.WORKER &&
+    user.can_use_time_clock === false
+  ) {
+    return false;
+  }
   return true;
 };
 

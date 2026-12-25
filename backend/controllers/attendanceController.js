@@ -248,7 +248,7 @@ export function makeAttendanceHandlers({
     }
   };
 
-  const resolveClockTargetUser = async (req) => {
+  const resolveClockTargetUser = async (req, { mode = "clock-in" } = {}) => {
     const rawUserId = req.body?.user_id;
     if (rawUserId === undefined || rawUserId === null || rawUserId === "") {
       return {
@@ -287,32 +287,89 @@ export function makeAttendanceHandlers({
       };
     }
 
+    const viaKiosk = Number(target.id) !== Number(req.user.id);
+    if (viaKiosk && req.user?.role === "worker") {
+      if (mode === "clock-in") {
+        const allowedRows = await sql`
+          SELECT 1
+          FROM kiosk_clock_in_workers
+          WHERE kiosk_user_id = ${req.user.id}
+            AND worker_user_id = ${targetUserId}
+          LIMIT 1
+        `;
+        if (allowedRows.length === 0) {
+          return {
+            errorStatus: 403,
+            errorMessage:
+              "This account is not configured to clock in the selected worker",
+          };
+        }
+      } else if (mode === "clock-out") {
+        const kioskRows = await sql`
+          SELECT 1
+          FROM kiosk_clock_in_workers
+          WHERE kiosk_user_id = ${req.user.id}
+          LIMIT 1
+        `;
+        if (kioskRows.length === 0) {
+          return {
+            errorStatus: 403,
+            errorMessage: "This account is not configured as a Time Clock",
+          };
+        }
+      }
+    }
+
     return {
       userId: Number(target.id),
       username: target.username,
       full_name: target.full_name ?? null,
-      viaKiosk: Number(target.id) !== Number(req.user.id),
+      viaKiosk,
     };
   };
 
   /**
    * GET /api/attendance/kiosk
-   * Returns active workers (excluding signed-in caller, independent of user_shops)
-   * and today's + currently open shifts in `req.shopId` for shop-phone Time Clock.
+   * Returns allowed workers for the shop-phone Time Clock:
+   * - `worker` callers see only workers configured in `kiosk_clock_in_workers`.
+   *   If none are configured, returns `kiosk_configured: false, workers: [], logs: []`.
+   * - `manager` / `super_admin` callers see all active workers (excluding self).
    */
   const getTimeClock = async (req, res) => {
     try {
       const currentTime = toUtcDate(now()) ?? new Date();
       const today = localDateInTimeZone(currentTime, shopTimezone);
 
-      const workerRows = await sql`
-        SELECT u.id AS user_id, u.username, u.full_name, u.is_active
-        FROM users u
-        WHERE u.role = 'worker'
-          AND u.is_active = TRUE
-          AND u.id <> ${req.user.id}
-        ORDER BY u.full_name ASC, u.username ASC
-      `;
+      const isWorkerCaller = req.user?.role === "worker";
+      const workerRows = isWorkerCaller
+        ? await sql`
+            SELECT u.id AS user_id, u.username, u.full_name, u.is_active
+            FROM kiosk_clock_in_workers kcw
+            INNER JOIN users u
+              ON u.id = kcw.worker_user_id
+            WHERE kcw.kiosk_user_id = ${req.user.id}
+              AND u.role = 'worker'
+              AND u.is_active = TRUE
+              AND u.id <> ${req.user.id}
+            ORDER BY u.full_name ASC, u.username ASC
+          `
+        : await sql`
+            SELECT u.id AS user_id, u.username, u.full_name, u.is_active
+            FROM users u
+            WHERE u.role = 'worker'
+              AND u.is_active = TRUE
+              AND u.id <> ${req.user.id}
+            ORDER BY u.full_name ASC, u.username ASC
+          `;
+
+      if (isWorkerCaller && workerRows.length === 0) {
+        return res.status(200).json({
+          today,
+          kiosk_configured: false,
+          workers: [],
+          logs: [],
+        });
+      }
 
       const logRows = await sql`
         SELECT
@@ -347,6 +404,7 @@ export function makeAttendanceHandlers({
 
       res.status(200).json({
         today,
+        kiosk_configured: true,
         workers: workerRows.map(formatKioskWorkerSummary),
         logs: logRows.map(formatAttendanceRow),
       });
@@ -367,7 +425,7 @@ export function makeAttendanceHandlers({
       const notes =
         req.body?.notes !== undefined ? validateNotes(req.body.notes) : null;
 
-      const resolved = await resolveClockTargetUser(req);
+      const resolved = await resolveClockTargetUser(req, { mode: "clock-in" });
       if (resolved.errorStatus) {
         return res.status(resolved.errorStatus).json({
           message: resolved.errorMessage,
@@ -492,7 +550,7 @@ export function makeAttendanceHandlers({
         ? validateNotes(req.body.notes)
         : undefined;
 
-      const resolved = await resolveClockTargetUser(req);
+      const resolved = await resolveClockTargetUser(req, { mode: "clock-out" });
       if (resolved.errorStatus) {
         return res.status(resolved.errorStatus).json({
           message: resolved.errorMessage,

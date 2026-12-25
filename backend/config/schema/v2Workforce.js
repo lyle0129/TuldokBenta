@@ -104,4 +104,21 @@ export async function initV2Workforce() {
       ON attendance_logs (shop_id, work_date)
       WHERE deleted_at IS NULL
   `;
+
+  // 4. Per-account Shop Time Clock allowlist (which workers a kiosk worker account may clock in)
+  await sql`
+    CREATE TABLE IF NOT EXISTS kiosk_clock_in_workers (
+      kiosk_user_id INT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      worker_user_id INT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      assigned_by INT NULL REFERENCES users(id),
+      created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP,
+      PRIMARY KEY (kiosk_user_id, worker_user_id),
+      CHECK (kiosk_user_id <> worker_user_id)
+    )
+  `;
+
+  await sql`
+    CREATE INDEX IF NOT EXISTS idx_kiosk_clock_in_worker
+      ON kiosk_clock_in_workers (worker_user_id)
+  `;
 }

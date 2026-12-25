@@ -1,5 +1,5 @@
 // components/admin/UsersList.jsx
-import { KeyRound, Pencil, Shield, Store, Trash2 } from "lucide-react";
+import { Clock, KeyRound, Pencil, Shield, Store, Trash2 } from "lucide-react";
 import { canDelete } from "../../hooks/useAdminUsers";
 import {
   rowCardClass,
@@ -42,9 +42,11 @@ const DELETE_BLOCKED =
 const UsersList = ({
   users,
   shopsById,
+  workersById = {},
   currentUserId,
   onEdit,
   onAssignShops,
+  onKioskWorkers,
   onPermissions,
   onResetPassword,
   onToggleActive,
@@ -66,6 +68,10 @@ const UsersList = ({
         const deletable = canDelete(user);
         const shopNames = (user.shop_ids ?? [])
           .map((id) => shopsById[id]?.name)
+          .filter(Boolean);
+        const kioskIds = user.kiosk_worker_ids ?? [];
+        const kioskNames = kioskIds
+          .map((id) => workersById[id]?.full_name || workersById[id]?.username)
           .filter(Boolean);
 
         return (
@@ -118,6 +124,18 @@ const UsersList = ({
                     : "No shops assigned"}
               </p>
 
+              {user.role === "worker" && kioskIds.length > 0 && (
+                <p className="text-xs text-blue-700 dark:text-blue-300 mt-1 flex items-center gap-1">
+                  <Clock size={12} className="shrink-0" aria-hidden="true" />
+                  <span>
+                    Time Clock:{" "}
+                    {kioskNames.length > 0
+                      ? kioskNames.join(", ")
+                      : `${kioskIds.length} ${kioskIds.length === 1 ? "worker" : "workers"}`}
+                  </span>
+                </p>
+              )}
+
               {!deletable && (
                 <p className="text-xs text-gray-500 dark:text-gray-400 mt-1">
                   {DELETE_BLOCKED}
@@ -143,6 +161,17 @@ const UsersList = ({
                 <Store size={16} className="flex-shrink-0" aria-hidden="true" />
                 Shops
               </button>
+
+              {user.role === "worker" && onKioskWorkers && (
+                <button
+                  type="button"
+                  onClick={() => onKioskWorkers(user)}
+                  className={rowActionClass(rowActionAccents.blue)}
+                >
+                  <Clock size={16} className="flex-shrink-0" aria-hidden="true" />
+                  Time Clock
+                </button>
+              )}
 
               {user.role === "manager" && onPermissions && (
                 <button

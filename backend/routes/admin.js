@@ -15,6 +15,7 @@ import {
   resetPassword,
   setUserShops,
   updateUserPermissions,
+  setUserKioskWorkers,
   deleteUser,
 } from "../controllers/adminUsersController.js";
 import { correctSaleDates } from "../controllers/adminSalesController.js";
@@ -81,6 +82,7 @@ router.post("/users", createUser);
 router.put("/users/:id", updateUser);
 router.put("/users/:id/shops", setUserShops);
 router.put("/users/:id/permissions", updateUserPermissions);
+router.put("/users/:id/kiosk-workers", setUserKioskWorkers);
 router.post("/users/:id/deactivate", setUserActive(false));
 router.post("/users/:id/reactivate", setUserActive(true));
 router.post("/users/:id/reset-password", resetPassword);

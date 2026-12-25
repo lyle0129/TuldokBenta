@@ -32,6 +32,22 @@ const setupFetch = () => {
       const u = String(url);
       calls.push({ url: u, method, body, headers: options?.headers });
 
+      if (u.endsWith("/team/workers/clock-in-candidates") && method === "GET") {
+        return {
+          ok: true,
+          status: 200,
+          json: async () => [
+            { id: 10, username: "ana", full_name: "Ana Cruz", is_active: true },
+            { id: 30, username: "rhod", full_name: "Rhod", is_active: true },
+          ],
+        };
+      }
+      if (u.endsWith("/team/workers/10/kiosk-workers") && method === "PUT") {
+        workers = workers.map((w) =>
+          w.id === 10 ? { ...w, kiosk_worker_ids: body.worker_ids } : w
+        );
+        return { ok: true, status: 200, json: async () => workers[0] };
+      }
       if (u.endsWith("/team/workers") && method === "GET") {
         return { ok: true, status: 200, json: async () => workers };
       }
@@ -187,5 +203,28 @@ describe("TeamWorkers page", () => {
           c.body.password === "resetpass123"
       )
     ).toBe(true);
+
+    // 5. Configure Time Clock workers from cross-shop candidates
+    fireEvent.click(screen.getAllByRole("button", { name: "Time Clock" })[0]);
+    const kioskDialog = screen.getByRole("dialog", {
+      name: "Time Clock Workers for ana",
+    });
+    const rhodCheckbox = await within(kioskDialog).findByLabelText(/Rhod/);
+    fireEvent.click(rhodCheckbox);
+    fireEvent.click(
+      within(kioskDialog).getByRole("button", { name: "Save Time Clock List" })
+    );
+
+    await waitFor(() =>
+      expect(
+        calls.some(
+          (c) =>
+            c.method === "PUT" &&
+            c.url.endsWith("/team/workers/10/kiosk-workers") &&
+            JSON.stringify(c.body.worker_ids) === "[30]"
+        )
+      ).toBe(true)
+    );
+    expect(await screen.findByText("Time Clock: Rhod")).toBeInTheDocument();
   });
 });

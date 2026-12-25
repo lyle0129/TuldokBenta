@@ -70,6 +70,11 @@ export const queryKeys = {
   ],
   shopAuditLog: (shopId, filters) => ["shopAuditLog", shopId, filters],
   teamWorkers: (shopId) => ["teamWorkers", shopId],
+  teamClockInCandidates: (shopId) => [
+    "teamWorkers",
+    shopId,
+    "clockInCandidates",
+  ],
   expenseCategories: (shopId) => ["expenseCategories", shopId],
   expenses: (shopId) => ["expenses", shopId],
   expensesList: (shopId, filters = {}) => ["expenses", shopId, "list", filters],

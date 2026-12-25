@@ -47,6 +47,7 @@ const applyAll = (shop, day, from, to) => [
   ["trashList", queryKeys.trashList(shop, "all", 50, 0)],
   ["shopAuditLog", queryKeys.shopAuditLog(shop, { from, to })],
   ["teamWorkers", queryKeys.teamWorkers(shop)],
+  ["teamClockInCandidates", queryKeys.teamClockInCandidates(shop)],
   ["expenseCategories", queryKeys.expenseCategories(shop)],
   ["expenses", queryKeys.expenses(shop)],
   ["expensesList", queryKeys.expensesList(shop, { from, to })],

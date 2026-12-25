@@ -32,7 +32,7 @@ const user = (overrides) => ({
   ...overrides,
 });
 
-const renderList = (users, currentUserId = 99) =>
+const renderList = (users, currentUserId = 99, extraProps = {}) =>
   render(
     <UsersList
       users={users}
@@ -43,6 +43,7 @@ const renderList = (users, currentUserId = 99) =>
       onResetPassword={vi.fn()}
       onToggleActive={vi.fn()}
       onDelete={vi.fn()}
+      {...extraProps}
     />
   );
 
@@ -117,5 +118,27 @@ describe("what a row shows", () => {
 
     expect(container.textContent).not.toContain("$2b$");
     expect(container.textContent.toLowerCase()).not.toContain("hash");
+  });
+
+  it("shows Time Clock button and configured worker names only on worker rows", () => {
+    const onKioskWorkers = vi.fn();
+    renderList(
+      [
+        user({ id: 2, username: "shop1", full_name: "Shop 1", role: "worker", kiosk_worker_ids: [3] }),
+        user({ id: 5, username: "mgr", full_name: "Boss Lady", role: "manager" }),
+      ],
+      99,
+      {
+        onKioskWorkers,
+        workersById: { 3: { id: 3, username: "rhod", full_name: "Rhod" } },
+      }
+    );
+
+    const workerCard = card("Shop 1");
+    expect(within(workerCard).getByText("Time Clock: Rhod")).toBeInTheDocument();
+    expect(within(workerCard).getByRole("button", { name: "Time Clock" })).toBeInTheDocument();
+
+    const mgrCard = card("Boss Lady");
+    expect(within(mgrCard).queryByRole("button", { name: "Time Clock" })).toBeNull();
   });
 });

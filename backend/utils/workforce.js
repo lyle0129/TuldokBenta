@@ -116,6 +116,34 @@ export function parsePositiveIntId(raw) {
 }
 
 /**
+ * Validates, deduplicates, and sorts a Time Clock allowlist of worker IDs.
+ */
+export function parseKioskWorkerIds(raw, kioskUserId) {
+  if (!Array.isArray(raw)) {
+    return { ok: false, message: "worker_ids must be an array" };
+  }
+
+  const selfId = Number(kioskUserId);
+  const seen = new Set();
+
+  for (const item of raw) {
+    const id = parsePositiveIntId(item);
+    if (!id) {
+      return { ok: false, message: "Every worker_id must be a positive integer" };
+    }
+    if (id === selfId) {
+      return {
+        ok: false,
+        message: "An account cannot include itself in its Time Clock worker list",
+      };
+    }
+    seen.add(id);
+  }
+
+  return { ok: true, value: Array.from(seen).sort((a, b) => a - b) };
+}
+
+/**
  * ADR-004 Section 1 worker scoping rule (independent of `user_shops`):
  * - Target must have `role === 'worker'`.
  * - `super_admin` may manage any active worker on the selected shop.
