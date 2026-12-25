@@ -673,3 +673,29 @@ export const deletePayslip = (id, reason) => {
 /** Lists finalized and paid payslips for the signed-in user across all shops. */
 export const getMyPayslips = ({ signal } = {}) =>
   apiRequest("/payroll/payslips/mine", { signal });
+
+// ───────────────────── Commissions ─────────────────────
+
+/** Lists all non-deleted commission types for the active shop. */
+export const getCommissionTypes = ({ signal } = {}) =>
+  apiRequest("/payroll/commissions", { signal });
+
+/** Creates a new commission type in the active shop. */
+export const createCommissionType = (payload) =>
+  apiRequest("/payroll/commissions", { method: "POST", body: payload });
+
+/** Updates a commission type (including `is_active` toggle) in the active shop. */
+export const updateCommissionType = (id, payload) =>
+  apiRequest(`/payroll/commissions/${encodeURIComponent(id)}`, {
+    method: "PUT",
+    body: payload,
+  });
+
+/** Soft-deletes a commission type in the active shop with an optional reason. */
+export const deleteCommissionType = (id, reason) => {
+  const body = optionalDeleteReason(reason);
+  return apiRequest(`/payroll/commissions/${encodeURIComponent(id)}`, {
+    method: "DELETE",
+    ...(body ? { body } : {}),
+  });
+};

@@ -80,12 +80,29 @@ const ServicesList = ({
                   <p className="text-base font-medium text-gray-800 dark:text-gray-100">
                     {formatCurrency(service.price)}
                   </p>
-                  {Number(service.fold_count) > 0 && (
-                    <span className="inline-flex items-center px-2 py-0.5 rounded-full text-xs font-medium bg-indigo-100 text-indigo-800 dark:bg-indigo-900 dark:text-indigo-200 border border-indigo-200 dark:border-indigo-700">
-                      {Number(service.fold_count)}{" "}
-                      {Number(service.fold_count) === 1 ? "fold" : "folds"}
-                    </span>
-                  )}
+                  {Array.isArray(service.commissions) &&
+                  service.commissions.length > 0
+                    ? service.commissions
+                        .filter(
+                          (c) =>
+                            c.is_enabled &&
+                            c.is_active !== false &&
+                            Number(c.units_per_qty) > 0
+                        )
+                        .map((c) => (
+                          <span
+                            key={c.commission_type_id ?? c.code}
+                            className="inline-flex items-center px-2 py-0.5 rounded-full text-xs font-medium bg-indigo-100 text-indigo-800 dark:bg-indigo-900 dark:text-indigo-200 border border-indigo-200 dark:border-indigo-700"
+                          >
+                            {Number(c.units_per_qty)} {c.name}
+                          </span>
+                        ))
+                    : Number(service.fold_count) > 0 && (
+                        <span className="inline-flex items-center px-2 py-0.5 rounded-full text-xs font-medium bg-indigo-100 text-indigo-800 dark:bg-indigo-900 dark:text-indigo-200 border border-indigo-200 dark:border-indigo-700">
+                          {Number(service.fold_count)}{" "}
+                          {Number(service.fold_count) === 1 ? "fold" : "folds"}
+                        </span>
+                      )}
                 </div>
 
                 {freebies.length > 0 ? (

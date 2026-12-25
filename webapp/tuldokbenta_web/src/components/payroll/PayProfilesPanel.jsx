@@ -2,6 +2,7 @@
 import { useState } from "react";
 import { Pencil } from "lucide-react";
 import { useFeedback } from "../../context/FeedbackContext";
+import { useCommissions } from "../../hooks/useCommissions";
 import { usePayProfiles } from "../../hooks/usePayProfiles";
 import { formatCurrency } from "../../utils/format";
 import Modal from "../shared/Modal";
@@ -75,7 +76,42 @@ const PayProfilesPanel = () => {
 
   const [editing, setEditing] = useState(null);
   const [form, setForm] = useState(null);
+  const [commRatesForm, setCommRatesForm] = useState({});
+  const { activeCommissions } = useCommissions();
+  const hasCommissions = activeCommissions.length > 0;
   const { showSuccess } = useFeedback();
+
+  const resolveWorkerCommRate = (worker, ct) => {
+    const existing = Array.isArray(worker?.commission_rates)
+      ? worker.commission_rates.find(
+          (r) =>
+            Number(r.commission_type_id) === Number(ct.id) ||
+            (r.code && r.code === ct.code)
+        )
+      : null;
+    const isEnabled =
+      existing === null || existing === undefined || existing.is_enabled === undefined
+        ? true
+        : Boolean(existing.is_enabled);
+    const hasCustom =
+      existing !== null &&
+      existing !== undefined &&
+      existing.rate !== null &&
+      existing.rate !== undefined;
+    const effectiveRate = hasCustom
+      ? Number(existing.rate)
+      : ct.code === "fold" &&
+          Number(ct.default_rate) === 0 &&
+          Number(worker?.fold_rate) > 0
+        ? Number(worker.fold_rate)
+        : Number(ct.default_rate ?? 0);
+    return {
+      isEnabled,
+      hasCustom,
+      customRate: hasCustom ? String(existing.rate) : "",
+      effectiveRate,
+    };
+  };
 
   const openEditor = (worker) => {
     resetError();
@@ -87,11 +123,21 @@ const PayProfilesPanel = () => {
       standard_shift_hours: String(worker.standard_shift_hours ?? 8),
       half_day_threshold_hours: String(worker.half_day_threshold_hours ?? 4),
     });
+    const nextComm = {};
+    for (const ct of activeCommissions) {
+      const r = resolveWorkerCommRate(worker, ct);
+      nextComm[ct.id] = {
+        is_enabled: r.isEnabled,
+        rate: r.customRate,
+      };
+    }
+    setCommRatesForm(nextComm);
   };
 
   const closeEditor = () => {
     setEditing(null);
     setForm(null);
+    setCommRatesForm({});
     resetError();
   };
 
@@ -99,12 +145,37 @@ const PayProfilesPanel = () => {
 
   const handleSave = async () => {
     if (!editing || !validation.ok || isSaving) return;
-    const res = await saveProfile(editing.user_id, validation.value);
+    const payload = { ...validation.value };
+    if (hasCommissions) {
+      const commissionRatesPayload = [];
+      for (const ct of activeCommissions) {
+        const entry = commRatesForm[ct.id] ?? { is_enabled: true, rate: "" };
+        const rawRate = entry.rate;
+        let parsedRate = null;
+        if (rawRate !== "" && rawRate !== null && rawRate !== undefined) {
+          const n = Number(rawRate);
+          if (!Number.isFinite(n) || n < 0) return;
+          parsedRate = Math.round(n * 100) / 100;
+        }
+        commissionRatesPayload.push({
+          commission_type_id: ct.id,
+          is_enabled: Boolean(entry.is_enabled),
+          rate: parsedRate,
+        });
+        if (ct.code === "fold") {
+          payload.fold_rate =
+            parsedRate !== null ? parsedRate : Number(ct.default_rate ?? 0);
+        }
+      }
+      payload.commission_rates = commissionRatesPayload;
+    }
+    const res = await saveProfile(editing.user_id, payload);
     if (res.ok) {
       const label = editing.full_name || editing.username;
       showSuccess(`Saved pay profile for ${label}.`, "Pay Profile Saved");
       setEditing(null);
       setForm(null);
+      setCommRatesForm({});
     }
   };
 
@@ -180,15 +251,38 @@ const PayProfilesPanel = () => {
                       </div>
                       <div>
                         <dt className="text-xs text-gray-500 dark:text-gray-400">
-                          Fold Rate
+                          {hasCommissions ? "Commissions" : "Fold Rate"}
                         </dt>
-                        <dd className="font-semibold text-gray-900 dark:text-gray-100">
-                          {formatCurrency(worker.fold_rate)}
-                          <span className="text-xs font-normal text-gray-500 dark:text-gray-400">
-                            {" "}
-                            /fold
-                          </span>
-                        </dd>
+                        {hasCommissions ? (
+                          <dd className="flex flex-wrap gap-1.5 mt-0.5">
+                            {activeCommissions.map((ct) => {
+                              const info = resolveWorkerCommRate(worker, ct);
+                              return (
+                                <span
+                                  key={ct.id}
+                                  className={`px-2 py-0.5 rounded-full text-xs font-medium ${
+                                    info.isEnabled
+                                      ? "bg-indigo-100 text-indigo-800 dark:bg-indigo-900/60 dark:text-indigo-200"
+                                      : "bg-gray-200 text-gray-600 dark:bg-gray-700 dark:text-gray-400 line-through"
+                                  }`}
+                                >
+                                  {ct.name}:{" "}
+                                  {info.isEnabled
+                                    ? `${formatCurrency(info.effectiveRate)}/${ct.unit_label}`
+                                    : "Off"}
+                                </span>
+                              );
+                            })}
+                          </dd>
+                        ) : (
+                          <dd className="font-semibold text-gray-900 dark:text-gray-100">
+                            {formatCurrency(worker.fold_rate)}
+                            <span className="text-xs font-normal text-gray-500 dark:text-gray-400">
+                              {" "}
+                              /fold
+                            </span>
+                          </dd>
+                        )}
                       </div>
                       <div>
                         <dt className="text-xs text-gray-500 dark:text-gray-400">
@@ -307,21 +401,93 @@ const PayProfilesPanel = () => {
               />
             </div>
 
-            <div>
-              <label className={labelClass} htmlFor="pay-fold-rate">
-                Fold Rate (₱/fold)
-              </label>
-              <input
-                id="pay-fold-rate"
-                type="number"
-                inputMode="decimal"
-                min="0"
-                step="0.01"
-                value={form.fold_rate}
-                onChange={(e) => setForm({ ...form, fold_rate: e.target.value })}
-                className={`${inputClass} focus:ring-yellow-500`}
-              />
-            </div>
+            {hasCommissions ? (
+              <div>
+                <span className={labelClass}>Commission Rates &amp; Eligibility</span>
+                <div className="space-y-2 mt-1">
+                  {activeCommissions.map((ct) => {
+                    const entry = commRatesForm[ct.id] ?? {
+                      is_enabled: true,
+                      rate: "",
+                    };
+                    return (
+                      <div
+                        key={ct.id}
+                        className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2 px-3 py-2 rounded-lg border border-gray-200 dark:border-gray-700 bg-gray-50/60 dark:bg-gray-800/60"
+                      >
+                        <label className="flex items-center gap-2.5 cursor-pointer">
+                          <input
+                            type="checkbox"
+                            checked={Boolean(entry.is_enabled)}
+                            onChange={(e) =>
+                              setCommRatesForm((prev) => ({
+                                ...prev,
+                                [ct.id]: {
+                                  ...entry,
+                                  is_enabled: e.target.checked,
+                                },
+                              }))
+                            }
+                            className="h-4 w-4 rounded border-gray-300 text-yellow-500 focus:ring-yellow-500"
+                          />
+                          <span className="text-sm font-medium text-gray-800 dark:text-gray-100">
+                            {ct.name}
+                          </span>
+                          <span className="text-xs text-gray-500 dark:text-gray-400">
+                            (/{ct.unit_label})
+                          </span>
+                        </label>
+                        <div className="flex items-center gap-1.5">
+                          <span className="text-xs text-gray-500 dark:text-gray-400">
+                            ₱
+                          </span>
+                          <input
+                            type="number"
+                            inputMode="decimal"
+                            min="0"
+                            step="0.01"
+                            aria-label={`${ct.name} rate`}
+                            placeholder={`Default: ${Number(ct.default_rate ?? 0).toFixed(2)}`}
+                            value={entry.rate}
+                            disabled={!entry.is_enabled}
+                            onChange={(e) =>
+                              setCommRatesForm((prev) => ({
+                                ...prev,
+                                [ct.id]: {
+                                  ...entry,
+                                  rate: e.target.value,
+                                },
+                              }))
+                            }
+                            className="w-36 min-h-9 px-2 py-1 rounded-md border border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-900 text-sm text-gray-900 dark:text-gray-100 disabled:opacity-50"
+                          />
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+                <p className="mt-1 text-xs text-gray-500 dark:text-gray-400">
+                  Leave rate blank to use the shop default. Uncheck to exclude this
+                  worker from a commission pool.
+                </p>
+              </div>
+            ) : (
+              <div>
+                <label className={labelClass} htmlFor="pay-fold-rate">
+                  Fold Rate (₱/fold)
+                </label>
+                <input
+                  id="pay-fold-rate"
+                  type="number"
+                  inputMode="decimal"
+                  min="0"
+                  step="0.01"
+                  value={form.fold_rate}
+                  onChange={(e) => setForm({ ...form, fold_rate: e.target.value })}
+                  className={`${inputClass} focus:ring-yellow-500`}
+                />
+              </div>
+            )}
 
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
               <div>

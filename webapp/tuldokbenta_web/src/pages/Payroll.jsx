@@ -1,6 +1,7 @@
 // pages/Payroll.jsx
 import { useState } from "react";
 import AdjustmentsPanel from "../components/payroll/AdjustmentsPanel";
+import CommissionsPanel from "../components/payroll/CommissionsPanel";
 import PayProfilesPanel from "../components/payroll/PayProfilesPanel";
 import PayslipsPanel from "../components/payroll/PayslipsPanel";
 
@@ -8,6 +9,7 @@ const TABS = [
   { id: "payslips", label: "Payslips" },
   { id: "adjustments", label: "Adjustments & CA" },
   { id: "profiles", label: "Pay Profiles" },
+  { id: "commissions", label: "Commissions" },
 ];
 
 const Payroll = () => {
@@ -48,6 +50,7 @@ const Payroll = () => {
       {activeTab === "payslips" && <PayslipsPanel />}
       {activeTab === "adjustments" && <AdjustmentsPanel />}
       {activeTab === "profiles" && <PayProfilesPanel />}
+      {activeTab === "commissions" && <CommissionsPanel />}
     </div>
   );
 };

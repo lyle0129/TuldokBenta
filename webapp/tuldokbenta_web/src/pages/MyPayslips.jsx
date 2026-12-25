@@ -112,10 +112,10 @@ const MyPayslips = () => {
                       </div>
                       <div className="rounded-md bg-gray-50 dark:bg-gray-900/50 p-2">
                         <span className="text-[11px] text-gray-500 dark:text-gray-400 block">
-                          Fold ({p.total_folds})
+                          Commissions
                         </span>
                         <span className="font-semibold text-gray-900 dark:text-gray-100">
-                          {formatCurrency(p.fold_commission)}
+                          {formatCurrency(p.total_commission ?? p.fold_commission)}
                         </span>
                       </div>
                       <div className="rounded-md bg-gray-50 dark:bg-gray-900/50 p-2">

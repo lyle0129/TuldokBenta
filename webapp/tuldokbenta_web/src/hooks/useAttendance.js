@@ -259,7 +259,11 @@ export const useAttendance = ({
     logs: data?.logs ?? [],
     dailyFolds: data?.daily_folds ?? {},
     dailyFoldsByShop: data?.daily_folds_by_shop ?? {},
+    dailyCommissions: data?.daily_commissions ?? {},
+    commissionTypes: data?.commission_types ?? [],
     hasFoldServices: data?.has_fold_services ?? true,
+    hasCommissionServices:
+      data?.has_commission_services ?? data?.has_fold_services ?? true,
     isLoading,
     isFetching,
     error: error?.message ?? null,

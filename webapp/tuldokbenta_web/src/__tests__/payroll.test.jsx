@@ -373,7 +373,7 @@ describe("Payroll workspace (PayslipsPanel & AdjustmentsPanel)", () => {
     // !has_fold_services banner shown
     expect(
       within(createDialog).getByText(
-        /No services have a fold count configured yet/
+        /No services have commissions configured yet/
       )
     ).toBeInTheDocument();
 

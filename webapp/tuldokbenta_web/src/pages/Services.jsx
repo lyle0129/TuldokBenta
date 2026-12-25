@@ -3,6 +3,7 @@ import { useMemo, useState } from "react";
 import { Plus } from "lucide-react";
 import { useServices } from "../hooks/useServices";
 import { useInventory } from "../hooks/useInventory";
+import { useCommissions } from "../hooks/useCommissions";
 import { useFeedback } from "../context/FeedbackContext";
 import SearchInput from "../components/shared/SearchInput";
 import ConfirmDialog from "../components/shared/ConfirmDialog";
@@ -32,6 +33,7 @@ const Services = () => {
   // Only for the freebie classifications. Shares the Inventory page's cache
   // entry, so arriving from there costs no request.
   const { inventory } = useInventory();
+  const { activeCommissions } = useCommissions();
 
   const [query, setQuery] = useState("");
   const [isAdding, setIsAdding] = useState(false);
@@ -74,7 +76,14 @@ const Services = () => {
 
   const withFreebies = services.filter((s) => (s.freebies || []).length > 0)
     .length;
-  const withFolds = services.filter((s) => Number(s.fold_count) > 0).length;
+  const withCommissions = services.filter((s) => {
+    if (Array.isArray(s.commissions)) {
+      return s.commissions.some(
+        (c) => c.is_enabled && c.is_active !== false && Number(c.units_per_qty) > 0
+      );
+    }
+    return Number(s.fold_count) > 0;
+  }).length;
 
   // ▲/▼ swap positions in the *full* list, so they can only be offered when
   // what is on screen is the full list.
@@ -165,11 +174,11 @@ const Services = () => {
                 </span>
               </>
             )}
-            {withFolds > 0 && (
+            {withCommissions > 0 && (
               <>
                 {" · "}
                 <span className="font-semibold text-indigo-700 dark:text-indigo-400">
-                  {withFolds} with folds
+                  {withCommissions} with commissions
                 </span>
               </>
             )}
@@ -222,6 +231,7 @@ const Services = () => {
         onClose={() => setIsAdding(false)}
         onSubmit={handleCreate}
         classifications={classifications}
+        commissionTypes={activeCommissions}
         existingNames={services.map((s) => s.service_name)}
         isSubmitting={isMutating}
         errorMessage={mutationError}
@@ -232,6 +242,7 @@ const Services = () => {
         onClose={() => setEditingService(null)}
         onSubmit={handleEditSave}
         classifications={classifications}
+        commissionTypes={activeCommissions}
         isSubmitting={isMutating}
         errorMessage={mutationError}
       />

@@ -16,6 +16,28 @@ vi.mock("../hooks/usePayProfiles", () => ({
   usePayProfiles: () => mockUsePayProfiles(),
 }));
 
+vi.mock("../hooks/useCommissions", () => ({
+  SPLIT_MODE_META: {
+    even_on_duty: { label: "Even split (on duty)", shortLabel: "Even split", description: "", badgeClass: "" },
+    proportional_day_fraction: { label: "Proportional (day fraction)", shortLabel: "Proportional", description: "", badgeClass: "" },
+    manual: { label: "Manual per shift", shortLabel: "Manual", description: "", badgeClass: "" },
+  },
+  useCommissions: () => ({
+    commissions: [],
+    activeCommissions: [],
+    isLoading: false,
+    isFetching: false,
+    error: null,
+    mutationError: null,
+    isSaving: false,
+    resetError: vi.fn(),
+    createCommission: vi.fn(),
+    updateCommission: vi.fn(),
+    toggleCommissionActive: vi.fn(),
+    deleteCommission: vi.fn(),
+  }),
+}));
+
 vi.mock("../hooks/usePayroll", () => ({
   PAYSLIP_STATUS_META: {
     draft: { label: "Draft", badgeClass: "" },

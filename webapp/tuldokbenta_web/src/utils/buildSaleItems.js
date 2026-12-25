@@ -71,6 +71,21 @@ export const buildSaleItems = (cart) =>
     }
 
     if (i.type === "service") {
+      const commissionSnapshot = {};
+      if (Array.isArray(i.commissions)) {
+        for (const c of i.commissions) {
+          const u = Number(c?.units_per_qty);
+          if (
+            c?.code &&
+            c.is_enabled &&
+            c.is_active !== false &&
+            Number.isFinite(u) &&
+            u > 0
+          ) {
+            commissionSnapshot[String(c.code)] = u;
+          }
+        }
+      }
       return [
         {
           type: "service",
@@ -79,6 +94,9 @@ export const buildSaleItems = (cart) =>
           price: i.price,
           ...(Number(i.fold_count) > 0
             ? { fold_count: Number(i.fold_count) }
+            : {}),
+          ...(Object.keys(commissionSnapshot).length > 0
+            ? { commissions: commissionSnapshot }
             : {}),
         },
         ...freebieLinesFor(clampFreebieChoices(i.freebies || [], i.quantity)),

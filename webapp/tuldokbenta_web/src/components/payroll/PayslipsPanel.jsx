@@ -443,9 +443,24 @@ const PayslipsPanel = () => {
                           Work Summary
                         </span>
                         <span className="font-medium text-gray-900 dark:text-gray-100">
-                          {p.total_days}d · {p.total_ot_hours}h OT ·{" "}
-                          {p.total_folds} folds
+                          {p.total_days}d · {p.total_ot_hours}h OT · Comm.:{" "}
+                          {formatCurrency(p.total_commission ?? p.fold_commission)}
                         </span>
+                        {Array.isArray(p.commission_summary) &&
+                          p.commission_summary.length > 0 && (
+                            <div className="flex flex-wrap gap-1 mt-1">
+                              {p.commission_summary
+                                .filter((c) => Number(c.total_units) > 0 || Number(c.total_amount) > 0)
+                                .map((c) => (
+                                  <span
+                                    key={c.code}
+                                    className="px-1.5 py-0.5 rounded text-[10px] font-medium bg-indigo-100 text-indigo-800 dark:bg-indigo-900/60 dark:text-indigo-200"
+                                  >
+                                    {c.name}: {c.total_units} ({formatCurrency(c.total_amount)})
+                                  </span>
+                                ))}
+                            </div>
+                          )}
                       </div>
                       <div>
                         <span className="text-xs text-gray-500 dark:text-gray-400 block">
@@ -640,7 +655,7 @@ const PayslipsPanel = () => {
 
             {preview && (
               <div className="space-y-4 border-t border-gray-200 dark:border-gray-700 pt-4">
-                {!preview.has_fold_services && (
+                {!preview.has_commission_services && !preview.has_fold_services && (
                   <div
                     role="status"
                     className={`${noticeClass} flex items-start gap-2`}
@@ -651,8 +666,9 @@ const PayslipsPanel = () => {
                       aria-hidden="true"
                     />
                     <span>
-                      No services have a fold count configured yet — edit
-                      Services to enable automatic fold commissions.
+                      No services have commissions configured yet — edit
+                      Services or Payroll → Commissions to enable automatic
+                      commissions.
                     </span>
                   </div>
                 )}
@@ -693,7 +709,7 @@ const PayslipsPanel = () => {
                 )}
 
                 {/* Rate Snapshots */}
-                <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 rounded-lg bg-gray-50 dark:bg-gray-800/70 border border-gray-200 dark:border-gray-700 p-3 text-sm">
+                <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 rounded-lg bg-gray-50 dark:bg-gray-800/70 border border-gray-200 dark:border-gray-700 p-3 text-sm">
                   <div>
                     <span className="text-xs text-gray-500 dark:text-gray-400 block">
                       Daily Rate
@@ -710,15 +726,62 @@ const PayslipsPanel = () => {
                       {formatCurrency(preview.ot_hourly_rate_snapshot)} /hr
                     </span>
                   </div>
-                  <div>
-                    <span className="text-xs text-gray-500 dark:text-gray-400 block">
-                      Fold Rate
-                    </span>
-                    <span className="font-semibold text-gray-900 dark:text-gray-100">
-                      {formatCurrency(preview.fold_rate_snapshot)} /fold
-                    </span>
-                  </div>
+                  {Array.isArray(preview.commission_rates_snapshot) &&
+                  preview.commission_rates_snapshot.length > 0 ? (
+                    preview.commission_rates_snapshot.map((cr) => (
+                      <div key={cr.code}>
+                        <span className="text-xs text-gray-500 dark:text-gray-400 block">
+                          {cr.name} Rate
+                        </span>
+                        <span className="font-semibold text-gray-900 dark:text-gray-100">
+                          {cr.is_enabled === false
+                            ? "Disabled"
+                            : `${formatCurrency(cr.rate)} /${cr.unit_label}`}
+                        </span>
+                      </div>
+                    ))
+                  ) : (
+                    <div>
+                      <span className="text-xs text-gray-500 dark:text-gray-400 block">
+                        Fold Rate
+                      </span>
+                      <span className="font-semibold text-gray-900 dark:text-gray-100">
+                        {formatCurrency(preview.fold_rate_snapshot)} /fold
+                      </span>
+                    </div>
+                  )}
                 </div>
+
+                {/* Itemized Commissions Summary */}
+                {Array.isArray(preview.commission_summary) &&
+                  preview.commission_summary.length > 0 && (
+                    <div className="rounded-lg border border-indigo-200 dark:border-indigo-800/70 bg-indigo-50/50 dark:bg-indigo-950/30 p-3 space-y-1.5 text-sm">
+                      <div className="font-semibold text-indigo-900 dark:text-indigo-200">
+                        Commissions Breakdown
+                      </div>
+                      <ul className="space-y-1">
+                        {preview.commission_summary.map((c) => (
+                          <li
+                            key={c.code}
+                            className="flex flex-wrap items-center justify-between gap-2 text-xs sm:text-sm"
+                          >
+                            <span className="text-gray-800 dark:text-gray-200">
+                              <strong>{c.name}</strong> ({c.total_units}{" "}
+                              {c.unit_label} × {formatCurrency(c.rate)})
+                              {c.split_mode === "manual" && (
+                                <span className="ml-1.5 text-[10px] px-1.5 py-0.5 rounded bg-amber-100 text-amber-800 dark:bg-amber-900/60 dark:text-amber-200">
+                                  manual
+                                </span>
+                              )}
+                            </span>
+                            <span className="font-semibold text-gray-900 dark:text-gray-100">
+                              {formatCurrency(c.total_amount)}
+                            </span>
+                          </li>
+                        ))}
+                      </ul>
+                    </div>
+                  )}
 
                 {/* Daily Breakdown */}
                 <div>
@@ -746,7 +809,7 @@ const PayslipsPanel = () => {
                               OT hrs
                             </th>
                             <th className="px-3 py-2 text-right font-medium">
-                              Folds / On-duty → Effective
+                              Commissions Breakdown
                             </th>
                             <th className="px-3 py-2 text-right font-medium">
                               Basic
@@ -755,7 +818,7 @@ const PayslipsPanel = () => {
                               OT
                             </th>
                             <th className="px-3 py-2 text-right font-medium">
-                              Fold Comm.
+                              Comm. Total
                             </th>
                             <th className="px-3 py-2 text-right font-medium">
                               Day Total
@@ -778,10 +841,48 @@ const PayslipsPanel = () => {
                                 {row.ot_hours}
                               </td>
                               <td className="px-3 py-2 text-right whitespace-nowrap">
-                                {row.shop_day_folds} / {row.on_duty_count} →{" "}
-                                <span className="font-semibold text-gray-900 dark:text-white">
-                                  {row.effective_fold_share}
-                                </span>
+                                {Array.isArray(row.commissions) &&
+                                row.commissions.length > 0 ? (
+                                  <div className="space-y-0.5 text-xs">
+                                    {row.commissions.map((c) => (
+                                      <div key={c.code}>
+                                        <span className="font-medium text-gray-900 dark:text-gray-100">
+                                          {c.name}:
+                                        </span>{" "}
+                                        {c.split_mode === "manual" ? (
+                                          <span>
+                                            {c.effective_units} (manual)
+                                          </span>
+                                        ) : (
+                                          <span>
+                                            {c.shop_day_units} /{" "}
+                                            {c.eligible_count} →{" "}
+                                            <span className="font-semibold text-gray-900 dark:text-white">
+                                              {c.effective_units}
+                                            </span>
+                                          </span>
+                                        )}
+                                        {c.override !== null &&
+                                          c.override !== undefined &&
+                                          c.split_mode !== "manual" && (
+                                            <span className="ml-1 text-[10px] text-amber-700 dark:text-amber-300">
+                                              (ovr)
+                                            </span>
+                                          )}{" "}
+                                        <span className="text-gray-500 dark:text-gray-400">
+                                          · {formatCurrency(c.amount)}
+                                        </span>
+                                      </div>
+                                    ))}
+                                  </div>
+                                ) : (
+                                  <>
+                                    {row.shop_day_folds} / {row.on_duty_count} →{" "}
+                                    <span className="font-semibold text-gray-900 dark:text-white">
+                                      {row.effective_fold_share}
+                                    </span>
+                                  </>
+                                )}
                               </td>
                               <td className="px-3 py-2 text-right whitespace-nowrap">
                                 {formatCurrency(row.basic_pay)}
@@ -790,7 +891,9 @@ const PayslipsPanel = () => {
                                 {formatCurrency(row.ot_pay)}
                               </td>
                               <td className="px-3 py-2 text-right whitespace-nowrap">
-                                {formatCurrency(row.fold_commission)}
+                                {formatCurrency(
+                                  row.day_commission_total ?? row.fold_commission
+                                )}
                               </td>
                               <td className="px-3 py-2 text-right font-semibold text-gray-900 dark:text-white whitespace-nowrap">
                                 {formatCurrency(row.day_total)}
@@ -808,7 +911,10 @@ const PayslipsPanel = () => {
                               {preview.total_ot_hours}
                             </td>
                             <td className="px-3 py-2 text-right whitespace-nowrap">
-                              {preview.total_folds} folds
+                              {Array.isArray(preview.commission_summary) &&
+                              preview.commission_summary.length > 0
+                                ? `${preview.commission_summary.length} type${preview.commission_summary.length === 1 ? "" : "s"}`
+                                : `${preview.total_folds} folds`}
                             </td>
                             <td className="px-3 py-2 text-right whitespace-nowrap">
                               {formatCurrency(preview.basic_pay)}
@@ -817,7 +923,9 @@ const PayslipsPanel = () => {
                               {formatCurrency(preview.ot_pay)}
                             </td>
                             <td className="px-3 py-2 text-right whitespace-nowrap">
-                              {formatCurrency(preview.fold_commission)}
+                              {formatCurrency(
+                                preview.total_commission ?? preview.fold_commission
+                              )}
                             </td>
                             <td className="px-3 py-2 text-right whitespace-nowrap">
                               {formatCurrency(preview.gross_pay)}

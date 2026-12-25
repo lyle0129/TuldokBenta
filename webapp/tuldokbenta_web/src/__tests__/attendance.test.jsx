@@ -172,7 +172,7 @@ describe("Attendance (manager+ workspace)", () => {
 
     // Banner appears when has_fold_services is false
     expect(
-      await screen.findByText(/No services have a fold count configured yet/i)
+      await screen.findByText(/No services have commissions configured yet/i)
     ).toBeInTheDocument();
 
     // Switch from default Calendar view to List view

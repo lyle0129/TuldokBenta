@@ -71,7 +71,7 @@ const PayslipDocument = ({ payslip, adjustments = [] }) => {
       </div>
 
       {/* Rate Snapshots */}
-      <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 rounded-lg bg-gray-50 dark:bg-gray-800/70 print:bg-gray-50 border border-gray-200 dark:border-gray-700 print:border-gray-300 p-3 text-sm">
+      <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 rounded-lg bg-gray-50 dark:bg-gray-800/70 print:bg-gray-50 border border-gray-200 dark:border-gray-700 print:border-gray-300 p-3 text-sm">
         <div>
           <span className="text-xs text-gray-500 dark:text-gray-400 print:text-gray-600 block">
             Daily Rate Snapshot
@@ -88,15 +88,62 @@ const PayslipDocument = ({ payslip, adjustments = [] }) => {
             {formatCurrency(payslip.ot_hourly_rate_snapshot)} / hr
           </span>
         </div>
-        <div>
-          <span className="text-xs text-gray-500 dark:text-gray-400 print:text-gray-600 block">
-            Fold Rate Snapshot
-          </span>
-          <span className="font-semibold text-gray-900 dark:text-gray-100 print:text-black">
-            {formatCurrency(payslip.fold_rate_snapshot)} / fold
-          </span>
-        </div>
+        {Array.isArray(payslip.commission_rates_snapshot) &&
+        payslip.commission_rates_snapshot.length > 0 ? (
+          payslip.commission_rates_snapshot.map((cr) => (
+            <div key={cr.code}>
+              <span className="text-xs text-gray-500 dark:text-gray-400 print:text-gray-600 block">
+                {cr.name} Rate Snapshot
+              </span>
+              <span className="font-semibold text-gray-900 dark:text-gray-100 print:text-black">
+                {cr.is_enabled === false
+                  ? "Disabled"
+                  : `${formatCurrency(cr.rate)} / ${cr.unit_label}`}
+              </span>
+            </div>
+          ))
+        ) : (
+          <div>
+            <span className="text-xs text-gray-500 dark:text-gray-400 print:text-gray-600 block">
+              Fold Rate Snapshot
+            </span>
+            <span className="font-semibold text-gray-900 dark:text-gray-100 print:text-black">
+              {formatCurrency(payslip.fold_rate_snapshot)} / fold
+            </span>
+          </div>
+        )}
       </div>
+
+      {/* Itemized Commissions Breakdown */}
+      {Array.isArray(payslip.commission_summary) &&
+        payslip.commission_summary.length > 0 && (
+          <div className="rounded-lg border border-indigo-200 dark:border-indigo-800/70 print:border-gray-300 bg-indigo-50/40 dark:bg-indigo-950/30 print:bg-gray-50 p-3 text-sm space-y-1.5">
+            <h4 className="text-xs font-semibold uppercase tracking-wide text-indigo-800 dark:text-indigo-200 print:text-black">
+              Commissions Breakdown
+            </h4>
+            <ul className="space-y-1">
+              {payslip.commission_summary.map((c) => (
+                <li
+                  key={c.code}
+                  className="flex flex-wrap items-center justify-between gap-2 text-xs sm:text-sm"
+                >
+                  <span className="text-gray-800 dark:text-gray-200 print:text-black">
+                    <strong>{c.name}</strong> ({c.total_units} {c.unit_label} ×{" "}
+                    {formatCurrency(c.rate)})
+                    {c.split_mode === "manual" && (
+                      <span className="ml-1.5 text-[10px] px-1.5 py-0.5 rounded bg-amber-100 text-amber-800 dark:bg-amber-900/60 dark:text-amber-200 print:border print:border-gray-300">
+                        manual
+                      </span>
+                    )}
+                  </span>
+                  <span className="font-semibold text-gray-900 dark:text-gray-100 print:text-black">
+                    {formatCurrency(c.total_amount)}
+                  </span>
+                </li>
+              ))}
+            </ul>
+          </div>
+        )}
 
       {/* Summary Totals */}
       <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 text-sm">
@@ -118,10 +165,17 @@ const PayslipDocument = ({ payslip, adjustments = [] }) => {
         </div>
         <div className="rounded-lg border border-gray-200 dark:border-gray-700 print:border-gray-300 p-3">
           <div className="text-xs text-gray-500 dark:text-gray-400 print:text-gray-600">
-            Fold Comm. ({payslip.total_folds})
+            Commissions
+            {Array.isArray(payslip.commission_summary) &&
+            payslip.commission_summary.length === 1 &&
+            payslip.commission_summary[0].code === "fold"
+              ? ` (${payslip.total_folds})`
+              : ""}
           </div>
           <div className="font-semibold text-base text-gray-900 dark:text-gray-100 print:text-black">
-            {formatCurrency(payslip.fold_commission)}
+            {formatCurrency(
+              payslip.total_commission ?? payslip.fold_commission
+            )}
           </div>
         </div>
         <div className="rounded-lg border border-gray-200 dark:border-gray-700 print:border-gray-300 p-3">
@@ -176,11 +230,11 @@ const PayslipDocument = ({ payslip, adjustments = [] }) => {
                   <th className="px-3 py-2 text-right font-medium">Days</th>
                   <th className="px-3 py-2 text-right font-medium">OT hrs</th>
                   <th className="px-3 py-2 text-right font-medium">
-                    Folds / On-duty → Eff.
+                    Commissions
                   </th>
                   <th className="px-3 py-2 text-right font-medium">Basic</th>
                   <th className="px-3 py-2 text-right font-medium">OT</th>
-                  <th className="px-3 py-2 text-right font-medium">Fold Comm.</th>
+                  <th className="px-3 py-2 text-right font-medium">Comm. Total</th>
                   <th className="px-3 py-2 text-right font-medium">Day Total</th>
                 </tr>
               </thead>
@@ -196,16 +250,51 @@ const PayslipDocument = ({ payslip, adjustments = [] }) => {
                     <td className="px-3 py-2 text-right">{row.day_fraction}</td>
                     <td className="px-3 py-2 text-right">{row.ot_hours}</td>
                     <td className="px-3 py-2 text-right whitespace-nowrap">
-                      {row.shop_day_folds} / {row.on_duty_count} →{" "}
-                      <span className="font-semibold text-gray-900 dark:text-white print:text-black">
-                        {row.effective_fold_share}
-                      </span>
-                      {row.fold_share_override !== null &&
-                        row.fold_share_override !== undefined && (
-                          <span className="ml-1 text-[10px] text-amber-700 dark:text-amber-300 print:text-gray-700">
-                            (ovr)
+                      {Array.isArray(row.commissions) &&
+                      row.commissions.length > 0 ? (
+                        <div className="space-y-0.5 text-xs">
+                          {row.commissions.map((c) => (
+                            <div key={c.code}>
+                              <span className="font-medium text-gray-900 dark:text-gray-100 print:text-black">
+                                {c.name}:
+                              </span>{" "}
+                              {c.split_mode === "manual" ? (
+                                <span>{c.effective_units} (manual)</span>
+                              ) : (
+                                <span>
+                                  {c.shop_day_units} / {c.eligible_count} →{" "}
+                                  <span className="font-semibold text-gray-900 dark:text-white print:text-black">
+                                    {c.effective_units}
+                                  </span>
+                                </span>
+                              )}
+                              {c.override !== null &&
+                                c.override !== undefined &&
+                                c.split_mode !== "manual" && (
+                                  <span className="ml-1 text-[10px] text-amber-700 dark:text-amber-300 print:text-gray-700">
+                                    (ovr)
+                                  </span>
+                                )}{" "}
+                              <span className="text-gray-500 dark:text-gray-400 print:text-gray-700">
+                                · {formatCurrency(c.amount)}
+                              </span>
+                            </div>
+                          ))}
+                        </div>
+                      ) : (
+                        <>
+                          {row.shop_day_folds} / {row.on_duty_count} →{" "}
+                          <span className="font-semibold text-gray-900 dark:text-white print:text-black">
+                            {row.effective_fold_share}
                           </span>
-                        )}
+                          {row.fold_share_override !== null &&
+                            row.fold_share_override !== undefined && (
+                              <span className="ml-1 text-[10px] text-amber-700 dark:text-amber-300 print:text-gray-700">
+                                (ovr)
+                              </span>
+                            )}
+                        </>
+                      )}
                     </td>
                     <td className="px-3 py-2 text-right whitespace-nowrap">
                       {formatCurrency(row.basic_pay)}
@@ -214,7 +303,9 @@ const PayslipDocument = ({ payslip, adjustments = [] }) => {
                       {formatCurrency(row.ot_pay)}
                     </td>
                     <td className="px-3 py-2 text-right whitespace-nowrap">
-                      {formatCurrency(row.fold_commission)}
+                      {formatCurrency(
+                        row.day_commission_total ?? row.fold_commission
+                      )}
                     </td>
                     <td className="px-3 py-2 text-right font-semibold text-gray-900 dark:text-white print:text-black whitespace-nowrap">
                       {formatCurrency(row.day_total)}

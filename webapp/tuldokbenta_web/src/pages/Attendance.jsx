@@ -61,6 +61,7 @@ const emptyFormFor = ({ shopId, defaultUserId, workDate }) => ({
   day_fraction: "1",
   ot_hours: "0",
   fold_share_override: "",
+  commission_overrides: {},
   notes: "",
 });
 
@@ -104,7 +105,9 @@ const Attendance = () => {
     logs,
     dailyFolds,
     dailyFoldsByShop,
+    commissionTypes,
     hasFoldServices,
+    hasCommissionServices,
     isLoading,
     isFetching,
     error,
@@ -267,6 +270,12 @@ const Attendance = () => {
         row.fold_share_override !== null && row.fold_share_override !== undefined
           ? String(row.fold_share_override)
           : "",
+      commission_overrides: Object.fromEntries(
+        Object.entries(row.commission_overrides ?? {}).map(([k, v]) => [
+          k,
+          v === null || v === undefined ? "" : String(v),
+        ])
+      ),
       notes: row.notes ?? "",
     });
     setEditorMode("edit");
@@ -352,6 +361,16 @@ const Attendance = () => {
       return;
     }
 
+    const cleanedOverrides = {};
+    for (const [code, val] of Object.entries(form.commission_overrides ?? {})) {
+      if (val !== "" && val !== null && val !== undefined) {
+        const n = Number(val);
+        if (Number.isFinite(n) && n >= 0) {
+          cleanedOverrides[code] = n;
+        }
+      }
+    }
+
     const payload = {
       work_date: form.work_date,
       time_in: utcIn,
@@ -361,10 +380,18 @@ const Attendance = () => {
         ? { day_fraction: Number(form.day_fraction) }
         : {}),
       ...(form.ot_hours !== "" ? { ot_hours: Number(form.ot_hours) } : {}),
-      fold_share_override:
-        form.fold_share_override !== ""
-          ? Number(form.fold_share_override)
-          : null,
+      ...(commissionTypes.length > 0
+        ? {
+            commission_overrides: cleanedOverrides,
+            fold_share_override:
+              cleanedOverrides.fold !== undefined ? cleanedOverrides.fold : null,
+          }
+        : {
+            fold_share_override:
+              form.fold_share_override !== ""
+                ? Number(form.fold_share_override)
+                : null,
+          }),
       notes: form.notes.trim() || null,
     };
 
@@ -738,11 +765,12 @@ const Attendance = () => {
         </div>
       )}
 
-      {!isLoading && !hasFoldServices && (
+      {!isLoading && !hasCommissionServices && !hasFoldServices && (
         <div role="note" className={`${noticeClass} flex items-start gap-2`}>
           <Info size={18} className="shrink-0 mt-0.5" aria-hidden="true" />
           <span>
-            No services have a fold count configured yet — edit Services to enable automatic fold commissions.
+            No services have commissions configured yet — edit Services or add
+            commission types in Payroll → Commissions to enable automatic splits.
           </span>
         </div>
       )}
@@ -869,18 +897,44 @@ const Attendance = () => {
                             {row.ot_hours}h
                           </td>
                           <td className="px-4 py-3">
-                            <div className="flex items-center gap-1.5 font-medium text-gray-900 dark:text-gray-100">
-                              <span>{row.effective_fold_share ?? 0} folds</span>
-                              {hasOverride && (
-                                <span className="px-1.5 py-0.5 rounded text-[11px] font-semibold bg-amber-100 text-amber-800 dark:bg-amber-900/60 dark:text-amber-200">
-                                  Override
-                                </span>
-                              )}
-                            </div>
-                            <div className="text-xs text-gray-500 dark:text-gray-400">
-                              Auto: {row.auto_fold_share ?? 0} · Shop:{" "}
-                              {row.shop_day_folds ?? 0} ({row.on_duty_count ?? 0} on duty)
-                            </div>
+                            {Array.isArray(row.commissions) &&
+                            row.commissions.length > 0 ? (
+                              <div className="space-y-0.5 text-xs">
+                                {row.commissions.map((c) => (
+                                  <div
+                                    key={c.code}
+                                    className="flex items-center gap-1.5"
+                                  >
+                                    <span className="font-medium text-gray-900 dark:text-gray-100">
+                                      {c.name}: {c.effective_units}
+                                    </span>
+                                    {c.override !== null &&
+                                      c.override !== undefined && (
+                                        <span className="px-1 py-0.2 rounded text-[10px] font-semibold bg-amber-100 text-amber-800 dark:bg-amber-900/60 dark:text-amber-200">
+                                          {c.split_mode === "manual"
+                                            ? "Manual"
+                                            : "Ovr"}
+                                        </span>
+                                      )}
+                                  </div>
+                                ))}
+                              </div>
+                            ) : (
+                              <>
+                                <div className="flex items-center gap-1.5 font-medium text-gray-900 dark:text-gray-100">
+                                  <span>{row.effective_fold_share ?? 0} folds</span>
+                                  {hasOverride && (
+                                    <span className="px-1.5 py-0.5 rounded text-[11px] font-semibold bg-amber-100 text-amber-800 dark:bg-amber-900/60 dark:text-amber-200">
+                                      Override
+                                    </span>
+                                  )}
+                                </div>
+                                <div className="text-xs text-gray-500 dark:text-gray-400">
+                                  Auto: {row.auto_fold_share ?? 0} · Shop:{" "}
+                                  {row.shop_day_folds ?? 0} ({row.on_duty_count ?? 0} on duty)
+                                </div>
+                              </>
+                            )}
                           </td>
                           <td className="px-4 py-3">
                             <span
@@ -1270,7 +1324,11 @@ const Attendance = () => {
               </div>
             </div>
 
-            <div className="grid grid-cols-1 sm:grid-cols-3 items-end gap-4">
+            <div
+              className={`grid grid-cols-1 ${
+                commissionTypes.length > 0 ? "sm:grid-cols-2" : "sm:grid-cols-3"
+              } items-end gap-4`}
+            >
               <div>
                 <label className={labelClass} htmlFor="att-day-fraction">
                   Day Fraction
@@ -1310,27 +1368,83 @@ const Attendance = () => {
                 />
               </div>
 
-              <div>
-                <label className={labelClass} htmlFor="att-fold-override">
-                  Fold Share Override (optional)
-                </label>
-                <input
-                  id="att-fold-override"
-                  type="number"
-                  min={0}
-                  step="0.01"
-                  placeholder="Auto split"
-                  value={form.fold_share_override}
-                  onChange={(e) =>
-                    setForm((prev) => ({
-                      ...prev,
-                      fold_share_override: e.target.value,
-                    }))
-                  }
-                  className={inputClass}
-                />
-              </div>
+              {commissionTypes.length === 0 && (
+                <div>
+                  <label className={labelClass} htmlFor="att-fold-override">
+                    Fold Share Override (optional)
+                  </label>
+                  <input
+                    id="att-fold-override"
+                    type="number"
+                    min={0}
+                    step="0.01"
+                    placeholder="Auto split"
+                    value={form.fold_share_override}
+                    onChange={(e) =>
+                      setForm((prev) => ({
+                        ...prev,
+                        fold_share_override: e.target.value,
+                      }))
+                    }
+                    className={inputClass}
+                  />
+                </div>
+              )}
             </div>
+
+            {commissionTypes.length > 0 && (
+              <div>
+                <span className={labelClass}>
+                  Commission Overrides / Manual Triggers (optional)
+                </span>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 mt-1">
+                  {commissionTypes.map((ct) => {
+                    const existingEntry = editingRow?.commissions?.find(
+                      (c) => c.code === ct.code
+                    );
+                    const val = form.commission_overrides?.[ct.code] ?? "";
+                    const placeholder =
+                      ct.split_mode === "manual"
+                        ? "Manual units (0)"
+                        : existingEntry
+                          ? `Auto: ${existingEntry.auto_share}`
+                          : "Auto split";
+                    return (
+                      <div key={ct.code}>
+                        <label
+                          className="block text-xs font-medium text-gray-600 dark:text-gray-300 mb-1"
+                          htmlFor={`att-comm-${ct.code}`}
+                        >
+                          {ct.name} ({ct.unit_label})
+                          {ct.split_mode === "manual" ? " · manual" : ""}
+                        </label>
+                        <input
+                          id={`att-comm-${ct.code}`}
+                          type="number"
+                          min={0}
+                          step="0.01"
+                          placeholder={placeholder}
+                          value={val}
+                          onChange={(e) =>
+                            setForm((prev) => ({
+                              ...prev,
+                              commission_overrides: {
+                                ...(prev.commission_overrides ?? {}),
+                                [ct.code]: e.target.value,
+                              },
+                              ...(ct.code === "fold"
+                                ? { fold_share_override: e.target.value }
+                                : {}),
+                            }))
+                          }
+                          className={inputClass}
+                        />
+                      </div>
+                    );
+                  })}
+                </div>
+              </div>
+            )}
 
             <div>
               <label className={labelClass} htmlFor="att-notes">
