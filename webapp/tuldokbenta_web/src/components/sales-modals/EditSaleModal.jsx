@@ -475,28 +475,43 @@ const EditSaleModal = ({
 
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 max-h-52 overflow-y-auto pr-1">
                 {pickerTab === "inventory"
-                  ? pickerItems.map((item) => (
-                      <button
-                        key={item.id}
-                        type="button"
-                        onClick={() => addInventory(item)}
-                        className="text-left border border-gray-200 dark:border-gray-700 bg-gray-50 dark:bg-gray-800 rounded-lg p-3 hover:border-blue-500 transition-colors"
-                      >
-                        <span className="block font-medium text-sm text-gray-900 dark:text-gray-100">
-                          {item.item_name}
-                        </span>
-                        <span className="block text-xs text-gray-600 dark:text-gray-400">
-                          {formatCurrency(item.price)} ·{" "}
-                          <span
-                            className={
-                              item.stock === 0 ? "text-red-600 font-semibold" : ""
-                            }
-                          >
-                            Stock: {item.stock}
+                  ? pickerItems.map((item) => {
+                      const outOfStock =
+                        item.stock !== undefined &&
+                        item.stock !== null &&
+                        Number(item.stock) <= 0;
+                      return (
+                        <button
+                          key={item.id}
+                          type="button"
+                          disabled={outOfStock}
+                          onClick={() => {
+                            if (!outOfStock) addInventory(item);
+                          }}
+                          className={`text-left border border-gray-200 dark:border-gray-700 bg-gray-50 dark:bg-gray-800 rounded-lg p-3 transition-colors ${
+                            outOfStock
+                              ? "opacity-60 cursor-not-allowed"
+                              : "hover:border-blue-500"
+                          }`}
+                        >
+                          <span className="block font-medium text-sm text-gray-900 dark:text-gray-100">
+                            {item.item_name}
                           </span>
-                        </span>
-                      </button>
-                    ))
+                          <span className="block text-xs text-gray-600 dark:text-gray-400">
+                            {formatCurrency(item.price)} ·{" "}
+                            <span
+                              className={
+                                outOfStock
+                                  ? "text-red-600 dark:text-red-400 font-semibold"
+                                  : ""
+                              }
+                            >
+                              {outOfStock ? "Out of stock" : `Stock: ${item.stock}`}
+                            </span>
+                          </span>
+                        </button>
+                      );
+                    })
                   : pickerServices.map((service) => (
                       <button
                         key={service.id}

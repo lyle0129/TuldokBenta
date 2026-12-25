@@ -12,6 +12,7 @@ import { describe, it, expect, vi } from "vitest";
 import CatalogGrid from "../components/open-sales/CatalogGrid";
 import CartBar from "../components/open-sales/CartBar";
 import CartModal from "../components/open-sales/CartModal";
+import EditSaleModal from "../components/sales-modals/EditSaleModal";
 
 const inventory = [
   { id: 1, item_name: "Ariel", item_classification: "Detergent", price: 50, stock: 10 },
@@ -125,10 +126,45 @@ describe("CatalogGrid", () => {
     );
   });
 
-  it("marks an out-of-stock item without hiding it", () => {
-    renderGrid();
+  it("marks an out-of-stock item without hiding it and disables adding it", () => {
+    const onAddItem = vi.fn();
+    renderGrid({ onAddItem });
     showItems();
     expect(screen.getByText("Out of stock")).toBeInTheDocument();
+
+    const downyBtn = screen.getByText("Downy").closest("button");
+    expect(downyBtn).toBeDisabled();
+    fireEvent.click(downyBtn);
+    expect(onAddItem).not.toHaveBeenCalled();
+
+    const arielBtn = screen.getByText("Ariel").closest("button");
+    expect(arielBtn).toBeEnabled();
+  });
+
+  it("disables out-of-stock items inside EditSaleModal item picker", () => {
+    render(
+      <EditSaleModal
+        sale={{
+          id: 1,
+          invoice_number: "INV-0001",
+          customer_name: "",
+          items: [{ type: "service", service_name: "Full Service", qty: 1, price: 180 }],
+        }}
+        inventory={inventory}
+        services={services}
+        onClose={vi.fn()}
+        onSave={vi.fn()}
+      />
+    );
+
+    fireEvent.click(screen.getByRole("button", { name: "+ Add Item or Service" }));
+    const downyBtn = screen.getByText("Downy").closest("button");
+    expect(downyBtn).toBeDisabled();
+    expect(downyBtn).toHaveTextContent("Out of stock");
+
+    const arielBtn = screen.getByText("Ariel").closest("button");
+    expect(arielBtn).toBeEnabled();
+    expect(arielBtn).toHaveTextContent("Stock: 10");
   });
 
   it("adds the tapped item and service", () => {

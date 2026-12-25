@@ -2,6 +2,9 @@
 import QuantityStepper from "../shared/QuantityStepper";
 import { freebieChoiceMaxQty } from "../../utils/freebies";
 
+const isItemOutOfStock = (inv) =>
+  inv?.stock !== undefined && inv?.stock !== null && Number(inv.stock) <= 0;
+
 /**
  * Picks the concrete inventory items for a service's freebie slots.
  *
@@ -33,6 +36,7 @@ const FreebieEditor = ({
         const options = inventory.filter(
           (inv) => inv.item_classification === f.classification
         );
+        const hasInStockOption = options.some((inv) => !isItemOutOfStock(inv));
 
         return (
           <div
@@ -75,7 +79,12 @@ const FreebieEditor = ({
                 <select
                   value={choice.item || ""}
                   aria-label={`Free ${f.classification} item`}
-                  onChange={(e) => onChangeItem(f.classification, cIdx, e.target.value)}
+                  onChange={(e) => {
+                    const nextVal = e.target.value;
+                    const picked = options.find((inv) => inv.item_name === nextVal);
+                    if (picked && isItemOutOfStock(picked)) return;
+                    onChangeItem(f.classification, cIdx, nextVal);
+                  }}
                   className={`flex-1 min-w-0 min-h-11 rounded-md border bg-white dark:bg-gray-800 text-gray-800 dark:text-gray-100 px-2 py-2 text-sm focus:ring-2 focus:ring-green-500 outline-none ${
                     choice.item
                       ? "border-gray-300 dark:border-gray-600"
@@ -83,11 +92,20 @@ const FreebieEditor = ({
                   }`}
                 >
                   <option value="">-- Select --</option>
-                  {options.map((inv) => (
-                    <option key={inv.id} value={inv.item_name}>
-                      {inv.item_name}
-                    </option>
-                  ))}
+                  {options.map((inv) => {
+                    const outOfStock = isItemOutOfStock(inv);
+                    return (
+                      <option
+                        key={inv.id}
+                        value={inv.item_name}
+                        disabled={outOfStock}
+                      >
+                        {outOfStock
+                          ? `${inv.item_name} (Out of stock)`
+                          : inv.item_name}
+                      </option>
+                    );
+                  })}
                 </select>
 
                 <div className="flex items-center gap-2">
@@ -123,13 +141,23 @@ const FreebieEditor = ({
               </p>
             ) : (
               remaining > 0 && (
-                <button
-                  type="button"
-                  onClick={() => onAddChoice(f.classification)}
-                  className="min-h-11 px-3 rounded-md bg-green-600 hover:bg-green-700 text-white text-sm font-medium transition-colors"
-                >
-                  + Claim {f.classification}
-                </button>
+                <div>
+                  <button
+                    type="button"
+                    disabled={!hasInStockOption}
+                    onClick={() => {
+                      if (hasInStockOption) onAddChoice(f.classification);
+                    }}
+                    className="min-h-11 px-3 rounded-md bg-green-600 hover:bg-green-700 disabled:opacity-50 disabled:cursor-not-allowed text-white text-sm font-medium transition-colors"
+                  >
+                    + Claim {f.classification}
+                  </button>
+                  {!hasInStockOption && (
+                    <p className="mt-1.5 text-xs font-medium text-red-600 dark:text-red-400">
+                      All {f.classification} items are out of stock.
+                    </p>
+                  )}
+                </div>
               )
             )}
           </div>

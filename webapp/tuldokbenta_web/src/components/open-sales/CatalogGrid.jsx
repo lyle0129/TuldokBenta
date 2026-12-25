@@ -222,14 +222,22 @@ const CatalogGrid = ({ inventory = [], services = [], onAddItem, onAddService })
           ))}
 
           {shownItems.map((item) => {
-            const outOfStock = Number(item.stock) === 0;
+            const outOfStock =
+              item.stock !== undefined &&
+              item.stock !== null &&
+              Number(item.stock) <= 0;
             return (
               <button
                 key={`item-${item.id}`}
                 type="button"
-                onClick={() => onAddItem(item)}
-                className={`text-left flex flex-col rounded-xl border border-gray-200 dark:border-gray-700 bg-white dark:bg-gray-800 p-3 shadow-sm hover:shadow-md hover:border-blue-500 active:scale-95 transition ${
-                  outOfStock ? "opacity-60" : ""
+                disabled={outOfStock}
+                onClick={() => {
+                  if (!outOfStock) onAddItem(item);
+                }}
+                className={`text-left flex flex-col rounded-xl border border-gray-200 dark:border-gray-700 bg-white dark:bg-gray-800 p-3 shadow-sm transition ${
+                  outOfStock
+                    ? "opacity-60 cursor-not-allowed"
+                    : "hover:shadow-md hover:border-blue-500 active:scale-95"
                 }`}
               >
                 <span className="text-[10px] font-semibold uppercase tracking-wide text-blue-600 dark:text-blue-400">

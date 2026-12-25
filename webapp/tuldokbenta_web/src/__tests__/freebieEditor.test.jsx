@@ -1,6 +1,6 @@
 import React from "react";
 import { describe, it, expect, vi, afterEach } from "vitest";
-import { cleanup, render, screen } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import FreebieEditor from "../components/open-sales/FreebieEditor";
 
 const INVENTORY = [
@@ -113,5 +113,69 @@ describe("FreebieEditor slot limit enforcement", () => {
     });
     expect(increaseButtons[0]).toBeDisabled();
     expect(increaseButtons[1]).toBeDisabled();
+  });
+
+  it("disables and labels out-of-stock freebie options while keeping in-stock options selectable", () => {
+    const onChangeItem = vi.fn();
+    render(
+      <FreebieEditor
+        slots={1}
+        inventory={[
+          { id: 1, item_name: "[Detergent] Ariel", item_classification: "Detergent", stock: 0 },
+          { id: 2, item_name: "[Detergent] Breeze", item_classification: "Detergent", stock: 5 },
+        ]}
+        freebies={[
+          {
+            classification: "Detergent",
+            choices: [{ item: "", qty: 1 }],
+          },
+        ]}
+        onAddChoice={vi.fn()}
+        onChangeItem={onChangeItem}
+        onChangeQty={vi.fn()}
+        onRemoveChoice={vi.fn()}
+      />
+    );
+
+    const arielOpt = screen.getByRole("option", { name: "[Detergent] Ariel (Out of stock)" });
+    const breezeOpt = screen.getByRole("option", { name: "[Detergent] Breeze" });
+    expect(arielOpt).toBeDisabled();
+    expect(breezeOpt).toBeEnabled();
+
+    const select = screen.getByLabelText("Free Detergent item");
+    fireEvent.change(select, { target: { value: "[Detergent] Ariel" } });
+    expect(onChangeItem).not.toHaveBeenCalled();
+
+    fireEvent.change(select, { target: { value: "[Detergent] Breeze" } });
+    expect(onChangeItem).toHaveBeenCalledWith("Detergent", 0, "[Detergent] Breeze");
+  });
+
+  it("disables Claim button and shows notice when all items in a freebie category are out of stock", () => {
+    const onAddChoice = vi.fn();
+    render(
+      <FreebieEditor
+        slots={1}
+        inventory={[
+          { id: 1, item_name: "[Detergent] Ariel", item_classification: "Detergent", stock: 0 },
+          { id: 2, item_name: "[Detergent] Breeze", item_classification: "Detergent", stock: 0 },
+        ]}
+        freebies={[
+          {
+            classification: "Detergent",
+            choices: [],
+          },
+        ]}
+        onAddChoice={onAddChoice}
+        onChangeItem={vi.fn()}
+        onChangeQty={vi.fn()}
+        onRemoveChoice={vi.fn()}
+      />
+    );
+
+    expect(screen.getByText("All Detergent items are out of stock.")).toBeInTheDocument();
+    const claimBtn = screen.getByRole("button", { name: "+ Claim Detergent" });
+    expect(claimBtn).toBeDisabled();
+    fireEvent.click(claimBtn);
+    expect(onAddChoice).not.toHaveBeenCalled();
   });
 });
