@@ -2,6 +2,11 @@
 import { ChevronUp, ChevronDown, Plus, Pencil, Trash2 } from "lucide-react";
 import { formatCurrency } from "../../utils/format";
 import {
+  effectiveLowStockThreshold,
+  getItemStockStatus,
+  normalizeLowStockConfig,
+} from "../../utils/lowStock";
+import {
   rowCardClass,
   rowActionsClass,
   rowActionClass,
@@ -24,6 +29,7 @@ const arrowClass =
  */
 const InventoryList = ({
   items,
+  lowStockConfig,
   canReorder,
   onMove,
   onRestock,
@@ -39,12 +45,23 @@ const InventoryList = ({
     );
   }
 
+  const normalizedConfig = normalizeLowStockConfig(lowStockConfig);
+
   return (
     <div className="space-y-4 text-gray-800 dark:text-gray-100">
       {items.map((item, index) => {
         const stock = Number(item.stock) || 0;
-        const outOfStock = stock === 0;
-        const low = !outOfStock && stock <= LOW_STOCK_THRESHOLD;
+        const status = getItemStockStatus(item, normalizedConfig);
+        const outOfStock = stock <= 0;
+        const low = status === "low_stock";
+        const muted = status === "ignored";
+        const hasCustomThreshold =
+          item.low_stock_threshold !== null &&
+          item.low_stock_threshold !== undefined;
+        const effectiveThreshold = effectiveLowStockThreshold(
+          item,
+          normalizedConfig
+        );
 
         return (
           <div
@@ -94,6 +111,16 @@ const InventoryList = ({
                         Comm: {formatCurrency(item.commission_amount)} / sold
                       </span>
                     )}
+                  {muted && (
+                    <span className="inline-flex items-center px-2 py-0.5 rounded-full text-xs font-medium bg-gray-100 text-gray-600 dark:bg-gray-700 dark:text-gray-300 border border-gray-200 dark:border-gray-600">
+                      No notif
+                    </span>
+                  )}
+                  {!muted && hasCustomThreshold && (
+                    <span className="inline-flex items-center px-2 py-0.5 rounded-full text-xs font-medium bg-amber-50 text-amber-800 dark:bg-amber-900/40 dark:text-amber-200 border border-amber-200 dark:border-amber-700">
+                      Alert ≤ {effectiveThreshold}
+                    </span>
+                  )}
                 </div>
                 <p
                   className={`text-sm mt-1 ${

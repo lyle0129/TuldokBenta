@@ -46,6 +46,12 @@ const EditItemModal = ({
               Number(item.commission_amount) > 0
                 ? String(item.commission_amount)
                 : "",
+            low_stock_notify: item.low_stock_notify !== false,
+            low_stock_threshold:
+              item.low_stock_threshold !== null &&
+              item.low_stock_threshold !== undefined
+                ? String(item.low_stock_threshold)
+                : "",
           }
         : null
     );
@@ -66,6 +72,14 @@ const EditItemModal = ({
       commissionAmount > 0 &&
       commissionAmount <= 99999999.99);
 
+  const thresholdNum = Number(form.low_stock_threshold);
+  const lowStockThresholdValid =
+    !form.low_stock_notify ||
+    form.low_stock_threshold === "" ||
+    (Number.isInteger(thresholdNum) &&
+      thresholdNum >= 0 &&
+      thresholdNum <= 100000);
+
   const isValid =
     name !== "" &&
     form.price !== "" &&
@@ -74,7 +88,8 @@ const EditItemModal = ({
     form.stock !== "" &&
     Number.isInteger(stock) &&
     stock >= 0 &&
-    commissionValid;
+    commissionValid &&
+    lowStockThresholdValid;
 
   const renamed = name !== item.item_name;
   const stockChanged = stock !== Number(item.stock);
@@ -98,6 +113,21 @@ const EditItemModal = ({
       : 0;
     if (nextEnabled !== origEnabled) updates.commission_enabled = nextEnabled;
     if (nextAmount !== origAmount) updates.commission_amount = nextAmount;
+
+    const origNotify = item.low_stock_notify !== false;
+    const nextNotify = Boolean(form.low_stock_notify);
+    if (nextNotify !== origNotify) updates.low_stock_notify = nextNotify;
+
+    const origThreshold =
+      item.low_stock_threshold !== null &&
+      item.low_stock_threshold !== undefined
+        ? Number(item.low_stock_threshold)
+        : null;
+    const nextThreshold =
+      form.low_stock_threshold === "" ? null : thresholdNum;
+    if (nextThreshold !== origThreshold) {
+      updates.low_stock_threshold = nextThreshold;
+    }
 
     onSubmit(item.id, updates);
   };
@@ -230,6 +260,44 @@ const EditItemModal = ({
                 Paid sales add this amount per unit to the daily on-duty Item Sales
                 pool. Freebies priced at ₱0 never earn commission.
               </p>
+            </div>
+          )}
+        </div>
+
+        <div className="pt-3 border-t border-gray-200 dark:border-gray-700 space-y-3">
+          <label className="flex items-center gap-2.5 cursor-pointer">
+            <input
+              type="checkbox"
+              checked={Boolean(form.low_stock_notify)}
+              onChange={(e) =>
+                setForm({
+                  ...form,
+                  low_stock_notify: e.target.checked,
+                })
+              }
+              className="h-4 w-4 rounded border-gray-300 text-yellow-500 focus:ring-yellow-500"
+            />
+            <span className="text-sm font-medium text-gray-800 dark:text-gray-100">
+              Notify when stock is low
+            </span>
+          </label>
+          {form.low_stock_notify && (
+            <div>
+              <label className={labelClass} htmlFor="edit-item-low-stock-threshold">
+                Custom Low-Stock Threshold (optional)
+              </label>
+              <input
+                id="edit-item-low-stock-threshold"
+                type="number"
+                inputMode="numeric"
+                min="0"
+                max="100000"
+                step="1"
+                value={form.low_stock_threshold}
+                onChange={set("low_stock_threshold")}
+                placeholder="Use shop default"
+                className={`${inputClass} focus:ring-yellow-500`}
+              />
             </div>
           )}
         </div>

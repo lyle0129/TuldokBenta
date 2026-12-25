@@ -541,6 +541,8 @@ describe("Inventory per-item commission UI", () => {
       price: 25,
       commission_enabled: true,
       commission_amount: 2.5,
+      low_stock_notify: true,
+      low_stock_threshold: null,
     });
   });
 

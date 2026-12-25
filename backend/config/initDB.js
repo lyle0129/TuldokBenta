@@ -8,6 +8,7 @@ import { initV2Expenses } from "./schema/v2Expenses.js";
 import { initV2Workforce } from "./schema/v2Workforce.js";
 import { initV2Payroll } from "./schema/v2Payroll.js";
 import { initV2Commissions } from "./schema/v2Commissions.js";
+import { initV2LowStock } from "./schema/v2LowStock.js";
 
 /**
  * Creates the very first super admin, once, from the environment.
@@ -561,6 +562,7 @@ export async function initDB() {
     await initV2Workforce();
     await initV2Payroll();
     await initV2Commissions();
+    await initV2LowStock();
 
     // The bootstrap problem: creating a user requires a super admin, and there
     // is no super admin. This resolves it once, from the environment.

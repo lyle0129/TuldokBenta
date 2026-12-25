@@ -17,6 +17,8 @@ const EMPTY = {
   price: "",
   commission_enabled: false,
   commission_amount: "",
+  low_stock_notify: true,
+  low_stock_threshold: "",
 };
 
 /**
@@ -61,6 +63,14 @@ const AddItemModal = ({
       commissionAmount > 0 &&
       commissionAmount <= 99999999.99);
 
+  const thresholdNum = Number(form.low_stock_threshold);
+  const lowStockThresholdValid =
+    !form.low_stock_notify ||
+    form.low_stock_threshold === "" ||
+    (Number.isInteger(thresholdNum) &&
+      thresholdNum >= 0 &&
+      thresholdNum <= 100000);
+
   const isValid =
     name !== "" &&
     form.item_classification.trim() !== "" &&
@@ -69,7 +79,8 @@ const AddItemModal = ({
     price >= 0 &&
     Number.isInteger(stock) &&
     stock >= 0 &&
-    commissionValid;
+    commissionValid &&
+    lowStockThresholdValid;
 
   const submit = () => {
     if (!isValid || isSubmitting) return;
@@ -84,6 +95,9 @@ const AddItemModal = ({
             commission_amount: Math.round(commissionAmount * 100) / 100,
           }
         : { commission_enabled: false, commission_amount: 0 }),
+      low_stock_notify: Boolean(form.low_stock_notify),
+      low_stock_threshold:
+        form.low_stock_threshold === "" ? null : thresholdNum,
     });
   };
 
@@ -236,6 +250,44 @@ const AddItemModal = ({
                 Paid sales add this amount per unit to the daily on-duty Item Sales
                 pool. Freebies priced at ₱0 never earn commission.
               </p>
+            </div>
+          )}
+        </div>
+
+        <div className="pt-3 border-t border-gray-200 dark:border-gray-700 space-y-3">
+          <label className="flex items-center gap-2.5 cursor-pointer">
+            <input
+              type="checkbox"
+              checked={Boolean(form.low_stock_notify)}
+              onChange={(e) =>
+                setForm({
+                  ...form,
+                  low_stock_notify: e.target.checked,
+                })
+              }
+              className="h-4 w-4 rounded border-gray-300 text-blue-600 focus:ring-blue-500"
+            />
+            <span className="text-sm font-medium text-gray-800 dark:text-gray-100">
+              Notify when stock is low
+            </span>
+          </label>
+          {form.low_stock_notify && (
+            <div>
+              <label className={labelClass} htmlFor="add-item-low-stock-threshold">
+                Custom Low-Stock Threshold (optional)
+              </label>
+              <input
+                id="add-item-low-stock-threshold"
+                type="number"
+                inputMode="numeric"
+                min="0"
+                max="100000"
+                step="1"
+                value={form.low_stock_threshold}
+                onChange={set("low_stock_threshold")}
+                placeholder="Use shop default"
+                className={inputClass}
+              />
             </div>
           )}
         </div>

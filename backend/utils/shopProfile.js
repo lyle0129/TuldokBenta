@@ -9,6 +9,10 @@
 // failure mode, and the manager path is the one that would be forgotten.
 
 import { sql } from "../config/db.js";
+import {
+  normalizeLowStockConfig,
+  validateLowStockConfig,
+} from "./lowStockConfig.js";
 
 /** Postgres unique_violation — a duplicate slug is the caller's problem, not a 500. */
 export const UNIQUE_VIOLATION = "23505";
@@ -42,6 +46,7 @@ export const EDITABLE = [
   "receipt_paper_width_mm",
   "invoice_prefix",
   "offline_config",
+  "low_stock_config",
 ];
 
 /** Default per-shop offline mode configuration (ADR-006). */
@@ -196,6 +201,13 @@ export const readProfile = (body) => {
     offlineConfig = config;
   }
 
+  let lowStockConfig = null;
+  if (body.low_stock_config !== undefined) {
+    const { error: lowStockError, config } = validateLowStockConfig(body.low_stock_config);
+    if (lowStockError) return { error: lowStockError };
+    lowStockConfig = config;
+  }
+
   return {
     profile: {
       address_line: text(body.address_line),
@@ -205,6 +217,7 @@ export const readProfile = (body) => {
       receipt_paper_width_mm: paperWidth,
       invoice_prefix: prefix,
       offline_config: offlineConfig,
+      low_stock_config: lowStockConfig,
     },
   };
 };
@@ -224,6 +237,13 @@ export const mergeProfile = (before, body, profile, name) => {
       ? before.offline_config ?? beforeOffline
       : profile.offline_config;
 
+  const beforeLowStock = normalizeLowStockConfig(before.low_stock_config);
+  const nextLowStock =
+    body.low_stock_config === undefined ||
+    JSON.stringify(beforeLowStock) === JSON.stringify(profile.low_stock_config)
+      ? before.low_stock_config ?? beforeLowStock
+      : profile.low_stock_config;
+
   return {
     name,
     address_line: body.address_line === undefined ? before.address_line : profile.address_line,
@@ -235,6 +255,7 @@ export const mergeProfile = (before, body, profile, name) => {
     receipt_paper_width_mm: profile.receipt_paper_width_mm ?? before.receipt_paper_width_mm,
     invoice_prefix: profile.invoice_prefix ?? before.invoice_prefix,
     offline_config: nextOffline,
+    low_stock_config: nextLowStock,
   };
 };
 

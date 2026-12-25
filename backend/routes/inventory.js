@@ -4,6 +4,7 @@ import {
   createOrRestockItem,
   restockItem,
   reorderInventory,
+  bulkUpdateLowStock,
   updateItem,
   deleteItem,
 } from "../controllers/inventoryController.js";
@@ -21,6 +22,7 @@ router.post("/", managerUp, createOrRestockItem);
 // POST, not PUT: a `PUT /reorder` would be shadowed by `PUT /:id` below and
 // reach Postgres as `WHERE id = 'reorder'`, which errors on a SERIAL column.
 router.post("/reorder", managerUp, reorderInventory);
+router.post("/low-stock", managerUp, bulkUpdateLowStock);
 router.post("/:id/restock", managerUp, restockItem);
 router.put("/:id", managerUp, updateItem);
 router.delete("/:id", managerUp, deleteItem);

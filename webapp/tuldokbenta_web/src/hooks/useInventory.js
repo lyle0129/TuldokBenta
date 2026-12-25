@@ -73,6 +73,12 @@ export const useInventory = () => {
     onSuccess: syncOffline,
   });
 
+  const bulkLowStockMutation = useMutation({
+    mutationFn: (items) =>
+      apiRequest("/inventory/low-stock", { method: "POST", body: { items } }),
+    onSuccess: syncOffline,
+  });
+
   /**
    * Optimistic on purpose: reordering is a rapid sequence of ▲/▼ taps, and
    * waiting a round trip per tap makes the row visibly lag behind the finger.
@@ -112,6 +118,7 @@ export const useInventory = () => {
     updateMutation,
     deleteMutation,
     restockMutation,
+    bulkLowStockMutation,
     reorderMutation,
   ];
 
@@ -181,6 +188,18 @@ export const useInventory = () => {
     }
   };
 
+  /** @param {{ id: number, low_stock_notify: boolean, low_stock_threshold: number|null }[]} items */
+  const bulkUpdateLowStock = async (items) => {
+    resetErrors();
+    try {
+      await bulkLowStockMutation.mutateAsync(items);
+      return true;
+    } catch (err) {
+      console.error("Error updating low-stock settings:", err);
+      return false;
+    }
+  };
+
   return {
     inventory,
     isLoading,
@@ -196,6 +215,7 @@ export const useInventory = () => {
     updateInventoryItem,
     deleteInventoryItem,
     restockInventoryItem,
+    bulkUpdateLowStock,
     reorderInventory,
   };
 };

@@ -3,6 +3,10 @@ import { toErrorResponse } from "../utils/saleItems.js";
 import { invalidOrderedIds } from "../utils/reorder.js";
 import { recordAudit, diff, ACTIONS } from "../utils/audit.js";
 import { normalizeDeleteReason } from "../utils/softDelete.js";
+import {
+  MAX_LOW_STOCK_THRESHOLD,
+  validateBulkLowStockItems,
+} from "../utils/lowStockConfig.js";
 
 /**
  * `undefined`/`null` means "leave it alone" (the COALESCE cases below).
@@ -29,6 +33,20 @@ const invalidCommissionAmount = (val) => {
   if (val === undefined || val === null) return false;
   const n = Number(val);
   return !Number.isFinite(n) || n < 0 || n > 99999999.99;
+};
+
+const invalidLowStockNotify = (val) =>
+  val !== undefined && val !== null && typeof val !== "boolean";
+
+const invalidLowStockThreshold = (val) => {
+  if (val === undefined || val === null || val === "") return false;
+  const n = Number(val);
+  return (
+    typeof val === "boolean" ||
+    !Number.isInteger(n) ||
+    n < 0 ||
+    n > MAX_LOW_STOCK_THRESHOLD
+  );
 };
 
 const round2 = (n) => Math.round(Number(n) * 100) / 100;
@@ -64,6 +82,8 @@ export const createOrRestockItem = async (req, res) => {
       item_classification,
       commission_enabled,
       commission_amount,
+      low_stock_notify,
+      low_stock_threshold,
     } = req.body;
     if (!item_name || price === undefined) {
       return res.status(400).json({ message: "Item name and price are required" });
@@ -80,6 +100,14 @@ export const createOrRestockItem = async (req, res) => {
     if (invalidCommissionAmount(commission_amount)) {
       return res.status(400).json({ message: "Commission amount must be a number of 0 or more" });
     }
+    if (invalidLowStockNotify(low_stock_notify)) {
+      return res.status(400).json({ message: "low_stock_notify must be a boolean" });
+    }
+    if (invalidLowStockThreshold(low_stock_threshold)) {
+      return res.status(400).json({
+        message: `Low-stock threshold must be a whole number between 0 and ${MAX_LOW_STOCK_THRESHOLD}`,
+      });
+    }
 
     const commEnabledParam =
       commission_enabled === undefined ? null : commission_enabled;
@@ -87,6 +115,18 @@ export const createOrRestockItem = async (req, res) => {
       commission_amount === undefined || commission_amount === null
         ? null
         : round2(commission_amount);
+    const lowStockNotifyParam =
+      low_stock_notify === undefined ? null : low_stock_notify;
+    const hasLowStockThreshold = Object.prototype.hasOwnProperty.call(
+      req.body,
+      "low_stock_threshold"
+    );
+    const lowStockThresholdParam =
+      low_stock_threshold === undefined ||
+      low_stock_threshold === null ||
+      low_stock_threshold === ""
+        ? null
+        : Number(low_stock_threshold);
 
     const existing =
       await sql`SELECT * FROM inventory WHERE shop_id = ${req.shopId} AND item_name = ${item_name} AND deleted_at IS NULL`;
@@ -97,7 +137,12 @@ export const createOrRestockItem = async (req, res) => {
             price = ${price},
             item_classification = COALESCE(${item_classification}, item_classification),
             commission_enabled = COALESCE(${commEnabledParam}, commission_enabled),
-            commission_amount = COALESCE(${commAmountParam}, commission_amount)
+            commission_amount = COALESCE(${commAmountParam}, commission_amount),
+            low_stock_notify = COALESCE(${lowStockNotifyParam}, low_stock_notify),
+            low_stock_threshold = CASE
+              WHEN ${hasLowStockThreshold}::boolean THEN ${lowStockThresholdParam}::int
+              ELSE low_stock_threshold
+            END
         WHERE shop_id = ${req.shopId} AND item_name = ${item_name} AND deleted_at IS NULL
         RETURNING *
       `;
@@ -116,6 +161,8 @@ export const createOrRestockItem = async (req, res) => {
           "item_classification",
           "commission_enabled",
           "commission_amount",
+          "low_stock_notify",
+          "low_stock_threshold",
         ]),
       });
       return;
@@ -128,11 +175,13 @@ export const createOrRestockItem = async (req, res) => {
       const item = await sql`
         INSERT INTO inventory (
           shop_id, item_name, price, stock, item_classification,
-          commission_enabled, commission_amount, sort_order
+          commission_enabled, commission_amount,
+          low_stock_notify, low_stock_threshold, sort_order
         )
         VALUES (
           ${req.shopId}, ${item_name}, ${price}, ${stock || 0}, ${item_classification},
           ${commEnabledParam ?? false}, ${commAmountParam ?? 0},
+          ${lowStockNotifyParam ?? true}, ${lowStockThresholdParam},
           (SELECT COALESCE(MAX(sort_order), 0) + 1 FROM inventory WHERE shop_id = ${req.shopId} AND deleted_at IS NULL)
         )
         RETURNING *
@@ -151,6 +200,8 @@ export const createOrRestockItem = async (req, res) => {
           item_classification: item[0].item_classification,
           commission_enabled: item[0].commission_enabled,
           commission_amount: item[0].commission_amount,
+          low_stock_notify: item[0].low_stock_notify,
+          low_stock_threshold: item[0].low_stock_threshold,
         },
       });
       return;
@@ -172,6 +223,8 @@ export const updateItem = async (req, res) => {
       item_classification,
       commission_enabled,
       commission_amount,
+      low_stock_notify,
+      low_stock_threshold,
     } = req.body;
     if (invalidStock(stock)) {
       return res.status(400).json({ message: "Stock must be a whole number of 0 or more" });
@@ -185,12 +238,32 @@ export const updateItem = async (req, res) => {
     if (invalidCommissionAmount(commission_amount)) {
       return res.status(400).json({ message: "Commission amount must be a number of 0 or more" });
     }
+    if (invalidLowStockNotify(low_stock_notify)) {
+      return res.status(400).json({ message: "low_stock_notify must be a boolean" });
+    }
+    if (invalidLowStockThreshold(low_stock_threshold)) {
+      return res.status(400).json({
+        message: `Low-stock threshold must be a whole number between 0 and ${MAX_LOW_STOCK_THRESHOLD}`,
+      });
+    }
     const commEnabledParam =
       commission_enabled === undefined ? null : commission_enabled;
     const commAmountParam =
       commission_amount === undefined || commission_amount === null
         ? null
         : round2(commission_amount);
+    const lowStockNotifyParam =
+      low_stock_notify === undefined ? null : low_stock_notify;
+    const hasLowStockThreshold = Object.prototype.hasOwnProperty.call(
+      req.body,
+      "low_stock_threshold"
+    );
+    const lowStockThresholdParam =
+      low_stock_threshold === undefined ||
+      low_stock_threshold === null ||
+      low_stock_threshold === ""
+        ? null
+        : Number(low_stock_threshold);
     // `stock` here is an absolute set, not a delta — this is the admin
     // correction path, so whatever the admin typed wins. Routine restocking
     // goes through restockItem below, which increments instead; sending an
@@ -216,7 +289,12 @@ export const updateItem = async (req, res) => {
           stock = COALESCE(${stock}, stock),
           item_classification = COALESCE(${item_classification}, item_classification),
           commission_enabled = COALESCE(${commEnabledParam}, commission_enabled),
-          commission_amount = COALESCE(${commAmountParam}, commission_amount)
+          commission_amount = COALESCE(${commAmountParam}, commission_amount),
+          low_stock_notify = COALESCE(${lowStockNotifyParam}, low_stock_notify),
+          low_stock_threshold = CASE
+            WHEN ${hasLowStockThreshold}::boolean THEN ${lowStockThresholdParam}::int
+            ELSE low_stock_threshold
+          END
       WHERE id = ${id} AND shop_id = ${req.shopId} AND deleted_at IS NULL
       RETURNING *
     `;
@@ -235,6 +313,8 @@ export const updateItem = async (req, res) => {
         "item_classification",
         "commission_enabled",
         "commission_amount",
+        "low_stock_notify",
+        "low_stock_threshold",
       ]),
     });
   } catch (error) {
@@ -344,6 +424,41 @@ export const reorderInventory = async (req, res) => {
     });
   } catch (error) {
     fail(res, error, "Error reordering inventory");
+  }
+};
+
+// POST /api/inventory/low-stock (bulk update per-item notification settings)
+export const bulkUpdateLowStock = async (req, res) => {
+  try {
+    const { items, error } = validateBulkLowStockItems(req.body?.items);
+    if (error) {
+      return res.status(400).json({ message: error });
+    }
+
+    await sql.transaction(
+      items.map(
+        (it) => sql`
+          UPDATE inventory
+             SET low_stock_notify = ${it.low_stock_notify},
+                 low_stock_threshold = ${it.low_stock_threshold}
+           WHERE id = ${it.id}
+             AND shop_id = ${req.shopId}
+             AND deleted_at IS NULL
+        `
+      )
+    );
+
+    const refreshed = await selectOrdered(req.shopId);
+    res.status(200).json(refreshed);
+
+    recordAudit(req, {
+      action: ACTIONS.inventory.update,
+      entity_type: "inventory",
+      entity_label: "low-stock-bulk",
+      changes: { count: items.length },
+    });
+  } catch (error) {
+    fail(res, error, "Error updating low-stock settings");
   }
 };
 

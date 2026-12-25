@@ -1,16 +1,21 @@
 import { useMemo, useState } from "react";
-import { Plus } from "lucide-react";
+import { useSearchParams } from "react-router-dom";
+import { Bell, Plus } from "lucide-react";
 import { useInventory } from "../hooks/useInventory";
+import { useShopProfile } from "../hooks/useShopProfile";
 import { useFeedback } from "../context/FeedbackContext";
 import SearchInput from "../components/shared/SearchInput";
 import ConfirmDialog from "../components/shared/ConfirmDialog";
-import InventoryList, {
-  LOW_STOCK_THRESHOLD,
-} from "../components/inventory/InventoryList";
+import InventoryList from "../components/inventory/InventoryList";
 import AddItemModal from "../components/inventory/AddItemModal";
 import EditItemModal from "../components/inventory/EditItemModal";
 import RestockModal from "../components/inventory/RestockModal";
+import LowStockSettingsModal from "../components/inventory/LowStockSettingsModal";
 import { alertClass } from "../components/shared/fieldStyles";
+import {
+  getLowStockAlerts,
+  normalizeLowStockConfig,
+} from "../utils/lowStock";
 
 const ALL = "__all__";
 
@@ -32,16 +37,48 @@ const Inventory = () => {
     updateInventoryItem,
     deleteInventoryItem,
     restockInventoryItem,
+    bulkUpdateLowStock,
     reorderInventory,
   } = useInventory();
+  const {
+    shopProfile,
+    updateProfile,
+    isMutating: isSavingProfile,
+    mutationError: profileError,
+  } = useShopProfile();
+
+  const [searchParams, setSearchParams] = useSearchParams();
+  const lowOnly = searchParams.get("filter") === "low";
+  const setLowOnly = (next) => {
+    const params = new URLSearchParams(searchParams);
+    if (next) params.set("filter", "low");
+    else params.delete("filter");
+    setSearchParams(params, { replace: true });
+  };
 
   const [query, setQuery] = useState("");
   const [classification, setClassification] = useState(ALL);
 
   const [isAdding, setIsAdding] = useState(false);
+  const [isLowStockOpen, setIsLowStockOpen] = useState(false);
   const [editingItem, setEditingItem] = useState(null);
   const [restockingItem, setRestockingItem] = useState(null);
   const [deletingItem, setDeletingItem] = useState(null);
+
+  const lowStockConfig = useMemo(
+    () => normalizeLowStockConfig(shopProfile?.low_stock_config),
+    [shopProfile?.low_stock_config]
+  );
+
+  const lowStockAlerts = useMemo(
+    () => getLowStockAlerts(inventory, lowStockConfig),
+    [inventory, lowStockConfig]
+  );
+
+  const lowStockIdSet = useMemo(
+    () => new Set(lowStockAlerts.all.map((i) => Number(i.id))),
+    [lowStockAlerts.all]
+  );
 
   const classifications = useMemo(
     () =>
@@ -55,6 +92,9 @@ const Inventory = () => {
   const visibleItems = useMemo(
     () =>
       inventory.filter((item) => {
+        if (lowOnly && !lowStockIdSet.has(Number(item.id))) {
+          return false;
+        }
         if (classification !== ALL && item.item_classification !== classification) {
           return false;
         }
@@ -64,18 +104,15 @@ const Inventory = () => {
           item.item_classification?.toLowerCase().includes(term)
         );
       }),
-    [inventory, classification, term]
+    [inventory, lowOnly, lowStockIdSet, classification, term]
   );
 
   // ▲/▼ swap positions in the *full* catalog, so they can only be offered when
   // what is on screen is the full catalog.
-  const isFiltered = term !== "" || classification !== ALL;
+  const isFiltered = term !== "" || classification !== ALL || lowOnly;
   const canReorder = !isFiltered;
 
-  const lowCount = inventory.filter((i) => {
-    const stock = Number(i.stock) || 0;
-    return stock <= LOW_STOCK_THRESHOLD;
-  }).length;
+  const lowCount = lowStockAlerts.all.length;
   const commCount = inventory.filter(
     (i) => i.commission_enabled && Number(i.commission_amount) > 0
   ).length;
@@ -134,9 +171,33 @@ const Inventory = () => {
     }
   };
 
-  // The three form modals render their own copy of the error, so the page
+  // The form modals render their own copy of the error, so the page
   // banner would otherwise be a duplicate sitting behind them.
-  const isFormOpen = isAdding || editingItem !== null || restockingItem !== null;
+  const isFormOpen =
+    isAdding ||
+    isLowStockOpen ||
+    editingItem !== null ||
+    restockingItem !== null;
+
+  const handleSaveLowStockShopConfig = async (nextConfig) => {
+    const updated = await updateProfile({ low_stock_config: nextConfig });
+    if (updated) {
+      showSuccess("Low-stock alert settings saved.", "Alerts Updated");
+      return true;
+    }
+    showError("Could not save low-stock alert settings.", "Save Failed");
+    return false;
+  };
+
+  const handleSaveLowStockItems = async (items) => {
+    const ok = await bulkUpdateLowStock(items);
+    if (ok) {
+      showSuccess("Item low-stock settings updated.", "Items Updated");
+      return true;
+    }
+    showError("Could not update item low-stock settings.", "Save Failed");
+    return false;
+  };
 
   const tabClass = (active) =>
     `px-4 min-h-11 rounded-md border text-sm font-medium whitespace-nowrap flex-shrink-0 transition-colors ${
@@ -163,12 +224,44 @@ const Inventory = () => {
           />
           <button
             type="button"
+            onClick={() => setIsLowStockOpen(true)}
+            className="flex items-center justify-center gap-2 px-4 min-h-11 rounded-md border border-amber-300 dark:border-amber-700 bg-amber-50 hover:bg-amber-100 dark:bg-amber-900/40 dark:hover:bg-amber-900/70 text-amber-900 dark:text-amber-100 font-semibold transition flex-shrink-0"
+          >
+            <Bell size={18} aria-hidden="true" />
+            Low-Stock Alerts
+          </button>
+          <button
+            type="button"
             onClick={() => setIsAdding(true)}
             className="flex items-center justify-center gap-2 px-6 min-h-11 rounded-md bg-blue-600 hover:bg-blue-700 active:scale-95 text-white font-semibold transition flex-shrink-0"
           >
             <Plus size={18} aria-hidden="true" />
             New Item
           </button>
+        </div>
+
+        <div className="flex flex-wrap items-center gap-2">
+          <button
+            type="button"
+            aria-pressed={lowOnly}
+            onClick={() => setLowOnly(!lowOnly)}
+            className={`px-3.5 min-h-10 rounded-full border text-xs sm:text-sm font-semibold transition-colors ${
+              lowOnly
+                ? "bg-amber-500 border-amber-500 text-white"
+                : "bg-white dark:bg-gray-800 border-amber-300 dark:border-amber-700 text-amber-800 dark:text-amber-200 hover:bg-amber-50 dark:hover:bg-amber-900/40"
+            }`}
+          >
+            Low Stock Only ({lowCount})
+          </button>
+          {lowOnly && (
+            <button
+              type="button"
+              onClick={() => setLowOnly(false)}
+              className="text-xs text-gray-600 dark:text-gray-300 hover:underline"
+            >
+              Show all items
+            </button>
+          )}
         </div>
 
         {classifications.length > 0 && (
@@ -253,6 +346,7 @@ const Inventory = () => {
         ) : (
           <InventoryList
             items={visibleItems}
+            lowStockConfig={lowStockConfig}
             canReorder={canReorder}
             onMove={moveItem}
             onRestock={setRestockingItem}
@@ -292,6 +386,17 @@ const Inventory = () => {
         onConfirm={handleRestock}
         isSubmitting={isMutating}
         errorMessage={mutationError}
+      />
+
+      <LowStockSettingsModal
+        open={isLowStockOpen}
+        onClose={() => setIsLowStockOpen(false)}
+        shopProfile={shopProfile}
+        inventory={inventory}
+        onSaveShopConfig={handleSaveLowStockShopConfig}
+        onSaveItems={handleSaveLowStockItems}
+        isSubmitting={isMutating || isSavingProfile}
+        errorMessage={profileError || mutationError}
       />
 
       <ConfirmDialog
