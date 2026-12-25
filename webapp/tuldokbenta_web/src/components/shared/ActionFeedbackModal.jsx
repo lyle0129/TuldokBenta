@@ -46,32 +46,26 @@ const ActionFeedbackModal = ({ feedback, onClose }) => {
         aria-modal={isSuccess ? undefined : "true"}
         aria-labelledby="action-feedback-title"
         aria-describedby={feedback.message ? "action-feedback-message" : undefined}
-        className={`bg-white dark:bg-gray-900 rounded-2xl shadow-2xl p-6 sm:p-7 w-full max-w-sm text-center border border-gray-200 dark:border-gray-700 border-t-4 transition-all ${
-          isSuccess ? "border-t-green-600" : "border-t-red-600"
-        }`}
+        className="bg-white dark:bg-gray-800 rounded-2xl shadow-2xl p-6 w-full max-w-sm text-center border border-gray-200 dark:border-gray-700 transition-all"
       >
         <div className="flex flex-col items-center space-y-3">
           <div
-            className={`w-12 h-12 flex items-center justify-center rounded-full shadow-inner ${
+            className={`w-11 h-11 flex items-center justify-center rounded-full ${
               isSuccess
-                ? "bg-green-100 dark:bg-green-900/70 text-green-600 dark:text-green-300"
-                : "bg-red-100 dark:bg-red-900/70 text-red-600 dark:text-red-300"
+                ? "bg-emerald-50 dark:bg-emerald-500/15 text-emerald-600 dark:text-emerald-400"
+                : "bg-red-50 dark:bg-red-500/15 text-red-600 dark:text-red-400"
             }`}
           >
             {isSuccess ? (
-              <CheckCircle2 className="w-7 h-7" aria-hidden="true" />
+              <CheckCircle2 className="w-6 h-6" aria-hidden="true" />
             ) : (
-              <XCircle className="w-7 h-7" aria-hidden="true" />
+              <XCircle className="w-6 h-6" aria-hidden="true" />
             )}
           </div>
 
           <h2
             id="action-feedback-title"
-            className={`text-lg font-semibold ${
-              isSuccess
-                ? "text-green-700 dark:text-green-400"
-                : "text-red-700 dark:text-red-400"
-            }`}
+            className="text-base font-semibold tracking-tight text-gray-900 dark:text-gray-100"
           >
             {title}
           </h2>
@@ -79,7 +73,7 @@ const ActionFeedbackModal = ({ feedback, onClose }) => {
           {feedback.message && (
             <p
               id="action-feedback-message"
-              className="text-sm text-gray-700 dark:text-gray-200 break-words"
+              className="text-sm text-gray-600 dark:text-gray-300 break-words"
             >
               {feedback.message}
             </p>
@@ -89,9 +83,9 @@ const ActionFeedbackModal = ({ feedback, onClose }) => {
             ref={buttonRef}
             type="button"
             onClick={onClose}
-            className={`mt-2 min-h-10 min-w-24 px-5 rounded-md text-sm font-medium text-white transition-colors ${
+            className={`mt-2 min-h-10 min-w-24 px-5 rounded-lg text-sm font-semibold text-white shadow-xs transition-colors ${
               isSuccess
-                ? "bg-green-600 hover:bg-green-700"
+                ? "bg-blue-600 hover:bg-blue-700 dark:bg-blue-500 dark:hover:bg-blue-600"
                 : "bg-red-600 hover:bg-red-700"
             }`}
           >

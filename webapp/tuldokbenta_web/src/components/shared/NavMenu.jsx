@@ -66,10 +66,10 @@ const NavMenu = ({ group }) => {
           setOpen(true);
           focusFirstItem();
         }}
-        className={`inline-flex items-center gap-1 px-2.5 xl:px-3 min-h-11 rounded-md text-sm font-medium whitespace-nowrap flex-shrink-0 transition-colors ${
+        className={`inline-flex items-center gap-1 px-2.5 xl:px-3 min-h-10 rounded-lg text-sm font-medium whitespace-nowrap flex-shrink-0 transition-colors ${
           isActiveGroup
-            ? "bg-blue-50 text-blue-700 dark:bg-blue-900/40 dark:text-blue-300"
-            : "text-gray-700 dark:text-gray-200 hover:bg-gray-100 dark:hover:bg-gray-700"
+            ? "bg-blue-50 text-blue-700 dark:bg-blue-500/15 dark:text-blue-300 font-semibold"
+            : "text-gray-600 dark:text-gray-300 hover:bg-gray-100 hover:text-gray-900 dark:hover:bg-gray-800 dark:hover:text-gray-100"
         }`}
       >
         {group.label}
@@ -86,7 +86,7 @@ const NavMenu = ({ group }) => {
         <div
           role="menu"
           aria-label={group.label}
-          className="absolute left-0 top-full mt-2 min-w-56 rounded-xl border border-gray-200 dark:border-gray-700 bg-white dark:bg-gray-800 shadow-lg p-1.5"
+          className="absolute left-0 top-full mt-2 min-w-56 rounded-xl border border-gray-200 dark:border-gray-700 bg-white dark:bg-gray-800 shadow-xl p-1.5"
         >
           {group.items.map((item) => (
             <NavLink

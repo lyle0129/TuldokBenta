@@ -19,7 +19,7 @@ import { Minus, Plus } from "lucide-react";
  * its freebies' — and "increase quantity" said twice is ambiguous out loud.
  */
 const stepClass =
-  "w-11 h-11 flex-shrink-0 flex items-center justify-center rounded-md bg-gray-200 dark:bg-gray-700 text-gray-800 dark:text-gray-100 hover:bg-gray-300 dark:hover:bg-gray-600 disabled:opacity-40 disabled:cursor-not-allowed disabled:hover:bg-gray-200 dark:disabled:hover:bg-gray-700 transition-colors";
+  "w-11 h-11 flex-shrink-0 flex items-center justify-center rounded-lg border border-gray-300 dark:border-gray-700 bg-gray-100 dark:bg-gray-800 text-gray-800 dark:text-gray-100 hover:bg-gray-200 dark:hover:bg-gray-700 disabled:opacity-40 disabled:cursor-not-allowed transition-colors";
 
 const QuantityStepper = ({
   value,
@@ -56,7 +56,7 @@ const QuantityStepper = ({
         value={value}
         aria-label={label}
         onChange={(e) => onChange(e.target.value)}
-        className={`no-spinner w-14 flex-shrink-0 min-h-11 rounded-md border border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-800 text-gray-800 dark:text-gray-100 px-1 text-center font-medium focus:ring-2 outline-none ${focusRing}`}
+        className={`no-spinner w-14 flex-shrink-0 min-h-11 rounded-lg border border-gray-300 dark:border-gray-700 bg-white dark:bg-gray-900/60 text-gray-900 dark:text-gray-100 px-1 text-center font-semibold tabular-nums focus:ring-2 outline-none ${focusRing}`}
       />
 
       <button

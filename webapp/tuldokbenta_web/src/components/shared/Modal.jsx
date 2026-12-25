@@ -79,8 +79,8 @@ const Modal = ({
 
   return (
     <div
-      className={`fixed inset-0 bg-black/40 dark:bg-black/60 backdrop-blur-sm z-50 flex ${
-        isSheet ? "items-stretch sm:items-center" : "items-center px-4"
+      className={`fixed inset-0 bg-black/40 dark:bg-black/65 backdrop-blur-sm z-50 flex ${
+        isSheet ? "items-end sm:items-center sm:px-4" : "items-center px-4"
       } justify-center`}
       onMouseDown={(e) => {
         // Only a click that starts on the backdrop closes — dragging a text
@@ -94,34 +94,41 @@ const Modal = ({
         aria-modal="true"
         aria-label={typeof title === "string" ? title : undefined}
         tabIndex={-1}
-        className={`bg-white dark:bg-gray-900 border-t-4 ${
-          ACCENTS[accent] ?? ACCENTS.blue
-        } shadow-xl w-full ${SIZES[size] ?? SIZES.md} flex flex-col outline-none ${
+        className={`bg-white dark:bg-gray-800 border border-gray-200 dark:border-gray-700 shadow-2xl w-full ${SIZES[size] ?? SIZES.md} flex flex-col outline-none overflow-hidden ${
           isSheet
-            ? "h-full sm:h-auto sm:max-h-[85vh] rounded-none sm:rounded-2xl"
+            ? "max-h-[92dvh] sm:max-h-[85vh] rounded-t-2xl sm:rounded-2xl"
             : "max-h-[90vh] rounded-2xl"
         }`}
       >
+        {isSheet && (
+          <div className="sm:hidden flex justify-center pt-2 pb-0.5 flex-shrink-0">
+            <span
+              className="w-9 h-1 rounded-full bg-gray-300 dark:bg-gray-600"
+              aria-hidden="true"
+            />
+          </div>
+        )}
+
         {title && (
-          <div className="flex items-start justify-between gap-3 px-5 sm:px-6 pt-5 pb-3 border-b border-gray-200 dark:border-gray-700">
-            <h2 className="text-lg sm:text-xl font-semibold text-gray-800 dark:text-gray-100">
+          <div className="flex items-start justify-between gap-3 px-4 sm:px-6 pt-3 sm:pt-5 pb-3 border-b border-gray-200 dark:border-gray-700 flex-shrink-0">
+            <h2 className="text-base sm:text-lg font-semibold tracking-tight text-gray-900 dark:text-gray-100">
               {title}
             </h2>
             <button
               type="button"
               onClick={onClose}
               aria-label="Close"
-              className="-mr-2 -mt-1 px-3 py-1 text-2xl leading-none text-gray-400 hover:text-gray-700 dark:hover:text-gray-200 transition-colors"
+              className="-mr-1.5 -mt-1 w-9 h-9 flex items-center justify-center rounded-lg text-xl leading-none text-gray-400 hover:text-gray-700 hover:bg-gray-100 dark:hover:text-gray-200 dark:hover:bg-gray-700 transition-colors"
             >
               &times;
             </button>
           </div>
         )}
 
-        <div className="flex-1 overflow-y-auto px-5 sm:px-6 py-4 text-gray-900 dark:text-gray-100">{children}</div>
+        <div className="flex-1 overflow-y-auto px-4 sm:px-6 py-4 text-gray-900 dark:text-gray-100">{children}</div>
 
         {footer && (
-          <div className="border-t border-gray-200 dark:border-gray-700 px-5 sm:px-6 py-4 pb-[calc(1rem+env(safe-area-inset-bottom))] sm:pb-4">
+          <div className="border-t border-gray-200 dark:border-gray-700 bg-gray-50/80 dark:bg-gray-900/60 px-4 sm:px-6 py-3.5 pb-[calc(0.875rem+env(safe-area-inset-bottom))] sm:pb-3.5 flex-shrink-0">
             {footer}
           </div>
         )}

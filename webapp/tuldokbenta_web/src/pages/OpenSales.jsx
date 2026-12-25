@@ -13,6 +13,7 @@ import CatalogGrid from "../components/open-sales/CatalogGrid";
 import CartBar from "../components/open-sales/CartBar";
 import CartModal from "../components/open-sales/CartModal";
 import ConfirmDialog from "../components/shared/ConfirmDialog";
+import { Badge, PageHeader } from "../components/ui";
 import { buildSaleItems } from "../utils/buildSaleItems";
 import { freebieGapsFromCart, describeFreebieGaps } from "../utils/freebies";
 import { parseInvoiceSeq, INVOICE_PREFIX } from "../utils/invoiceNumber";
@@ -146,20 +147,17 @@ const OpenSales = () => {
   };
 
   return (
-    <div className="max-w-7xl mx-auto mt-6 p-4 sm:p-6 pb-28">
-      <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2 mb-5">
-        <h1 className="text-2xl sm:text-3xl font-bold text-gray-800 dark:text-gray-100">
-          Open Sales
-        </h1>
-        {nextInvoice && (
-          <span className="text-sm text-gray-600 dark:text-gray-400">
-            Next invoice:{" "}
-            <span className="font-semibold text-blue-700 dark:text-blue-400">
-              {nextInvoice}
-            </span>
-          </span>
-        )}
-      </div>
+    <div className="max-w-7xl mx-auto mt-1 sm:mt-3 pb-28">
+      <PageHeader
+        title="Open Sales"
+        meta={
+          nextInvoice ? (
+            <Badge tone="neutral">
+              Next invoice: <span className="font-mono font-semibold text-gray-900 dark:text-gray-100">{nextInvoice}</span>
+            </Badge>
+          ) : null
+        }
+      />
 
       <CatalogGrid
         inventory={inventory}

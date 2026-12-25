@@ -93,9 +93,9 @@ const LowStockNotifier = () => {
       role="status"
       aria-live="polite"
       aria-label="Low stock alert"
-      className="fixed top-20 right-4 md:top-auto md:bottom-5 md:right-5 z-40 w-[min(22rem,calc(100vw-2rem))] rounded-xl border border-amber-300 dark:border-amber-700 bg-white dark:bg-gray-800 shadow-xl overflow-hidden"
+      className="fixed top-20 right-4 md:top-auto md:bottom-5 md:right-5 z-40 w-[min(22rem,calc(100vw-2rem))] rounded-xl border border-gray-200 dark:border-gray-700 bg-white dark:bg-gray-800 shadow-xl overflow-hidden"
     >
-      <div className="px-3.5 py-2.5 bg-amber-50 dark:bg-amber-950/60 border-b border-amber-200 dark:border-amber-800 flex items-center justify-between gap-2">
+      <div className="px-3.5 py-2.5 bg-amber-50 dark:bg-amber-500/10 border-b border-gray-200 dark:border-gray-700 flex items-center justify-between gap-2">
         <div className="flex items-center gap-2 min-w-0">
           <AlertTriangle
             size={16}

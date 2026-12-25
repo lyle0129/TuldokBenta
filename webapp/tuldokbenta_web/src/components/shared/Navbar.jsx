@@ -58,9 +58,9 @@ const Navbar = () => {
       <button
         type="button"
         onClick={handleLogout}
-        className={`flex items-center justify-center gap-2 px-3.5 min-h-11 rounded-md bg-red-500 hover:bg-red-600 active:scale-95 text-white font-medium whitespace-nowrap flex-shrink-0 transition ${extraClasses}`}
+        className={`flex items-center justify-center gap-2 px-3 min-h-10 sm:min-h-11 rounded-lg border border-gray-300 dark:border-gray-700 bg-white dark:bg-gray-800 hover:bg-red-50 hover:text-red-700 hover:border-red-200 dark:hover:bg-red-500/15 dark:hover:text-red-400 dark:hover:border-red-500/30 active:scale-[0.98] text-gray-700 dark:text-gray-200 text-sm font-medium whitespace-nowrap flex-shrink-0 transition-colors ${extraClasses}`}
       >
-        <LogOut size={18} aria-hidden="true" />
+        <LogOut size={16} aria-hidden="true" />
         Logout
       </button>
     ) : null;
@@ -79,8 +79,8 @@ const Navbar = () => {
 
   return (
     <>
-      <nav className="sticky top-0 z-50 bg-white/95 dark:bg-gray-900/95 backdrop-blur border-b border-gray-200 dark:border-gray-700">
-        <div className="max-w-7xl mx-auto px-4 sm:px-6 h-14 lg:h-16 flex items-center justify-between gap-3">
+      <nav className="sticky top-0 z-50 bg-white/90 dark:bg-gray-900/90 backdrop-blur-md border-b border-gray-200 dark:border-gray-700">
+        <div className="max-w-7xl mx-auto px-3 sm:px-6 h-14 flex items-center justify-between gap-2 sm:gap-3">
           {/* The mark links home; the shop name beside it does not, because for
               a multi-shop user it is a control and a link wrapping a select
               swallows the click. */}
@@ -105,10 +105,10 @@ const Navbar = () => {
                     key={group.id}
                     to={group.items[0].to}
                     className={({ isActive }) =>
-                      `px-2.5 xl:px-3 min-h-11 rounded-md text-sm font-medium whitespace-nowrap flex-shrink-0 transition-colors flex items-center ${
+                      `px-2.5 xl:px-3 min-h-10 rounded-lg text-sm font-medium whitespace-nowrap flex-shrink-0 transition-colors flex items-center ${
                         isActive
-                          ? "bg-blue-50 text-blue-700 dark:bg-blue-900/40 dark:text-blue-300"
-                          : "text-gray-700 dark:text-gray-200 hover:bg-gray-100 dark:hover:bg-gray-700"
+                          ? "bg-blue-50 text-blue-700 dark:bg-blue-500/15 dark:text-blue-300 font-semibold"
+                          : "text-gray-600 dark:text-gray-300 hover:bg-gray-100 hover:text-gray-900 dark:hover:bg-gray-800 dark:hover:text-gray-100"
                       }`
                     }
                   >

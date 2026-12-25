@@ -11,6 +11,7 @@ import AddItemModal from "../components/inventory/AddItemModal";
 import EditItemModal from "../components/inventory/EditItemModal";
 import RestockModal from "../components/inventory/RestockModal";
 import LowStockSettingsModal from "../components/inventory/LowStockSettingsModal";
+import { PageHeader, SurfaceCard } from "../components/ui";
 import { alertClass } from "../components/shared/fieldStyles";
 import {
   getLowStockAlerts,
@@ -207,13 +208,14 @@ const Inventory = () => {
     }`;
 
   return (
-    <div className="max-w-6xl mx-auto px-4 sm:px-6 py-6 sm:py-8">
-      <h1 className="text-2xl sm:text-3xl font-bold mb-5 text-gray-800 dark:text-gray-100">
-        Inventory
-      </h1>
+    <div className="max-w-6xl mx-auto py-2 sm:py-4">
+      <PageHeader
+        title="Inventory"
+        subtitle="Manage items, pricing, stock counts, and low-stock alerts."
+      />
 
       {/* Toolbar */}
-      <div className="bg-white dark:bg-gray-800 border border-gray-200 dark:border-gray-700 rounded-xl shadow-sm p-4 sm:p-6 mb-6 transition-colors space-y-4">
+      <SurfaceCard padding="md" className="mb-4 sm:mb-5 space-y-3.5">
         <div className="flex flex-col sm:flex-row gap-3">
           <SearchInput
             value={query}
@@ -225,15 +227,15 @@ const Inventory = () => {
           <button
             type="button"
             onClick={() => setIsLowStockOpen(true)}
-            className="flex items-center justify-center gap-2 px-4 min-h-11 rounded-md border border-amber-300 dark:border-amber-700 bg-amber-50 hover:bg-amber-100 dark:bg-amber-900/40 dark:hover:bg-amber-900/70 text-amber-900 dark:text-amber-100 font-semibold transition flex-shrink-0"
+            className="flex items-center justify-center gap-2 px-4 min-h-11 rounded-lg border border-gray-300 dark:border-gray-700 bg-white hover:bg-gray-100 dark:bg-gray-800 dark:hover:bg-gray-700 text-gray-800 dark:text-gray-100 text-sm font-medium transition-colors flex-shrink-0"
           >
-            <Bell size={18} aria-hidden="true" />
+            <Bell size={16} className="text-amber-500" aria-hidden="true" />
             Low-Stock Alerts
           </button>
           <button
             type="button"
             onClick={() => setIsAdding(true)}
-            className="flex items-center justify-center gap-2 px-6 min-h-11 rounded-md bg-blue-600 hover:bg-blue-700 active:scale-95 text-white font-semibold transition flex-shrink-0"
+            className="flex items-center justify-center gap-2 px-5 min-h-11 rounded-lg bg-blue-600 hover:bg-blue-700 dark:bg-blue-500 dark:hover:bg-blue-600 active:scale-[0.98] text-white text-sm font-semibold shadow-xs transition flex-shrink-0"
           >
             <Plus size={18} aria-hidden="true" />
             New Item
@@ -322,10 +324,10 @@ const Inventory = () => {
             </p>
           )}
         </div>
-      </div>
+      </SurfaceCard>
 
       {/* List */}
-      <div className="bg-white dark:bg-gray-800 border border-gray-200 dark:border-gray-700 rounded-xl shadow-sm p-4 sm:p-6 transition-colors">
+      <SurfaceCard padding="md">
         {mutationError && !isFormOpen && (
           <div role="alert" className={`${alertClass} mb-4`}>
             {mutationError}
@@ -359,7 +361,7 @@ const Inventory = () => {
             }
           />
         )}
-      </div>
+      </SurfaceCard>
 
       <AddItemModal
         open={isAdding}

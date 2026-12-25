@@ -48,8 +48,8 @@ const ShopPicker = ({ variant = "bar" }) => {
       <span
         className={
           variant === "drawer"
-            ? "font-bold text-blue-600 dark:text-blue-400 tracking-tight truncate"
-            : "hidden sm:block font-bold text-lg text-blue-600 dark:text-blue-400 tracking-tight truncate max-w-36 xl:max-w-44"
+            ? "font-semibold text-gray-900 dark:text-gray-100 tracking-tight truncate"
+            : "hidden sm:block font-semibold text-sm text-gray-900 dark:text-gray-100 tracking-tight truncate max-w-40 xl:max-w-48"
         }
       >
         {label}
@@ -60,9 +60,9 @@ const ShopPicker = ({ variant = "bar" }) => {
   return (
     <label className="flex items-center gap-1.5 min-w-0">
       <Store
-        size={16}
+        size={15}
         aria-hidden="true"
-        className="flex-shrink-0 text-blue-600 dark:text-blue-400"
+        className="flex-shrink-0 text-gray-500 dark:text-gray-400"
       />
       {/* Visually hidden rather than absent: the select is the only control in
           the bar with no visible text of its own explaining what it changes. */}
@@ -70,8 +70,8 @@ const ShopPicker = ({ variant = "bar" }) => {
       <select
         value={shopId ?? ""}
         onChange={handleChange}
-        className={`min-h-11 rounded-md border border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-800 px-2 text-sm font-semibold text-blue-600 dark:text-blue-400 focus:outline-none focus:ring-2 focus:ring-blue-500 ${
-          variant === "drawer" ? "w-full" : "w-full max-w-36 xl:max-w-44 truncate"
+        className={`min-h-9 rounded-lg border border-gray-200 dark:border-gray-700 bg-gray-100 dark:bg-gray-800 px-2.5 text-xs sm:text-sm font-semibold text-gray-900 dark:text-gray-100 focus:outline-none focus:ring-2 focus:ring-blue-500/30 transition-colors ${
+          variant === "drawer" ? "w-full min-h-10" : "w-full max-w-36 sm:max-w-44 truncate"
         }`}
       >
         {shopId === null && (

@@ -13,6 +13,7 @@ import AddShopModal from "../components/admin/AddShopModal";
 import EditShopModal from "../components/admin/EditShopModal";
 import ReceiptPreviewModal from "../components/admin/ReceiptPreviewModal";
 import { alertClass } from "../components/shared/fieldStyles";
+import { PageHeader, SurfaceCard } from "../components/ui";
 import { sortRows, pageSlice } from "../utils/sortRows";
 
 /** Matches SALES_PER_PAGE on the closed-sales list. */
@@ -180,12 +181,13 @@ const AdminShops = () => {
   const isFormOpen = isAdding || editingShop !== null;
 
   return (
-    <div className="max-w-6xl mx-auto px-4 sm:px-6 py-6 sm:py-8">
-      <h1 className="text-2xl sm:text-3xl font-bold mb-5 text-gray-800 dark:text-gray-100">
-        Shops
-      </h1>
+    <div className="max-w-6xl mx-auto py-2 sm:py-4">
+      <PageHeader
+        title="Shops"
+        subtitle="Open new branches, clone catalogs from existing shops, and manage receipt profiles."
+      />
 
-      <div className="bg-white dark:bg-gray-800 border border-gray-200 dark:border-gray-700 rounded-xl shadow-sm p-4 sm:p-6 mb-6 transition-colors space-y-4">
+      <SurfaceCard padding="md" className="mb-4 sm:mb-5 space-y-3.5">
         <div className="flex flex-col sm:flex-row gap-3">
           <SearchInput
             value={query}
@@ -197,7 +199,7 @@ const AdminShops = () => {
           <button
             type="button"
             onClick={() => setIsAdding(true)}
-            className="flex items-center justify-center gap-2 px-6 min-h-11 rounded-md bg-blue-600 hover:bg-blue-700 active:scale-95 text-white font-semibold transition flex-shrink-0"
+            className="flex items-center justify-center gap-2 px-5 min-h-11 rounded-lg bg-blue-600 hover:bg-blue-700 dark:bg-blue-500 dark:hover:bg-blue-600 active:scale-[0.98] text-white text-sm font-semibold shadow-xs transition flex-shrink-0"
           >
             <Plus size={18} aria-hidden="true" />
             New Shop
@@ -235,9 +237,9 @@ const AdminShops = () => {
             </span>
           </p>
         </div>
-      </div>
+      </SurfaceCard>
 
-      <div className="bg-white dark:bg-gray-800 border border-gray-200 dark:border-gray-700 rounded-xl shadow-sm p-4 sm:p-6 transition-colors">
+      <SurfaceCard padding="md">
         {mutationError && !isFormOpen && (
           <div role="alert" className={`${alertClass} mb-4`}>
             {mutationError}
@@ -277,7 +279,7 @@ const AdminShops = () => {
             />
           </>
         )}
-      </div>
+      </SurfaceCard>
 
       <AddShopModal
         open={isAdding}

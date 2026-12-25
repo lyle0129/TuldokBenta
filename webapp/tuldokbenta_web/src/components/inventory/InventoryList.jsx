@@ -102,12 +102,12 @@ const InventoryList = ({
                   {item.item_name}
                 </h3>
                 <div className="flex flex-wrap items-center gap-2 mt-1">
-                  <p className="text-base font-medium text-gray-800 dark:text-gray-100">
+                  <p className="text-sm sm:text-base font-semibold text-gray-900 dark:text-gray-100 tabular-nums">
                     {formatCurrency(item.price)}
                   </p>
                   {item.commission_enabled &&
                     Number(item.commission_amount) > 0 && (
-                      <span className="inline-flex items-center px-2 py-0.5 rounded-full text-xs font-medium bg-indigo-100 text-indigo-800 dark:bg-indigo-900 dark:text-indigo-200 border border-indigo-200 dark:border-indigo-700">
+                      <span className="inline-flex items-center px-2 py-0.5 rounded-full text-xs font-medium bg-blue-50 text-blue-700 dark:bg-blue-500/15 dark:text-blue-300 border border-blue-200 dark:border-blue-500/30 tabular-nums">
                         Comm: {formatCurrency(item.commission_amount)} / sold
                       </span>
                     )}
@@ -117,17 +117,17 @@ const InventoryList = ({
                     </span>
                   )}
                   {!muted && hasCustomThreshold && (
-                    <span className="inline-flex items-center px-2 py-0.5 rounded-full text-xs font-medium bg-amber-50 text-amber-800 dark:bg-amber-900/40 dark:text-amber-200 border border-amber-200 dark:border-amber-700">
+                    <span className="inline-flex items-center px-2 py-0.5 rounded-full text-xs font-medium bg-amber-50 text-amber-800 dark:bg-amber-500/15 dark:text-amber-300 border border-amber-200 dark:border-amber-500/30 tabular-nums">
                       Alert ≤ {effectiveThreshold}
                     </span>
                   )}
                 </div>
                 <p
-                  className={`text-sm mt-1 ${
+                  className={`text-xs sm:text-sm mt-1 tabular-nums ${
                     outOfStock
                       ? "text-red-600 dark:text-red-400 font-semibold"
                       : low
-                      ? "text-orange-600 dark:text-orange-400 font-medium"
+                      ? "text-amber-700 dark:text-amber-400 font-medium"
                       : "text-gray-500 dark:text-gray-400"
                   }`}
                 >

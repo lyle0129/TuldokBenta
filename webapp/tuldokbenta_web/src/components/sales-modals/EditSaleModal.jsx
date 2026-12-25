@@ -288,7 +288,7 @@ const EditSaleModal = ({
       <Modal
         open
         onClose={onClose}
-        title={`✏️ Edit Invoice #${sale.invoice_number}`}
+        title={`Edit Invoice #${sale.invoice_number}`}
         accent="yellow"
         size="xl"
         variant="sheet"

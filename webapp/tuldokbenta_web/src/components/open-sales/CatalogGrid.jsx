@@ -107,10 +107,10 @@ const CatalogGrid = ({ inventory = [], services = [], onAddItem, onAddService })
   const isEmpty = shownItems.length === 0 && shownServices.length === 0;
 
   const chipClass = (active) =>
-    `px-4 min-h-11 rounded-full border text-sm font-medium whitespace-nowrap flex-shrink-0 transition-colors ${
+    `px-3.5 min-h-10 rounded-full border text-xs sm:text-sm font-medium whitespace-nowrap flex-shrink-0 transition-colors ${
       active
-        ? "bg-blue-600 border-blue-600 text-white"
-        : "bg-white dark:bg-gray-800 border-gray-300 dark:border-gray-600 text-gray-700 dark:text-gray-300 hover:bg-gray-100 dark:hover:bg-gray-700"
+        ? "bg-blue-600 border-blue-600 text-white dark:bg-blue-500 dark:border-blue-500"
+        : "bg-white dark:bg-gray-800 border-gray-200 dark:border-gray-700 text-gray-600 dark:text-gray-300 hover:bg-gray-100 hover:text-gray-900 dark:hover:bg-gray-700 dark:hover:text-gray-100"
     }`;
 
   return (
@@ -131,11 +131,11 @@ const CatalogGrid = ({ inventory = [], services = [], onAddItem, onAddService })
         <div
           role="tablist"
           aria-label="Filter catalog"
-          className="relative flex w-full sm:w-56 flex-shrink-0 rounded-full bg-gray-200 dark:bg-gray-700 p-1"
+          className="relative flex w-full sm:w-56 flex-shrink-0 rounded-full border border-gray-200 dark:border-gray-700 bg-gray-100 dark:bg-gray-800 p-1"
         >
           <span
             aria-hidden="true"
-            className={`absolute inset-y-1 left-1 w-[calc(50%-0.25rem)] rounded-full bg-blue-600 shadow transition-transform duration-200 motion-reduce:transition-none ${
+            className={`absolute inset-y-1 left-1 w-[calc(50%-0.25rem)] rounded-full bg-blue-600 dark:bg-blue-500 shadow-xs transition-transform duration-200 motion-reduce:transition-none ${
               effectiveTab === "items" ? "translate-x-full" : "translate-x-0"
             }`}
           />
@@ -197,27 +197,33 @@ const CatalogGrid = ({ inventory = [], services = [], onAddItem, onAddService })
             : "Nothing in the catalog yet."}
         </p>
       ) : (
-        <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-3">
+        <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-2.5 sm:gap-3">
           {shownServices.map((service) => (
             <button
               key={`service-${service.id}`}
               type="button"
               onClick={() => onAddService(service)}
-              className="text-left flex flex-col rounded-xl border border-purple-200 dark:border-purple-900 bg-white dark:bg-gray-800 p-3 shadow-sm hover:shadow-md hover:border-purple-500 active:scale-95 transition"
+              className="text-left flex flex-col justify-between min-h-[104px] rounded-xl border border-gray-200 dark:border-gray-700 bg-white dark:bg-gray-800 p-3 shadow-[0_1px_2px_rgba(0,0,0,0.03)] hover:border-blue-400 dark:hover:border-blue-500/60 active:scale-[0.98] transition"
             >
-              {/* No "Service" eyebrow: everything in this group is one, and the
-                  purple border already says so. The name is the heading. */}
-              <span className="font-semibold text-sm text-gray-800 dark:text-gray-100">
-                {service.service_name}
-              </span>
-              <span className="mt-auto pt-2 font-bold text-gray-800 dark:text-gray-100">
-                {formatCurrency(service.price)}
-              </span>
-              {service.freebies?.length > 0 && (
-                <span className="text-[11px] text-green-600 dark:text-green-400 mt-0.5">
-                  Free: {service.freebies.join(", ")}
+              <div>
+                <span className="inline-flex items-center gap-1 text-[10px] font-semibold uppercase tracking-wider text-blue-600 dark:text-blue-400">
+                  <span className="w-1.5 h-1.5 rounded-full bg-blue-600 dark:bg-blue-400" aria-hidden="true" />
+                  Service
                 </span>
-              )}
+                <span className="block font-semibold text-sm text-gray-900 dark:text-gray-100 mt-0.5 leading-snug">
+                  {service.service_name}
+                </span>
+              </div>
+              <div className="mt-2.5 pt-1">
+                <span className="block font-bold text-sm sm:text-base text-gray-900 dark:text-gray-100 tabular-nums">
+                  {formatCurrency(service.price)}
+                </span>
+                {service.freebies?.length > 0 && (
+                  <span className="block text-[11px] font-medium text-emerald-700 dark:text-emerald-400 mt-0.5 truncate">
+                    Free: {service.freebies.join(", ")}
+                  </span>
+                )}
+              </div>
             </button>
           ))}
 
@@ -226,6 +232,7 @@ const CatalogGrid = ({ inventory = [], services = [], onAddItem, onAddService })
               item.stock !== undefined &&
               item.stock !== null &&
               Number(item.stock) <= 0;
+            const lowStock = !outOfStock && Number(item.stock) > 0 && Number(item.stock) <= 5;
             return (
               <button
                 key={`item-${item.id}`}
@@ -234,30 +241,36 @@ const CatalogGrid = ({ inventory = [], services = [], onAddItem, onAddService })
                 onClick={() => {
                   if (!outOfStock) onAddItem(item);
                 }}
-                className={`text-left flex flex-col rounded-xl border border-gray-200 dark:border-gray-700 bg-white dark:bg-gray-800 p-3 shadow-sm transition ${
+                className={`text-left flex flex-col justify-between min-h-[104px] rounded-xl border border-gray-200 dark:border-gray-700 bg-white dark:bg-gray-800 p-3 shadow-[0_1px_2px_rgba(0,0,0,0.03)] transition ${
                   outOfStock
-                    ? "opacity-60 cursor-not-allowed"
-                    : "hover:shadow-md hover:border-blue-500 active:scale-95"
+                    ? "opacity-55 cursor-not-allowed"
+                    : "hover:border-blue-400 dark:hover:border-blue-500/60 active:scale-[0.98]"
                 }`}
               >
-                <span className="text-[10px] font-semibold uppercase tracking-wide text-blue-600 dark:text-blue-400">
-                  {item.item_classification}
-                </span>
-                <span className="font-semibold text-sm text-gray-800 dark:text-gray-100 mt-0.5">
-                  {item.item_name}
-                </span>
-                <span className="mt-auto pt-2 font-bold text-gray-800 dark:text-gray-100">
-                  {formatCurrency(item.price)}
-                </span>
-                <span
-                  className={`text-[11px] mt-0.5 ${
-                    outOfStock
-                      ? "text-red-600 dark:text-red-400 font-semibold"
-                      : "text-gray-500 dark:text-gray-400"
-                  }`}
-                >
-                  {outOfStock ? "Out of stock" : `Stock: ${item.stock}`}
-                </span>
+                <div>
+                  <span className="block text-[10px] font-semibold uppercase tracking-wider text-gray-500 dark:text-gray-400 truncate">
+                    {item.item_classification}
+                  </span>
+                  <span className="block font-semibold text-sm text-gray-900 dark:text-gray-100 mt-0.5 leading-snug">
+                    {item.item_name}
+                  </span>
+                </div>
+                <div className="flex items-end justify-between gap-1.5 mt-2.5 pt-1">
+                  <span className="font-bold text-sm sm:text-base text-gray-900 dark:text-gray-100 tabular-nums">
+                    {formatCurrency(item.price)}
+                  </span>
+                  <span
+                    className={`text-[11px] font-medium px-1.5 py-0.5 rounded-md tabular-nums whitespace-nowrap ${
+                      outOfStock
+                        ? "bg-red-50 text-red-700 dark:bg-red-500/15 dark:text-red-300 font-semibold"
+                        : lowStock
+                          ? "bg-amber-50 text-amber-800 dark:bg-amber-500/15 dark:text-amber-300"
+                          : "bg-gray-100 text-gray-600 dark:bg-gray-700/70 dark:text-gray-300"
+                    }`}
+                  >
+                    {outOfStock ? "Out of stock" : `Stock: ${item.stock}`}
+                  </span>
+                </div>
               </button>
             );
           })}

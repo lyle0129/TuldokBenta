@@ -18,6 +18,7 @@ import KioskWorkersModal from "../components/admin/KioskWorkersModal";
 import ResetPasswordModal from "../components/admin/ResetPasswordModal";
 import UserPermissionsModal from "../components/admin/UserPermissionsModal";
 import { alertClass } from "../components/shared/fieldStyles";
+import { PageHeader, SurfaceCard } from "../components/ui";
 import { sortRows, pageSlice } from "../utils/sortRows";
 
 /** Matches SALES_PER_PAGE on the closed-sales list. */
@@ -219,12 +220,13 @@ const AdminUsers = () => {
     resettingUser !== null;
 
   return (
-    <div className="max-w-6xl mx-auto px-4 sm:px-6 py-6 sm:py-8">
-      <h1 className="text-2xl sm:text-3xl font-bold mb-5 text-gray-800 dark:text-gray-100">
-        Users
-      </h1>
+    <div className="max-w-6xl mx-auto py-2 sm:py-4">
+      <PageHeader
+        title="Users"
+        subtitle="Manage accounts, shop access, granular permissions, and Time Clock lists."
+      />
 
-      <div className="bg-white dark:bg-gray-800 border border-gray-200 dark:border-gray-700 rounded-xl shadow-sm p-4 sm:p-6 mb-6 transition-colors space-y-4">
+      <SurfaceCard padding="md" className="mb-4 sm:mb-5 space-y-3.5">
         <div className="flex flex-col sm:flex-row gap-3">
           <SearchInput
             value={query}
@@ -284,9 +286,9 @@ const AdminUsers = () => {
             </span>
           </p>
         </div>
-      </div>
+      </SurfaceCard>
 
-      <div className="bg-white dark:bg-gray-800 border border-gray-200 dark:border-gray-700 rounded-xl shadow-sm p-4 sm:p-6 transition-colors">
+      <SurfaceCard padding="md">
         {mutationError && !isFormOpen && (
           <div role="alert" className={`${alertClass} mb-4`}>
             {mutationError}
@@ -333,7 +335,7 @@ const AdminUsers = () => {
             />
           </>
         )}
-      </div>
+      </SurfaceCard>
 
       <AddUserModal
         open={isAdding}

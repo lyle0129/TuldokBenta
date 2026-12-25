@@ -7,6 +7,7 @@ import {
   labelClass,
   submitButtonClass,
 } from "../components/shared/fieldStyles";
+import { Badge, PageHeader } from "../components/ui";
 import { useActiveShop } from "../hooks/useActiveShop";
 import { useFeedback } from "../context/FeedbackContext";
 import {
@@ -146,32 +147,31 @@ const TimeClock = () => {
   const isBusy = isClockingIn || isClockingOut;
 
   return (
-    <div className="max-w-5xl mx-auto px-2 sm:px-4 py-4 sm:py-6 space-y-5">
-      <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
-        <div>
-          <h1 className="text-2xl sm:text-3xl font-bold text-gray-800 dark:text-gray-100 flex items-center gap-2">
+    <div className="max-w-5xl mx-auto py-2 sm:py-4 space-y-4 sm:space-y-5">
+      <PageHeader
+        title={
+          <span className="inline-flex items-center gap-2">
             <Clock
-              size={26}
+              size={22}
               className="text-blue-600 dark:text-blue-400"
               aria-hidden="true"
             />
             Shop Time Clock
-          </h1>
-          <p className="text-sm text-gray-600 dark:text-gray-300 mt-1">
-            One-tap clock in and clock out for staff physically at the shop.
-          </p>
-        </div>
-
-        <div className="flex flex-wrap items-center gap-2 text-xs font-semibold">
-          <span className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-blue-50 text-blue-700 dark:bg-blue-900/40 dark:text-blue-300 border border-blue-200 dark:border-blue-800">
-            <Store size={14} aria-hidden="true" />
-            {shop?.name || "Current Shop"}
           </span>
-          <span className="px-3 py-1.5 rounded-full bg-gray-100 text-gray-700 dark:bg-gray-800 dark:text-gray-200 border border-gray-200 dark:border-gray-700 font-mono">
-            {today}
-          </span>
-        </div>
-      </div>
+        }
+        subtitle="One-tap clock in and clock out for staff physically at the shop."
+        meta={
+          <>
+            <Badge tone="accent">
+              <Store size={13} aria-hidden="true" />
+              {shop?.name || "Current Shop"}
+            </Badge>
+            <Badge tone="neutral" className="font-mono">
+              {today}
+            </Badge>
+          </>
+        }
+      />
 
       {(error || actionError || mutationError) && (
         <div role="alert" className={alertClass}>

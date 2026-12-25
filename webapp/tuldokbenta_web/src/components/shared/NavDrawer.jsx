@@ -75,7 +75,7 @@ const NavDrawer = ({ id, open, onClose, groups, footer }) => {
         role="dialog"
         aria-modal="true"
         aria-label="Navigation"
-        className={`h-full w-[85%] max-w-xs bg-white dark:bg-gray-900 border-l border-gray-200 dark:border-gray-700 shadow-xl flex flex-col transition-transform duration-200 motion-reduce:transition-none ${
+        className={`h-full w-[85%] max-w-xs bg-white dark:bg-gray-900 border-l border-gray-200 dark:border-gray-700 shadow-2xl flex flex-col transition-transform duration-200 motion-reduce:transition-none ${
           slidIn ? "translate-x-0" : "translate-x-full"
         }`}
       >
@@ -90,7 +90,7 @@ const NavDrawer = ({ id, open, onClose, groups, footer }) => {
             type="button"
             onClick={onClose}
             aria-label="Close navigation"
-            className="-mr-2 w-11 h-11 flex items-center justify-center rounded-md text-gray-500 dark:text-gray-400 hover:bg-gray-100 dark:hover:bg-gray-800 transition-colors"
+            className="-mr-2 w-10 h-10 flex items-center justify-center rounded-lg text-gray-500 dark:text-gray-400 hover:bg-gray-100 dark:hover:bg-gray-800 transition-colors"
           >
             <X size={20} aria-hidden="true" />
           </button>

@@ -43,10 +43,10 @@ const CartModal = ({
       size="xl"
       variant="sheet"
       footer={
-        <div className="flex flex-col gap-3">
+        <div className="flex flex-col gap-2.5">
           <div className="flex items-center justify-between">
-            <span className="font-semibold text-gray-800 dark:text-gray-100">Total</span>
-            <span className="text-xl font-bold text-green-700 dark:text-green-400">
+            <span className="text-sm font-medium text-gray-600 dark:text-gray-300">Total</span>
+            <span className="text-xl font-bold text-gray-900 dark:text-gray-100 tabular-nums">
               {formatCurrency(total)}
             </span>
           </div>
@@ -54,7 +54,7 @@ const CartModal = ({
             type="button"
             onClick={onCheckout}
             disabled={cart.length === 0 || isSubmitting}
-            className="w-full min-h-12 rounded-lg bg-green-600 hover:bg-green-700 active:scale-95 disabled:opacity-60 disabled:cursor-not-allowed disabled:active:scale-100 text-white font-semibold transition"
+            className="w-full min-h-12 rounded-xl bg-blue-600 hover:bg-blue-700 dark:bg-blue-500 dark:hover:bg-blue-600 active:scale-[0.98] disabled:opacity-50 disabled:cursor-not-allowed disabled:active:scale-100 text-white font-semibold shadow-xs transition"
           >
             {isSubmitting ? "Saving…" : checkoutLabel}
           </button>
@@ -111,7 +111,7 @@ const CartModal = ({
                   </p>
                 </div>
                 <div className="flex flex-col items-end flex-shrink-0">
-                  <span className="font-semibold text-gray-800 dark:text-gray-100">
+                  <span className="font-semibold text-gray-900 dark:text-gray-100 tabular-nums">
                     {formatCurrency(item.price * item.quantity)}
                   </span>
                   <button

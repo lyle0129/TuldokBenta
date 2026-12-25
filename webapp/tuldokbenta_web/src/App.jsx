@@ -57,7 +57,7 @@ const AppShell = () => {
     <BleProvider>
       <Navbar />
       <LowStockNotifier />
-      <main className="px-4 sm:px-6 md:px-8 py-4 sm:py-6">
+      <main className="px-3 sm:px-6 md:px-8 py-3 sm:py-6">
         <Outlet />
       </main>
     </BleProvider>
@@ -88,7 +88,7 @@ const guarded = (path, element) => {
 
 function App() {
   return (
-    <div className="min-h-screen bg-gray-50 dark:bg-gray-900 transition-colors duration-300">
+    <div className="min-h-screen bg-gray-50 dark:bg-gray-900 text-gray-900 dark:text-gray-100 transition-colors duration-200">
       <FeedbackProvider>
         <Router>
           <Routes>

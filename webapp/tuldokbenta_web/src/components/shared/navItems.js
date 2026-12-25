@@ -246,8 +246,8 @@ export const rolesForPath = (path) => accessForPath(path).roles;
 
 /** Icon-and-label row, shared by the desktop dropdowns and the mobile drawer. */
 export const navRowClass = (isActive) =>
-  `flex items-center gap-3 px-3 min-h-11 rounded-md text-sm font-medium transition-colors ${
+  `flex items-center gap-3 px-3 min-h-11 rounded-lg text-sm font-medium transition-colors ${
     isActive
-      ? "bg-blue-600 text-white"
-      : "text-gray-700 dark:text-gray-200 hover:bg-gray-100 dark:hover:bg-gray-700"
+      ? "bg-blue-50 text-blue-700 dark:bg-blue-500/15 dark:text-blue-300 font-semibold"
+      : "text-gray-700 dark:text-gray-200 hover:bg-gray-100 dark:hover:bg-gray-800"
   }`;

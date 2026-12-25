@@ -38,18 +38,18 @@ const ConfirmDialog = ({
       </ul>
     )}
 
-    <div className="mt-6 flex flex-col-reverse sm:flex-row sm:justify-end gap-3">
+    <div className="mt-6 flex flex-col-reverse sm:flex-row sm:justify-end gap-2.5">
       <button
         type="button"
         onClick={onCancel}
-        className="px-4 py-2.5 min-h-11 rounded-md bg-gray-200 dark:bg-gray-700 text-gray-800 dark:text-gray-100 hover:bg-gray-300 dark:hover:bg-gray-600 font-medium transition-colors"
+        className="px-4 py-2.5 min-h-11 rounded-lg border border-gray-300 dark:border-gray-700 bg-white dark:bg-gray-800 text-gray-700 dark:text-gray-200 hover:bg-gray-100 dark:hover:bg-gray-700 text-sm font-medium transition-colors"
       >
         {cancelLabel}
       </button>
       <button
         type="button"
         onClick={onConfirm}
-        className={`px-4 py-2.5 min-h-11 rounded-md text-white font-medium transition-colors ${
+        className={`px-4 py-2.5 min-h-11 rounded-lg text-white text-sm font-semibold shadow-xs transition-colors ${
           CONFIRM_BUTTON[accent] ?? CONFIRM_BUTTON.yellow
         }`}
       >

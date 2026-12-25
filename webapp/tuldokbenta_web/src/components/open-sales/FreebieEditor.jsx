@@ -41,10 +41,10 @@ const FreebieEditor = ({
         return (
           <div
             key={fIdx}
-            className="rounded-lg border border-green-200 dark:border-green-900 bg-green-50/60 dark:bg-green-950/40 p-3"
+            className="rounded-xl border border-gray-200 dark:border-gray-700 bg-gray-50 dark:bg-gray-900/50 p-3"
           >
             <div className="flex items-center justify-between gap-2 mb-2">
-              <span className="text-xs font-semibold uppercase tracking-wide text-green-800 dark:text-green-300">
+              <span className="text-xs font-semibold uppercase tracking-wider text-gray-700 dark:text-gray-200">
                 Free {f.classification}
               </span>
               <span
