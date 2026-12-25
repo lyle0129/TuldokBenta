@@ -1,4 +1,5 @@
 import { isValidIsoDate, parsePositiveIntId } from "./workforce.js";
+import { parseJsonObject, validateCommissionOverrides } from "./commissions.js";
 
 /**
  * Pure validators, timezone helpers, shift suggestion math, and fold-split
@@ -430,7 +431,7 @@ export function validateManagerAttendanceCreate(
       ? parseBoundedNumber(body.ot_hours, "ot_hours", 0, MAX_OT_HOURS)
       : undefined;
 
-  const foldShareOverride =
+  let foldShareOverride =
     body.fold_share_override !== undefined &&
     body.fold_share_override !== null &&
     body.fold_share_override !== ""
@@ -441,6 +442,18 @@ export function validateManagerAttendanceCreate(
           MAX_FOLD_SHARE_OVERRIDE
         )
       : null;
+
+  let commissionOverrides = {};
+  if (body.commission_overrides !== undefined) {
+    commissionOverrides = validateCommissionOverrides(body.commission_overrides);
+    if (commissionOverrides.fold !== undefined) {
+      foldShareOverride = commissionOverrides.fold;
+    } else if (body.fold_share_override !== undefined && foldShareOverride !== null) {
+      commissionOverrides.fold = foldShareOverride;
+    }
+  } else if (foldShareOverride !== null) {
+    commissionOverrides = { fold: foldShareOverride };
+  }
 
   let shopId;
   if (body.shop_id !== undefined && body.shop_id !== null && body.shop_id !== "") {
@@ -462,6 +475,7 @@ export function validateManagerAttendanceCreate(
     day_fraction: dayFraction,
     ot_hours: otHours,
     fold_share_override: foldShareOverride,
+    commission_overrides: commissionOverrides,
     notes,
     auto_compute: Boolean(body.auto_compute),
   };
@@ -539,6 +553,17 @@ export function validateManagerAttendanceUpdate(body) {
           );
   }
 
+  if (body.commission_overrides !== undefined) {
+    patch.commission_overrides = validateCommissionOverrides(
+      body.commission_overrides
+    );
+    if (patch.commission_overrides.fold !== undefined) {
+      patch.fold_share_override = patch.commission_overrides.fold;
+    } else if (body.fold_share_override === undefined) {
+      patch.fold_share_override = null;
+    }
+  }
+
   if (body.notes !== undefined) {
     patch.notes = validateNotes(body.notes);
   }
@@ -598,6 +623,7 @@ export function formatAttendanceRow(row) {
       row.fold_share_override === null || row.fold_share_override === undefined
         ? null
         : Number(row.fold_share_override),
+    commission_overrides: parseJsonObject(row.commission_overrides),
     source: row.source ?? "worker",
     notes: row.notes ?? null,
     edited_by:

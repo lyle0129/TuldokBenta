@@ -4,6 +4,7 @@ import { recordAudit as defaultRecordAudit, diff, ACTIONS } from "../utils/audit
 import { toErrorResponse } from "../utils/saleItems.js";
 import { normalizeDeleteReason } from "../utils/softDelete.js";
 import { validateFoldCount } from "../utils/workforce.js";
+import { validateServiceCommissions } from "../utils/commissions.js";
 
 /**
  * Factory for service catalog route handlers; supports dependency injection in tests.
@@ -14,7 +15,37 @@ export function makeServiceHandlers({
 } = {}) {
   /** Ordering used everywhere: the admin's custom order, then name for un-numbered rows. */
   const selectOrdered = (shopId) =>
-    sql`SELECT * FROM services WHERE shop_id = ${shopId} AND deleted_at IS NULL ORDER BY sort_order NULLS LAST, service_name ASC`;
+    sql`
+      SELECT
+        s.*,
+        COALESCE(
+          (
+            SELECT json_agg(
+              json_build_object(
+                'commission_type_id', sc.commission_type_id,
+                'code', ct.code,
+                'name', ct.name,
+                'unit_label', ct.unit_label,
+                'split_mode', ct.split_mode,
+                'is_active', ct.is_active,
+                'units_per_qty', sc.units_per_qty::float8,
+                'is_enabled', sc.is_enabled
+              )
+              ORDER BY ct.sort_order ASC, ct.id ASC
+            )
+            FROM service_commissions sc
+            JOIN commission_types ct
+              ON ct.id = sc.commission_type_id AND ct.deleted_at IS NULL
+            WHERE sc.service_id = s.id
+              AND sc.shop_id = s.shop_id
+          ),
+          '[]'::json
+        ) AS commissions
+      FROM services s
+      WHERE s.shop_id = ${shopId}
+        AND s.deleted_at IS NULL
+      ORDER BY s.sort_order NULLS LAST, s.service_name ASC
+    `;
 
   const getServices = async (req, res) => {
     try {
@@ -26,9 +57,60 @@ export function makeServiceHandlers({
     }
   };
 
+  const loadServiceCommissions = async (shopId, serviceId) => {
+    const rows = await sql`
+      SELECT
+        sc.commission_type_id,
+        ct.code,
+        ct.name,
+        ct.unit_label,
+        ct.split_mode,
+        ct.is_active,
+        sc.units_per_qty::float8 AS units_per_qty,
+        sc.is_enabled
+      FROM service_commissions sc
+      JOIN commission_types ct
+        ON ct.id = sc.commission_type_id AND ct.deleted_at IS NULL
+      WHERE sc.service_id = ${serviceId}
+        AND sc.shop_id = ${shopId}
+      ORDER BY ct.sort_order ASC, ct.id ASC
+    `;
+    return rows;
+  };
+
+  const resolveValidatedCommissions = async (shopId, rawCommissions) => {
+    const checked = validateServiceCommissions(rawCommissions);
+    if (!checked.ok) {
+      return { ok: false, status: 400, message: checked.message };
+    }
+    const items = checked.value;
+    if (items.length === 0) {
+      return { ok: true, items: [], typeById: new Map() };
+    }
+    const typeIds = items.map((c) => c.commission_type_id);
+    const typeRows = await sql`
+      SELECT id, code
+      FROM commission_types
+      WHERE shop_id = ${shopId}
+        AND deleted_at IS NULL
+        AND id = ANY(${typeIds}::int[])
+    `;
+    const typeById = new Map(typeRows.map((row) => [Number(row.id), row]));
+    for (const item of items) {
+      if (!typeById.has(item.commission_type_id)) {
+        return {
+          ok: false,
+          status: 400,
+          message: "One or more commission types do not exist in this shop",
+        };
+      }
+    }
+    return { ok: true, items, typeById };
+  };
+
   const createService = async (req, res) => {
     try {
-      const { service_name, price, freebies, fold_count } = req.body;
+      const { service_name, price, freebies, fold_count, commissions } = req.body;
       if (!service_name || price === undefined) {
         return res.status(400).json({ message: "Service name and price are required" });
       }
@@ -40,6 +122,25 @@ export function makeServiceHandlers({
           return res.status(400).json({ message: checked.message });
         }
         foldCount = checked.value;
+      }
+
+      let commissionPayload = null;
+      if (commissions !== undefined) {
+        const resolved = await resolveValidatedCommissions(req.shopId, commissions);
+        if (!resolved.ok) {
+          return res.status(resolved.status).json({ message: resolved.message });
+        }
+        commissionPayload = resolved;
+        if (fold_count === undefined) {
+          const foldEntry = resolved.items.find(
+            (item) => resolved.typeById.get(item.commission_type_id)?.code === "fold"
+          );
+          if (foldEntry) {
+            foldCount = foldEntry.is_enabled
+              ? Math.min(1000, Math.max(0, Math.round(foldEntry.units_per_qty)))
+              : 0;
+          }
+        }
       }
 
       // New services land at the bottom of the custom order rather than at a NULL
@@ -55,20 +156,51 @@ export function makeServiceHandlers({
         )
         RETURNING *
       `;
-      res.status(201).json(service[0]);
+      const created = service[0];
+
+      let savedCommissions = [];
+      if (commissionPayload && commissionPayload.items.length > 0) {
+        await sql.transaction(
+          commissionPayload.items.map(
+            (item) => sql`
+              INSERT INTO service_commissions (
+                shop_id, service_id, commission_type_id, units_per_qty, is_enabled, updated_at
+              )
+              VALUES (
+                ${req.shopId},
+                ${created.id},
+                ${item.commission_type_id},
+                ${item.units_per_qty},
+                ${item.is_enabled},
+                NOW()
+              )
+              ON CONFLICT (service_id, commission_type_id) DO UPDATE SET
+                units_per_qty = EXCLUDED.units_per_qty,
+                is_enabled = EXCLUDED.is_enabled,
+                updated_at = NOW()
+            `
+          )
+        );
+        savedCommissions = await loadServiceCommissions(req.shopId, created.id);
+      }
+
+      res.status(201).json(
+        commissionPayload ? { ...created, commissions: savedCommissions } : created
+      );
 
       // After the response and unawaited — see openSalesController.createOpenSale
       // for why every best-effort call site is written this way.
       recordAudit(req, {
         action: ACTIONS.service.create,
         entity_type: "service",
-        entity_id: service[0].id,
-        entity_label: service[0].service_name,
+        entity_id: created.id,
+        entity_label: created.service_name,
         changes: {
-          service_name: service[0].service_name,
-          price: service[0].price,
-          freebies: service[0].freebies,
-          fold_count: service[0].fold_count,
+          service_name: created.service_name,
+          price: created.price,
+          freebies: created.freebies,
+          fold_count: created.fold_count,
+          ...(commissionPayload ? { commissions: commissionPayload.items } : {}),
         },
       });
     } catch (error) {
@@ -83,7 +215,7 @@ export function makeServiceHandlers({
   const updateService = async (req, res) => {
     try {
       const { id } = req.params;
-      const { service_name, price, freebies, fold_count } = req.body;
+      const { service_name, price, freebies, fold_count, commissions } = req.body;
 
       let foldCountParam = null;
       if (fold_count !== undefined) {
@@ -92,6 +224,25 @@ export function makeServiceHandlers({
           return res.status(400).json({ message: checked.message });
         }
         foldCountParam = checked.value;
+      }
+
+      let commissionPayload = null;
+      if (commissions !== undefined) {
+        const resolved = await resolveValidatedCommissions(req.shopId, commissions);
+        if (!resolved.ok) {
+          return res.status(resolved.status).json({ message: resolved.message });
+        }
+        commissionPayload = resolved;
+        if (fold_count === undefined) {
+          const foldEntry = resolved.items.find(
+            (item) => resolved.typeById.get(item.commission_type_id)?.code === "fold"
+          );
+          if (foldEntry) {
+            foldCountParam = foldEntry.is_enabled
+              ? Math.min(1000, Math.max(0, Math.round(foldEntry.units_per_qty)))
+              : 0;
+          }
+        }
       }
 
       // Read first, only so the audit row can say what the values were. A
@@ -110,14 +261,49 @@ export function makeServiceHandlers({
         RETURNING *
       `;
       if (updated.length === 0) return res.status(404).json({ message: "Service not found" });
-      res.status(200).json(updated[0]);
+      const updatedRow = updated[0];
+
+      let savedCommissions = null;
+      if (commissionPayload) {
+        if (commissionPayload.items.length > 0) {
+          await sql.transaction(
+            commissionPayload.items.map(
+              (item) => sql`
+                INSERT INTO service_commissions (
+                  shop_id, service_id, commission_type_id, units_per_qty, is_enabled, updated_at
+                )
+                VALUES (
+                  ${req.shopId},
+                  ${updatedRow.id},
+                  ${item.commission_type_id},
+                  ${item.units_per_qty},
+                  ${item.is_enabled},
+                  NOW()
+                )
+                ON CONFLICT (service_id, commission_type_id) DO UPDATE SET
+                  units_per_qty = EXCLUDED.units_per_qty,
+                  is_enabled = EXCLUDED.is_enabled,
+                  updated_at = NOW()
+              `
+            )
+          );
+        }
+        savedCommissions = await loadServiceCommissions(req.shopId, updatedRow.id);
+      }
+
+      res.status(200).json(
+        commissionPayload ? { ...updatedRow, commissions: savedCommissions } : updatedRow
+      );
 
       recordAudit(req, {
         action: ACTIONS.service.update,
         entity_type: "service",
-        entity_id: updated[0].id,
-        entity_label: updated[0].service_name,
-        changes: diff(before, updated[0], ["service_name", "price", "freebies", "fold_count"]),
+        entity_id: updatedRow.id,
+        entity_label: updatedRow.service_name,
+        changes: {
+          ...diff(before, updatedRow, ["service_name", "price", "freebies", "fold_count"]),
+          ...(commissionPayload ? { commissions: commissionPayload.items } : {}),
+        },
       });
     } catch (error) {
       if (error?.code === "23505") {

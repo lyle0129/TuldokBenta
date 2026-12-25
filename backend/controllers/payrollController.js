@@ -18,6 +18,10 @@ import {
 } from "../utils/payrollCalc.js";
 import { toUtcDate } from "../utils/attendance.js";
 import { canActorManageWorker } from "../utils/workforce.js";
+import {
+  computeSaleCommissions,
+  parseJsonArray,
+} from "../utils/commissions.js";
 
 const VALID_SETTLED_FILTERS = new Set(["all", "unsettled", "settled"]);
 const VALID_STATUS_FILTERS = new Set(["draft", "finalized", "paid"]);
@@ -147,55 +151,167 @@ export function makePayrollHandlers({
   }) => {
     const profileRows = await sql`
       SELECT
-        daily_rate,
-        ot_hourly_rate,
-        fold_rate,
-        standard_shift_hours,
-        half_day_threshold_hours
-      FROM worker_pay_profiles
-      WHERE shop_id = ${shopId}
-        AND user_id = ${userId}
+        wpp.daily_rate,
+        wpp.ot_hourly_rate,
+        wpp.fold_rate,
+        wpp.standard_shift_hours,
+        wpp.half_day_threshold_hours,
+        COALESCE(
+          (
+            SELECT json_agg(
+              json_build_object(
+                'id', ct.id,
+                'code', ct.code,
+                'name', ct.name,
+                'unit_label', ct.unit_label,
+                'default_rate', ct.default_rate::float8,
+                'split_mode', ct.split_mode,
+                'is_active', ct.is_active,
+                'sort_order', ct.sort_order
+              )
+              ORDER BY ct.sort_order ASC, ct.id ASC
+            )
+            FROM commission_types ct
+            WHERE ct.shop_id = ${shopId}
+              AND ct.deleted_at IS NULL
+              AND ct.is_active = TRUE
+          ),
+          '[]'::json
+        ) AS commission_types,
+        COALESCE(
+          (
+            SELECT json_agg(
+              json_build_object(
+                'commission_type_id', wcr.commission_type_id,
+                'code', ct.code,
+                'rate', CASE WHEN wcr.rate IS NULL THEN NULL ELSE wcr.rate::float8 END,
+                'is_enabled', wcr.is_enabled
+              )
+            )
+            FROM worker_commission_rates wcr
+            JOIN commission_types ct
+              ON ct.id = wcr.commission_type_id AND ct.deleted_at IS NULL
+            WHERE wcr.shop_id = ${shopId}
+              AND wcr.user_id = ${userId}
+          ),
+          '[]'::json
+        ) AS worker_commission_rates
+      FROM (SELECT 1) _anchor
+      LEFT JOIN worker_pay_profiles wpp
+        ON wpp.shop_id = ${shopId} AND wpp.user_id = ${userId}
       LIMIT 1
     `;
-    const profile = profileRows[0] ?? DEFAULT_PAY_PROFILE;
+    const profileRow = profileRows[0];
+    const profile =
+      profileRow &&
+      (profileRow.daily_rate !== undefined ||
+        profileRow.ot_hourly_rate !== undefined ||
+        profileRow.fold_rate !== undefined)
+        ? {
+            daily_rate: profileRow.daily_rate ?? DEFAULT_PAY_PROFILE.daily_rate,
+            ot_hourly_rate:
+              profileRow.ot_hourly_rate ?? DEFAULT_PAY_PROFILE.ot_hourly_rate,
+            fold_rate: profileRow.fold_rate ?? DEFAULT_PAY_PROFILE.fold_rate,
+            standard_shift_hours:
+              profileRow.standard_shift_hours ??
+              DEFAULT_PAY_PROFILE.standard_shift_hours,
+            half_day_threshold_hours:
+              profileRow.half_day_threshold_hours ??
+              DEFAULT_PAY_PROFILE.half_day_threshold_hours,
+          }
+        : DEFAULT_PAY_PROFILE;
+
+    const hasCommissionTypesConfig =
+      profileRow?.commission_types !== undefined &&
+      profileRow?.commission_types !== null;
+    const rawCommissionTypes = hasCommissionTypesConfig
+      ? parseJsonArray(profileRow.commission_types)
+      : null;
+    const activeCommissionTypes =
+      rawCommissionTypes && rawCommissionTypes.length > 0
+        ? rawCommissionTypes
+        : null;
+    const workerCommissionRates = parseJsonArray(
+      profileRow?.worker_commission_rates
+    );
 
     // Fetch all active shop logs in [periodStart, periodEnd] so shop-wide
     // on_duty_count per day is exact even for multi-worker days.
     const allShopLogRows = await sql`
       SELECT
-        id,
-        shop_id,
-        user_id,
-        work_date::text AS work_date,
-        time_in,
-        time_out,
-        break_minutes,
-        day_fraction,
-        ot_hours,
-        fold_share_override,
-        source,
-        notes,
-        edited_by,
-        created_at,
-        updated_at
-      FROM attendance_logs
-      WHERE shop_id = ${shopId}
-        AND work_date >= ${periodStart}::date
-        AND work_date <= ${periodEnd}::date
-        AND deleted_at IS NULL
-      ORDER BY work_date ASC, id ASC
+        a.id,
+        a.shop_id,
+        a.user_id,
+        a.work_date::text AS work_date,
+        a.time_in,
+        a.time_out,
+        a.break_minutes,
+        a.day_fraction,
+        a.ot_hours,
+        a.fold_share_override,
+        a.commission_overrides,
+        COALESCE(
+          (
+            SELECT json_agg(ct.code)
+            FROM worker_commission_rates wcr
+            JOIN commission_types ct
+              ON ct.id = wcr.commission_type_id AND ct.deleted_at IS NULL
+            WHERE wcr.shop_id = a.shop_id
+              AND wcr.user_id = a.user_id
+              AND wcr.is_enabled = FALSE
+          ),
+          '[]'::json
+        ) AS disabled_commission_codes,
+        a.source,
+        a.notes,
+        a.edited_by,
+        a.created_at,
+        a.updated_at
+      FROM attendance_logs a
+      WHERE a.shop_id = ${shopId}
+        AND a.work_date >= ${periodStart}::date
+        AND a.work_date <= ${periodEnd}::date
+        AND a.deleted_at IS NULL
+      ORDER BY a.work_date ASC, a.id ASC
     `;
 
     const onDutyCountByDate = new Map();
+    const eligibleOnDutyByDateByCode = new Map();
+    const eligibleDayFractionByDateByCode = new Map();
     const workerLogs = [];
 
     for (const row of allShopLogRows) {
       const workDate = formatDateOnly(row.work_date);
-      if (Number(row.day_fraction) > 0) {
+      const frac = Number(row.day_fraction);
+      if (frac > 0) {
         onDutyCountByDate.set(
           workDate,
           (onDutyCountByDate.get(workDate) ?? 0) + 1
         );
+        if (activeCommissionTypes) {
+          const disabledSet = new Set(
+            parseJsonArray(row.disabled_commission_codes).map(String)
+          );
+          let countMap = eligibleOnDutyByDateByCode.get(workDate);
+          let fracMap = eligibleDayFractionByDateByCode.get(workDate);
+          if (!countMap) {
+            countMap = new Map();
+            eligibleOnDutyByDateByCode.set(workDate, countMap);
+          }
+          if (!fracMap) {
+            fracMap = new Map();
+            eligibleDayFractionByDateByCode.set(workDate, fracMap);
+          }
+          for (const ct of activeCommissionTypes) {
+            if (!disabledSet.has(String(ct.code))) {
+              countMap.set(ct.code, (countMap.get(ct.code) ?? 0) + 1);
+              fracMap.set(
+                ct.code,
+                round2((fracMap.get(ct.code) ?? 0) + frac)
+              );
+            }
+          }
+        }
       }
       if (Number(row.user_id) === Number(userId)) {
         workerLogs.push(row);
@@ -203,18 +319,57 @@ export function makePayrollHandlers({
     }
 
     const serviceRows = await sql`
-      SELECT service_name, fold_count
-      FROM services
-      WHERE shop_id = ${shopId}
-        AND deleted_at IS NULL
+      SELECT
+        s.service_name,
+        s.fold_count,
+        COALESCE(
+          (
+            SELECT json_agg(
+              json_build_object(
+                'code', ct.code,
+                'units_per_qty', sc.units_per_qty::float8
+              )
+            )
+            FROM service_commissions sc
+            JOIN commission_types ct
+              ON ct.id = sc.commission_type_id
+              AND ct.deleted_at IS NULL
+              AND ct.is_active = TRUE
+            WHERE sc.service_id = s.id
+              AND sc.shop_id = s.shop_id
+              AND sc.is_enabled = TRUE
+          ),
+          '[]'::json
+        ) AS commissions
+      FROM services s
+      WHERE s.shop_id = ${shopId}
+        AND s.deleted_at IS NULL
     `;
 
     const serviceFoldMap = new Map();
+    const serviceCommissionMap = new Map();
     let hasFoldServices = false;
+    let hasCommissionServices = false;
     for (const svc of serviceRows) {
       const count = Number(svc.fold_count) || 0;
       if (count > 0) hasFoldServices = true;
       serviceFoldMap.set(svc.service_name, count);
+
+      const commList = parseJsonArray(svc.commissions);
+      if (commList.length > 0 || count > 0) {
+        const cMap = new Map();
+        if (count > 0) cMap.set("fold", count);
+        for (const c of commList) {
+          const u = Number(c?.units_per_qty);
+          if (c?.code && Number.isFinite(u) && u > 0) {
+            cMap.set(String(c.code), u);
+            hasCommissionServices = true;
+          }
+        }
+        if (cMap.size > 0) {
+          serviceCommissionMap.set(svc.service_name, cMap);
+        }
+      }
     }
 
     const openSaleRows = await sql`
@@ -239,10 +394,15 @@ export function makePayrollHandlers({
         AND (created_at AT TIME ZONE 'UTC' AT TIME ZONE ${shopTimezone})::date <= ${periodEnd}::date
     `;
 
-    const shopDailyFolds = computeSaleFolds(
-      [...openSaleRows, ...closedSaleRows],
-      serviceFoldMap
-    );
+    const allSalesRows = [...openSaleRows, ...closedSaleRows];
+    const shopDailyFolds = computeSaleFolds(allSalesRows, serviceFoldMap);
+    const shopDailyCommissions = activeCommissionTypes
+      ? computeSaleCommissions(
+          allSalesRows,
+          serviceCommissionMap,
+          activeCommissionTypes
+        )
+      : null;
 
     const overlapRows = await sql`
       SELECT
@@ -274,7 +434,13 @@ export function makePayrollHandlers({
       workerLogs,
       shopDailyFolds,
       onDutyCountByDate,
+      commissionTypes: activeCommissionTypes,
+      workerCommissionRates,
+      shopDailyCommissions,
+      eligibleOnDutyByDateByCode,
+      eligibleDayFractionByDateByCode,
       has_fold_services: hasFoldServices,
+      has_commission_services: hasCommissionServices || hasFoldServices,
       overlap_warnings,
     };
   };
@@ -788,6 +954,16 @@ export function makePayrollHandlers({
         shopDailyFolds: context.shopDailyFolds,
         onDutyCountByDate: context.onDutyCountByDate,
         adjustments: selectedAdjustments,
+        ...(context.commissionTypes
+          ? {
+              commissionTypes: context.commissionTypes,
+              workerCommissionRates: context.workerCommissionRates,
+              shopDailyCommissions: context.shopDailyCommissions,
+              eligibleOnDutyByDateByCode: context.eligibleOnDutyByDateByCode,
+              eligibleDayFractionByDateByCode:
+                context.eligibleDayFractionByDateByCode,
+            }
+          : {}),
       });
 
       res.status(200).json({
@@ -796,6 +972,7 @@ export function makePayrollHandlers({
         period_end: parsed.period_end,
         ...computed,
         has_fold_services: context.has_fold_services,
+        has_commission_services: context.has_commission_services,
         available_adjustments: availableAdjustments,
         selected_adjustment_ids: selectedAdjustments.map((adj) => adj.id),
         overlap_warnings: context.overlap_warnings,
@@ -877,12 +1054,15 @@ export function makePayrollHandlers({
           p.daily_rate_snapshot,
           p.ot_hourly_rate_snapshot,
           p.fold_rate_snapshot,
+          p.commission_rates_snapshot,
+          p.commission_summary,
           p.total_days,
           p.basic_pay,
           p.total_ot_hours,
           p.ot_pay,
           p.total_folds,
           p.fold_commission,
+          p.total_commission,
           p.gross_pay,
           p.total_additions,
           p.total_deductions,
@@ -944,12 +1124,15 @@ export function makePayrollHandlers({
           p.daily_rate_snapshot,
           p.ot_hourly_rate_snapshot,
           p.fold_rate_snapshot,
+          p.commission_rates_snapshot,
+          p.commission_summary,
           p.total_days,
           p.basic_pay,
           p.total_ot_hours,
           p.ot_pay,
           p.total_folds,
           p.fold_commission,
+          p.total_commission,
           p.gross_pay,
           p.total_additions,
           p.total_deductions,
@@ -1095,6 +1278,16 @@ export function makePayrollHandlers({
         shopDailyFolds: context.shopDailyFolds,
         onDutyCountByDate: context.onDutyCountByDate,
         adjustments: selectedAdjustments,
+        ...(context.commissionTypes
+          ? {
+              commissionTypes: context.commissionTypes,
+              workerCommissionRates: context.workerCommissionRates,
+              shopDailyCommissions: context.shopDailyCommissions,
+              eligibleOnDutyByDateByCode: context.eligibleOnDutyByDateByCode,
+              eligibleDayFractionByDateByCode:
+                context.eligibleDayFractionByDateByCode,
+            }
+          : {}),
       });
 
       const allocated = await sql`
@@ -1116,12 +1309,15 @@ export function makePayrollHandlers({
           daily_rate_snapshot,
           ot_hourly_rate_snapshot,
           fold_rate_snapshot,
+          commission_rates_snapshot,
+          commission_summary,
           total_days,
           basic_pay,
           total_ot_hours,
           ot_pay,
           total_folds,
           fold_commission,
+          total_commission,
           gross_pay,
           total_additions,
           total_deductions,
@@ -1141,12 +1337,15 @@ export function makePayrollHandlers({
           ${computed.daily_rate_snapshot},
           ${computed.ot_hourly_rate_snapshot},
           ${computed.fold_rate_snapshot},
+          ${JSON.stringify(computed.commission_rates_snapshot ?? [])}::jsonb,
+          ${JSON.stringify(computed.commission_summary ?? [])}::jsonb,
           ${computed.total_days},
           ${computed.basic_pay},
           ${computed.total_ot_hours},
           ${computed.ot_pay},
           ${computed.total_folds},
           ${computed.fold_commission},
+          ${computed.total_commission},
           ${computed.gross_pay},
           ${computed.total_additions},
           ${computed.total_deductions},
@@ -1166,12 +1365,15 @@ export function makePayrollHandlers({
           daily_rate_snapshot,
           ot_hourly_rate_snapshot,
           fold_rate_snapshot,
+          commission_rates_snapshot,
+          commission_summary,
           total_days,
           basic_pay,
           total_ot_hours,
           ot_pay,
           total_folds,
           fold_commission,
+          total_commission,
           gross_pay,
           total_additions,
           total_deductions,
@@ -1273,12 +1475,15 @@ export function makePayrollHandlers({
           p.daily_rate_snapshot,
           p.ot_hourly_rate_snapshot,
           p.fold_rate_snapshot,
+          p.commission_rates_snapshot,
+          p.commission_summary,
           p.total_days,
           p.basic_pay,
           p.total_ot_hours,
           p.ot_pay,
           p.total_folds,
           p.fold_commission,
+          p.total_commission,
           p.gross_pay,
           p.total_additions,
           p.total_deductions,
@@ -1730,12 +1935,15 @@ export function makePayrollHandlers({
           p.daily_rate_snapshot,
           p.ot_hourly_rate_snapshot,
           p.fold_rate_snapshot,
+          p.commission_rates_snapshot,
+          p.commission_summary,
           p.total_days,
           p.basic_pay,
           p.total_ot_hours,
           p.ot_pay,
           p.total_folds,
           p.fold_commission,
+          p.total_commission,
           p.gross_pay,
           p.total_additions,
           p.total_deductions,

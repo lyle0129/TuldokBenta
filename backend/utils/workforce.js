@@ -177,6 +177,22 @@ export function formatPayProfileRow(row) {
         ? null
         : Number(row.updated_by),
     updated_at: row.updated_at ?? null,
+    ...(row.commission_rates !== undefined
+      ? {
+          commission_rates: Array.isArray(row.commission_rates)
+            ? row.commission_rates
+            : typeof row.commission_rates === "string"
+              ? (() => {
+                  try {
+                    const parsed = JSON.parse(row.commission_rates);
+                    return Array.isArray(parsed) ? parsed : [];
+                  } catch {
+                    return [];
+                  }
+                })()
+              : [],
+        }
+      : {}),
   };
 }
 

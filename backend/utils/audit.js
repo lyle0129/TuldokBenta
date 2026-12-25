@@ -94,6 +94,9 @@ export const ACTIONS = Object.freeze({
     payslipFinalized: "payroll.payslip_finalized",
     payslipPaid: "payroll.payslip_paid",
     payslipDeleted: "payroll.payslip_deleted",
+    commissionCreated: "payroll.commission_created",
+    commissionUpdated: "payroll.commission_updated",
+    commissionDeleted: "payroll.commission_deleted",
   }),
   // Written here rather than in ticket 06 so the vocabulary stays in one place
   // and the read endpoint's filter list is complete before the routes exist.

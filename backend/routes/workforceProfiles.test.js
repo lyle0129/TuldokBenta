@@ -156,7 +156,7 @@ describe("payrollProfilesController", () => {
     assert.equal(calls.length, 1);
     assert.equal(calls[0].queryText.includes("user_shops"), false);
     assert.match(calls[0].queryText, /u\.manager_id IS NULL OR u\.manager_id =/);
-    assert.deepEqual(calls[0].values, [2, 10]);
+    assert.deepEqual(calls[0].values, [2, 2, 10]);
     assert.equal(body.length, 1);
     assert.equal(body[0].daily_rate, 0);
     assert.equal(body[0].standard_shift_hours, 8);
@@ -178,7 +178,7 @@ describe("payrollProfilesController", () => {
     assert.equal(statusCode, 200);
     assert.equal(calls[0].queryText.includes("user_shops"), false);
     assert.equal(calls[0].queryText.includes("u.manager_id ="), false);
-    assert.deepEqual(calls[0].values, [3]);
+    assert.deepEqual(calls[0].values, [3, 3]);
   });
 
   test("upsertPayProfile rejects invalid user id and invalid profile numbers", async () => {

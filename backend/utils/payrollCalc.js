@@ -11,6 +11,13 @@ import {
   isValidIsoDate,
   parsePositiveIntId,
 } from "./workforce.js";
+import {
+  computeDailyCommissionSplits,
+  parseJsonArray,
+  parseJsonObject,
+  resolveEffectiveWorkerRates,
+  synthesizeFallbackFoldType,
+} from "./commissions.js";
 
 export {
   DEFAULT_SHOP_TIMEZONE,
@@ -112,6 +119,11 @@ export function computePayslipPreview({
   shopDailyFolds,
   onDutyCountByDate,
   adjustments = [],
+  commissionTypes,
+  shopDailyCommissions,
+  eligibleOnDutyByDateByCode,
+  eligibleDayFractionByDateByCode,
+  workerCommissionRates = [],
 } = {}) {
   const dailyRate = toSafeRate(
     profile?.daily_rate,
@@ -121,10 +133,33 @@ export function computePayslipPreview({
     profile?.ot_hourly_rate,
     DEFAULT_PAY_PROFILE.ot_hourly_rate
   );
-  const foldRate = toSafeRate(
+  const legacyFoldRate = toSafeRate(
     profile?.fold_rate,
     DEFAULT_PAY_PROFILE.fold_rate
   );
+
+  const useMultiCommission = Array.isArray(commissionTypes);
+  const effectiveActiveTypes = useMultiCommission
+    ? commissionTypes.filter((t) => t && t.is_active !== false)
+    : [synthesizeFallbackFoldType(legacyFoldRate)];
+
+  const resolvedWorkerRates = useMultiCommission
+    ? resolveEffectiveWorkerRates(
+        effectiveActiveTypes,
+        workerCommissionRates,
+        legacyFoldRate
+      )
+    : resolveEffectiveWorkerRates(
+        effectiveActiveTypes,
+        [{ code: "fold", rate: legacyFoldRate, is_enabled: true }],
+        legacyFoldRate
+      );
+
+  const workerRatesByCode = new Map(
+    resolvedWorkerRates.map((r) => [r.code, r])
+  );
+  const foldRateEntry = workerRatesByCode.get("fold");
+  const foldRate = foldRateEntry ? foldRateEntry.rate : 0;
 
   const activeLogs = (Array.isArray(attendanceLogs) ? attendanceLogs : [])
     .filter((log) => log && (log.deleted_at === null || log.deleted_at === undefined))
@@ -140,6 +175,23 @@ export function computePayslipPreview({
       return Number(a.log.id ?? 0) - Number(b.log.id ?? 0);
     });
 
+  const summaryAccumByCode = new Map(
+    resolvedWorkerRates.map((r) => [
+      r.code,
+      {
+        commission_type_id: r.commission_type_id,
+        code: r.code,
+        name: r.name,
+        unit_label: r.unit_label,
+        split_mode: r.split_mode,
+        rate: r.rate,
+        is_enabled: r.is_enabled,
+        total_units: 0,
+        total_amount: 0,
+      },
+    ])
+  );
+
   const daily_breakdown = [];
   let totalDaysSum = 0;
   let basicPaySum = 0;
@@ -147,6 +199,7 @@ export function computePayslipPreview({
   let otPaySum = 0;
   let totalFoldsSum = 0;
   let foldCommissionSum = 0;
+  let totalCommissionSum = 0;
 
   for (const { log, workDate } of activeLogs) {
     const rawDayFraction = Number(log.day_fraction ?? 0);
@@ -165,21 +218,96 @@ export function computePayslipPreview({
         ? round2(rawOverride)
         : null;
 
-    const shopDayFolds = readDateBucket(shopDailyFolds, workDate);
-    const onDutyCount = readDateBucket(onDutyCountByDate, workDate);
-
     const dayBasicPay = round2(dayFraction * dailyRate);
     const dayOtPay = round2(otHours * otHourlyRate);
-    const foldSplit = computeDailyFoldSplit({
-      shopDayFolds,
-      onDutyCount,
-      foldShareOverride,
-      dayFraction,
-    });
-    const dayFoldCommission = round2(
-      foldSplit.effective_fold_share * foldRate
-    );
-    const dayTotal = round2(dayBasicPay + dayOtPay + dayFoldCommission);
+
+    let dayCommissions = [];
+    let dayCommissionTotal = 0;
+    let foldSplit;
+    let dayFoldCommission;
+
+    if (useMultiCommission) {
+      const shopDayUnitsByCode =
+        shopDailyCommissions instanceof Map
+          ? shopDailyCommissions.get(workDate)
+          : shopDailyCommissions?.[workDate];
+      const eligibleOnDutyByCode =
+        eligibleOnDutyByDateByCode instanceof Map
+          ? eligibleOnDutyByDateByCode.get(workDate)
+          : eligibleOnDutyByDateByCode?.[workDate];
+      const eligibleDayFractionSumByCode =
+        eligibleDayFractionByDateByCode instanceof Map
+          ? eligibleDayFractionByDateByCode.get(workDate)
+          : eligibleDayFractionByDateByCode?.[workDate];
+
+      const computedSplit = computeDailyCommissionSplits({
+        activeTypes: effectiveActiveTypes,
+        shopDayUnitsByCode,
+        eligibleOnDutyByCode,
+        eligibleDayFractionSumByCode,
+        dayFraction,
+        workerRatesByCode,
+        overrides: parseJsonObject(log.commission_overrides),
+        legacyFoldOverride: foldShareOverride,
+      });
+
+      dayCommissions = computedSplit.commissions;
+      dayCommissionTotal = computedSplit.total_commission;
+      foldSplit = {
+        shop_day_folds: computedSplit.fold.shop_day_folds,
+        on_duty_count: computedSplit.fold.on_duty_count,
+        auto_fold_share: computedSplit.fold.auto_fold_share,
+        effective_fold_share: computedSplit.fold.effective_fold_share,
+      };
+      dayFoldCommission = computedSplit.fold.fold_commission;
+
+      for (const entry of dayCommissions) {
+        const acc = summaryAccumByCode.get(entry.code);
+        if (acc) {
+          acc.total_units = round2(acc.total_units + entry.effective_units);
+          acc.total_amount = round2(acc.total_amount + entry.amount);
+        }
+      }
+    } else {
+      const shopDayFolds = readDateBucket(shopDailyFolds, workDate);
+      const onDutyCount = readDateBucket(onDutyCountByDate, workDate);
+
+      foldSplit = computeDailyFoldSplit({
+        shopDayFolds,
+        onDutyCount,
+        foldShareOverride,
+        dayFraction,
+      });
+      dayFoldCommission = round2(foldSplit.effective_fold_share * foldRate);
+      dayCommissionTotal = dayFoldCommission;
+
+      dayCommissions = [
+        {
+          commission_type_id: null,
+          code: "fold",
+          name: "Fold",
+          unit_label: "fold",
+          split_mode: "even_on_duty",
+          shop_day_units: foldSplit.shop_day_folds,
+          eligible_count: foldSplit.on_duty_count,
+          auto_share: foldSplit.auto_fold_share,
+          override: foldShareOverride,
+          effective_units: foldSplit.effective_fold_share,
+          rate: foldRate,
+          amount: dayFoldCommission,
+          is_enabled: true,
+        },
+      ];
+      const foldAcc = summaryAccumByCode.get("fold");
+      if (foldAcc) {
+        foldAcc.total_units = round2(
+          foldAcc.total_units + foldSplit.effective_fold_share
+        );
+        foldAcc.total_amount = round2(foldAcc.total_amount + dayFoldCommission);
+      }
+    }
+
+    const dayTotal = round2(dayBasicPay + dayOtPay + dayCommissionTotal);
 
     totalDaysSum += dayFraction;
     basicPaySum += dayBasicPay;
@@ -187,6 +315,7 @@ export function computePayslipPreview({
     otPaySum += dayOtPay;
     totalFoldsSum += foldSplit.effective_fold_share;
     foldCommissionSum += dayFoldCommission;
+    totalCommissionSum += dayCommissionTotal;
 
     daily_breakdown.push({
       attendance_id:
@@ -202,6 +331,8 @@ export function computePayslipPreview({
       basic_pay: dayBasicPay,
       ot_pay: dayOtPay,
       fold_commission: dayFoldCommission,
+      commissions: dayCommissions,
+      day_commission_total: dayCommissionTotal,
       day_total: dayTotal,
     });
   }
@@ -212,7 +343,30 @@ export function computePayslipPreview({
   const ot_pay = round2(otPaySum);
   const total_folds = round2(totalFoldsSum);
   const fold_commission = round2(foldCommissionSum);
-  const gross_pay = round2(basic_pay + ot_pay + fold_commission);
+  const total_commission = round2(totalCommissionSum);
+  const gross_pay = round2(basic_pay + ot_pay + total_commission);
+
+  const commission_rates_snapshot = resolvedWorkerRates.map((r) => ({
+    commission_type_id: r.commission_type_id,
+    code: r.code,
+    name: r.name,
+    unit_label: r.unit_label,
+    split_mode: r.split_mode,
+    rate: r.rate,
+    is_enabled: r.is_enabled,
+  }));
+
+  const commission_summary = [...summaryAccumByCode.values()].map((item) => ({
+    commission_type_id: item.commission_type_id,
+    code: item.code,
+    name: item.name,
+    unit_label: item.unit_label,
+    split_mode: item.split_mode,
+    rate: item.rate,
+    is_enabled: item.is_enabled,
+    total_units: round2(item.total_units),
+    total_amount: round2(item.total_amount),
+  }));
 
   let additionsSum = 0;
   let deductionsSum = 0;
@@ -238,12 +392,15 @@ export function computePayslipPreview({
     daily_rate_snapshot: dailyRate,
     ot_hourly_rate_snapshot: otHourlyRate,
     fold_rate_snapshot: foldRate,
+    commission_rates_snapshot,
+    commission_summary,
     total_days,
     basic_pay,
     total_ot_hours,
     ot_pay,
     total_folds,
     fold_commission,
+    total_commission,
     gross_pay,
     total_additions,
     total_deductions,
@@ -481,6 +638,58 @@ const parseDailyBreakdown = (raw) => {
  * Formats a `payslips` DB row safely with numeric conversions.
  */
 export function formatPayslipRow(row) {
+  const foldRateSnapshot = round2(Number(row.fold_rate_snapshot ?? 0));
+  const totalFolds = round2(Number(row.total_folds ?? 0));
+  const foldCommission = round2(Number(row.fold_commission ?? 0));
+
+  const parsedRatesSnapshot = parseJsonArray(row.commission_rates_snapshot);
+  const parsedSummary = parseJsonArray(row.commission_summary);
+  const rawTotalCommission =
+    row.total_commission !== undefined && row.total_commission !== null
+      ? round2(Number(row.total_commission))
+      : null;
+
+  const totalCommission =
+    rawTotalCommission !== null && (rawTotalCommission > 0 || parsedSummary.length > 0)
+      ? rawTotalCommission
+      : foldCommission;
+
+  const commissionRatesSnapshot =
+    parsedRatesSnapshot.length > 0
+      ? parsedRatesSnapshot
+      : foldRateSnapshot > 0
+        ? [
+            {
+              commission_type_id: null,
+              code: "fold",
+              name: "Fold",
+              unit_label: "fold",
+              split_mode: "even_on_duty",
+              rate: foldRateSnapshot,
+              is_enabled: true,
+            },
+          ]
+        : [];
+
+  const commissionSummary =
+    parsedSummary.length > 0
+      ? parsedSummary
+      : foldCommission > 0 || totalFolds > 0
+        ? [
+            {
+              commission_type_id: null,
+              code: "fold",
+              name: "Fold",
+              unit_label: "fold",
+              split_mode: "even_on_duty",
+              rate: foldRateSnapshot,
+              is_enabled: true,
+              total_units: totalFolds,
+              total_amount: foldCommission,
+            },
+          ]
+        : [];
+
   const formatted = {
     id: row.id !== undefined && row.id !== null ? Number(row.id) : null,
     shop_id:
@@ -496,13 +705,16 @@ export function formatPayslipRow(row) {
     status: row.status ?? "draft",
     daily_rate_snapshot: round2(Number(row.daily_rate_snapshot ?? 0)),
     ot_hourly_rate_snapshot: round2(Number(row.ot_hourly_rate_snapshot ?? 0)),
-    fold_rate_snapshot: round2(Number(row.fold_rate_snapshot ?? 0)),
+    fold_rate_snapshot: foldRateSnapshot,
+    commission_rates_snapshot: commissionRatesSnapshot,
+    commission_summary: commissionSummary,
     total_days: round2(Number(row.total_days ?? 0)),
     basic_pay: round2(Number(row.basic_pay ?? 0)),
     total_ot_hours: round2(Number(row.total_ot_hours ?? 0)),
     ot_pay: round2(Number(row.ot_pay ?? 0)),
-    total_folds: round2(Number(row.total_folds ?? 0)),
-    fold_commission: round2(Number(row.fold_commission ?? 0)),
+    total_folds: totalFolds,
+    fold_commission: foldCommission,
+    total_commission: totalCommission,
     gross_pay: round2(Number(row.gross_pay ?? 0)),
     total_additions: round2(Number(row.total_additions ?? 0)),
     total_deductions: round2(Number(row.total_deductions ?? 0)),

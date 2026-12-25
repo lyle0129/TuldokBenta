@@ -21,6 +21,14 @@ import {
   canActorManageWorker,
   parsePositiveIntId,
 } from "../utils/workforce.js";
+import {
+  computeDailyCommissionSplits,
+  computeSaleCommissions,
+  parseJsonArray,
+  parseJsonObject,
+  resolveEffectiveWorkerRates,
+  round2 as round2Comm,
+} from "../utils/commissions.js";
 
 const formatWorkerSummary = (row) => ({
   user_id: Number(row.user_id ?? row.id),
@@ -176,6 +184,7 @@ export function makeAttendanceHandlers({
           a.day_fraction,
           a.ot_hours,
           a.fold_share_override,
+          a.commission_overrides,
           a.source,
           a.notes,
           a.edited_by,
@@ -204,6 +213,7 @@ export function makeAttendanceHandlers({
           a.day_fraction,
           a.ot_hours,
           a.fold_share_override,
+          a.commission_overrides,
           a.source,
           a.notes,
           a.edited_by,
@@ -708,6 +718,25 @@ export function makeAttendanceHandlers({
             a.day_fraction,
             a.ot_hours,
             a.fold_share_override,
+            a.commission_overrides,
+            COALESCE(
+              (
+                SELECT json_agg(
+                  json_build_object(
+                    'commission_type_id', wcr.commission_type_id,
+                    'code', ct.code,
+                    'rate', CASE WHEN wcr.rate IS NULL THEN NULL ELSE wcr.rate::float8 END,
+                    'is_enabled', wcr.is_enabled
+                  )
+                )
+                FROM worker_commission_rates wcr
+                JOIN commission_types ct
+                  ON ct.id = wcr.commission_type_id AND ct.deleted_at IS NULL
+                WHERE wcr.shop_id = a.shop_id
+                  AND wcr.user_id = a.user_id
+              ),
+              '[]'::json
+            ) AS worker_commission_rates,
             a.source,
             a.notes,
             a.edited_by,
@@ -725,30 +754,119 @@ export function makeAttendanceHandlers({
           ORDER BY a.work_date DESC, u.full_name ASC, a.id DESC
         `;
 
+        const commissionTypeRows = await sql`
+          SELECT id, code, name, unit_label, default_rate, split_mode, is_active, sort_order
+          FROM commission_types
+          WHERE shop_id = ${req.shopId}
+            AND deleted_at IS NULL
+            AND is_active = TRUE
+          ORDER BY sort_order ASC, id ASC
+        `;
+        const activeCommissionTypes = commissionTypeRows.map((ct) => ({
+          id: Number(ct.id),
+          code: String(ct.code),
+          name: String(ct.name),
+          unit_label: ct.unit_label ?? "unit",
+          default_rate: round2Comm(Number(ct.default_rate ?? 0)),
+          split_mode: ct.split_mode ?? "even_on_duty",
+          is_active: true,
+          sort_order: Number(ct.sort_order ?? 0),
+        }));
+
+        const useMultiComm = activeCommissionTypes.length > 0;
         const onDutyCountByDate = new Map();
+        const eligibleOnDutyByDateByCode = new Map();
+        const eligibleFractionByDateByCode = new Map();
+
         for (const row of allShopLogRows) {
           const workDate = String(row.work_date).slice(0, 10);
-          if (Number(row.day_fraction) > 0) {
+          const frac = Number(row.day_fraction);
+          if (frac > 0) {
             onDutyCountByDate.set(
               workDate,
               (onDutyCountByDate.get(workDate) ?? 0) + 1
             );
+            if (useMultiComm) {
+              const disabledCodes = new Set(
+                parseJsonArray(row.worker_commission_rates)
+                  .filter((r) => r && r.is_enabled === false)
+                  .map((r) => String(r.code))
+              );
+              let countMap = eligibleOnDutyByDateByCode.get(workDate);
+              let fracMap = eligibleFractionByDateByCode.get(workDate);
+              if (!countMap) {
+                countMap = new Map();
+                eligibleOnDutyByDateByCode.set(workDate, countMap);
+              }
+              if (!fracMap) {
+                fracMap = new Map();
+                eligibleFractionByDateByCode.set(workDate, fracMap);
+              }
+              for (const ct of activeCommissionTypes) {
+                if (!disabledCodes.has(ct.code)) {
+                  countMap.set(ct.code, (countMap.get(ct.code) ?? 0) + 1);
+                  fracMap.set(
+                    ct.code,
+                    round2Comm((fracMap.get(ct.code) ?? 0) + frac)
+                  );
+                }
+              }
+            }
           }
         }
 
         const serviceRows = await sql`
-          SELECT service_name, fold_count
-          FROM services
-          WHERE shop_id = ${req.shopId}
-            AND deleted_at IS NULL
+          SELECT
+            s.service_name,
+            s.fold_count,
+            COALESCE(
+              (
+                SELECT json_agg(
+                  json_build_object(
+                    'code', ct.code,
+                    'units_per_qty', sc.units_per_qty::float8
+                  )
+                )
+                FROM service_commissions sc
+                JOIN commission_types ct
+                  ON ct.id = sc.commission_type_id
+                  AND ct.deleted_at IS NULL
+                  AND ct.is_active = TRUE
+                WHERE sc.service_id = s.id
+                  AND sc.shop_id = s.shop_id
+                  AND sc.is_enabled = TRUE
+              ),
+              '[]'::json
+            ) AS commissions
+          FROM services s
+          WHERE s.shop_id = ${req.shopId}
+            AND s.deleted_at IS NULL
         `;
 
         const serviceFoldMap = new Map();
+        const serviceCommissionMap = new Map();
         let hasFoldServices = false;
+        let hasCommissionServices = false;
         for (const s of serviceRows) {
           const count = Number(s.fold_count) || 0;
           if (count > 0) hasFoldServices = true;
           serviceFoldMap.set(s.service_name, count);
+
+          const commList = parseJsonArray(s.commissions);
+          if (commList.length > 0 || count > 0) {
+            const cMap = new Map();
+            if (count > 0) cMap.set("fold", count);
+            for (const c of commList) {
+              const u = Number(c?.units_per_qty);
+              if (c?.code && Number.isFinite(u) && u > 0) {
+                cMap.set(String(c.code), u);
+                hasCommissionServices = true;
+              }
+            }
+            if (cMap.size > 0) {
+              serviceCommissionMap.set(s.service_name, cMap);
+            }
+          }
         }
 
         const openSaleRows = await sql`
@@ -773,15 +891,22 @@ export function makeAttendanceHandlers({
             AND (created_at AT TIME ZONE 'UTC' AT TIME ZONE ${shopTimezone})::date <= ${to}::date
         `;
 
-        const foldsByDate = computeSaleFolds(
-          [...openSaleRows, ...closedSaleRows],
-          serviceFoldMap
-        );
+        const allSalesRows = [...openSaleRows, ...closedSaleRows];
+        const foldsByDate = computeSaleFolds(allSalesRows, serviceFoldMap);
+        const commUnitsByDate = useMultiComm
+          ? computeSaleCommissions(
+              allSalesRows,
+              serviceCommissionMap,
+              activeCommissionTypes
+            )
+          : new Map();
 
         const daily_folds = {};
+        const daily_commissions = {};
         const allDates = new Set([
           ...onDutyCountByDate.keys(),
           ...foldsByDate.keys(),
+          ...commUnitsByDate.keys(),
         ]);
         for (const workDate of [...allDates].sort()) {
           const shopDayFolds = foldsByDate.get(workDate) ?? 0;
@@ -798,6 +923,25 @@ export function makeAttendanceHandlers({
             on_duty_count: split.on_duty_count,
             auto_fold_share: split.auto_fold_share,
           };
+
+          if (useMultiComm) {
+            const shopUnits = commUnitsByDate.get(workDate);
+            const countMap = eligibleOnDutyByDateByCode.get(workDate);
+            const dayItems = activeCommissionTypes.map((ct) => {
+              const totalUnits = round2Comm(shopUnits?.get(ct.code) ?? 0);
+              const eligCount = countMap?.get(ct.code) ?? 0;
+              return {
+                commission_type_id: ct.id,
+                code: ct.code,
+                name: ct.name,
+                unit_label: ct.unit_label,
+                split_mode: ct.split_mode,
+                shop_day_units: totalUnits,
+                eligible_count: eligCount,
+              };
+            });
+            daily_commissions[workDate] = dayItems;
+          }
         }
 
         const visibleRows = allShopLogRows.filter((row) => {
@@ -809,6 +953,32 @@ export function makeAttendanceHandlers({
 
         const logs = visibleRows.map((row) => {
           const base = formatAttendanceRow(row);
+          if (useMultiComm) {
+            const resolvedRates = resolveEffectiveWorkerRates(
+              activeCommissionTypes,
+              parseJsonArray(row.worker_commission_rates)
+            );
+            const ratesByCode = new Map(resolvedRates.map((r) => [r.code, r]));
+            const multi = computeDailyCommissionSplits({
+              activeTypes: activeCommissionTypes,
+              shopDayUnitsByCode: commUnitsByDate.get(base.work_date),
+              eligibleOnDutyByCode: eligibleOnDutyByDateByCode.get(base.work_date),
+              eligibleDayFractionSumByCode: eligibleFractionByDateByCode.get(base.work_date),
+              dayFraction: base.day_fraction,
+              workerRatesByCode: ratesByCode,
+              overrides: base.commission_overrides,
+              legacyFoldOverride: base.fold_share_override,
+            });
+            return {
+              ...base,
+              shop_day_folds: multi.fold.shop_day_folds,
+              on_duty_count: multi.fold.on_duty_count,
+              auto_fold_share: multi.fold.auto_fold_share,
+              effective_fold_share: multi.fold.effective_fold_share,
+              commissions: multi.commissions,
+              total_commission: multi.total_commission,
+            };
+          }
           const split = computeDailyFoldSplit({
             shopDayFolds: foldsByDate.get(base.work_date) ?? 0,
             onDutyCount: onDutyCountByDate.get(base.work_date) ?? 0,
@@ -826,8 +996,11 @@ export function makeAttendanceHandlers({
           to,
           scope: "shop",
           has_fold_services: hasFoldServices,
+          has_commission_services: hasCommissionServices || hasFoldServices,
+          commission_types: activeCommissionTypes,
           workers,
           daily_folds,
+          daily_commissions,
           logs,
         });
       }
@@ -908,6 +1081,25 @@ export function makeAttendanceHandlers({
           a.day_fraction,
           a.ot_hours,
           a.fold_share_override,
+          a.commission_overrides,
+          COALESCE(
+            (
+              SELECT json_agg(
+                json_build_object(
+                  'commission_type_id', wcr.commission_type_id,
+                  'code', ct.code,
+                  'rate', CASE WHEN wcr.rate IS NULL THEN NULL ELSE wcr.rate::float8 END,
+                  'is_enabled', wcr.is_enabled
+                )
+              )
+              FROM worker_commission_rates wcr
+              JOIN commission_types ct
+                ON ct.id = wcr.commission_type_id AND ct.deleted_at IS NULL
+              WHERE wcr.shop_id = a.shop_id
+                AND wcr.user_id = a.user_id
+            ),
+            '[]'::json
+          ) AS worker_commission_rates,
           a.source,
           a.notes,
           a.edited_by,
@@ -925,30 +1117,114 @@ export function makeAttendanceHandlers({
         ORDER BY a.work_date DESC, s.name ASC, u.full_name ASC, a.id DESC
       `;
 
+      const commissionTypeRows = await sql`
+        SELECT id, shop_id, code, name, unit_label, default_rate, split_mode, is_active, sort_order
+        FROM commission_types
+        WHERE shop_id = ANY(${targetShopIds}::int[])
+          AND deleted_at IS NULL
+          AND is_active = TRUE
+        ORDER BY sort_order ASC, id ASC
+      `;
+
+      const activeTypesByShop = new Map();
+      for (const ct of commissionTypeRows) {
+        const sid = Number(ct.shop_id);
+        let list = activeTypesByShop.get(sid);
+        if (!list) {
+          list = [];
+          activeTypesByShop.set(sid, list);
+        }
+        list.push({
+          id: Number(ct.id),
+          shop_id: sid,
+          code: String(ct.code),
+          name: String(ct.name),
+          unit_label: ct.unit_label ?? "unit",
+          default_rate: round2Comm(Number(ct.default_rate ?? 0)),
+          split_mode: ct.split_mode ?? "even_on_duty",
+          is_active: true,
+          sort_order: Number(ct.sort_order ?? 0),
+        });
+      }
+
       const onDutyCountByShopDate = new Map();
+      const eligibleOnDutyByShopDateCode = new Map();
+      const eligibleFractionByShopDateCode = new Map();
       const shopDateKeys = new Set();
       for (const row of allShopLogRows) {
         const sid = Number(row.shop_id);
         const workDate = String(row.work_date).slice(0, 10);
         const key = `${sid}:${workDate}`;
         shopDateKeys.add(key);
-        if (Number(row.day_fraction) > 0) {
+        const frac = Number(row.day_fraction);
+        if (frac > 0) {
           onDutyCountByShopDate.set(
             key,
             (onDutyCountByShopDate.get(key) ?? 0) + 1
           );
+          const shopTypes = activeTypesByShop.get(sid) ?? [];
+          if (shopTypes.length > 0) {
+            const disabledCodes = new Set(
+              parseJsonArray(row.worker_commission_rates)
+                .filter((r) => r && r.is_enabled === false)
+                .map((r) => String(r.code))
+            );
+            let countMap = eligibleOnDutyByShopDateCode.get(key);
+            let fracMap = eligibleFractionByShopDateCode.get(key);
+            if (!countMap) {
+              countMap = new Map();
+              eligibleOnDutyByShopDateCode.set(key, countMap);
+            }
+            if (!fracMap) {
+              fracMap = new Map();
+              eligibleFractionByShopDateCode.set(key, fracMap);
+            }
+            for (const ct of shopTypes) {
+              if (!disabledCodes.has(ct.code)) {
+                countMap.set(ct.code, (countMap.get(ct.code) ?? 0) + 1);
+                fracMap.set(
+                  ct.code,
+                  round2Comm((fracMap.get(ct.code) ?? 0) + frac)
+                );
+              }
+            }
+          }
         }
       }
 
       const serviceRows = await sql`
-        SELECT shop_id, service_name, fold_count
-        FROM services
-        WHERE shop_id = ANY(${targetShopIds}::int[])
-          AND deleted_at IS NULL
+        SELECT
+          s.shop_id,
+          s.service_name,
+          s.fold_count,
+          COALESCE(
+            (
+              SELECT json_agg(
+                json_build_object(
+                  'code', ct.code,
+                  'units_per_qty', sc.units_per_qty::float8
+                )
+              )
+              FROM service_commissions sc
+              JOIN commission_types ct
+                ON ct.id = sc.commission_type_id
+                AND ct.deleted_at IS NULL
+                AND ct.is_active = TRUE
+              WHERE sc.service_id = s.id
+                AND sc.shop_id = s.shop_id
+                AND sc.is_enabled = TRUE
+            ),
+            '[]'::json
+          ) AS commissions
+        FROM services s
+        WHERE s.shop_id = ANY(${targetShopIds}::int[])
+          AND s.deleted_at IS NULL
       `;
 
       const serviceFoldMapByShop = new Map();
+      const serviceCommissionMapByShop = new Map();
       let hasFoldServices = false;
+      let hasCommissionServices = false;
       for (const s of serviceRows) {
         const sid = Number(s.shop_id);
         const count = Number(s.fold_count) || 0;
@@ -959,6 +1235,25 @@ export function makeAttendanceHandlers({
           serviceFoldMapByShop.set(sid, shopMap);
         }
         shopMap.set(s.service_name, count);
+
+        const commList = parseJsonArray(s.commissions);
+        if (commList.length > 0 || count > 0) {
+          let shopCommMap = serviceCommissionMapByShop.get(sid);
+          if (!shopCommMap) {
+            shopCommMap = new Map();
+            serviceCommissionMapByShop.set(sid, shopCommMap);
+          }
+          const cMap = new Map();
+          if (count > 0) cMap.set("fold", count);
+          for (const c of commList) {
+            const u = Number(c?.units_per_qty);
+            if (c?.code && Number.isFinite(u) && u > 0) {
+              cMap.set(String(c.code), u);
+              hasCommissionServices = true;
+            }
+          }
+          if (cMap.size > 0) shopCommMap.set(s.service_name, cMap);
+        }
       }
 
       const openSaleRows = await sql`
@@ -997,6 +1292,7 @@ export function makeAttendanceHandlers({
       }
 
       const foldsByShopDate = new Map();
+      const commUnitsByShopDate = new Map();
       for (const [sid, shopSales] of salesByShop.entries()) {
         const shopFolds = computeSaleFolds(
           shopSales,
@@ -1006,6 +1302,19 @@ export function makeAttendanceHandlers({
           const key = `${sid}:${workDate}`;
           foldsByShopDate.set(key, totalFolds);
           shopDateKeys.add(key);
+        }
+        const shopTypes = activeTypesByShop.get(sid) ?? [];
+        if (shopTypes.length > 0) {
+          const shopComms = computeSaleCommissions(
+            shopSales,
+            serviceCommissionMapByShop.get(sid) ?? new Map(),
+            shopTypes
+          );
+          for (const [workDate, codeMap] of shopComms.entries()) {
+            const key = `${sid}:${workDate}`;
+            commUnitsByShopDate.set(key, codeMap);
+            shopDateKeys.add(key);
+          }
         }
       }
 
@@ -1062,6 +1371,33 @@ export function makeAttendanceHandlers({
       const logs = visibleRows.map((row) => {
         const base = formatAttendanceRow(row);
         const key = `${base.shop_id}:${base.work_date}`;
+        const shopTypes = activeTypesByShop.get(base.shop_id) ?? [];
+        if (shopTypes.length > 0) {
+          const resolvedRates = resolveEffectiveWorkerRates(
+            shopTypes,
+            parseJsonArray(row.worker_commission_rates)
+          );
+          const ratesByCode = new Map(resolvedRates.map((r) => [r.code, r]));
+          const multi = computeDailyCommissionSplits({
+            activeTypes: shopTypes,
+            shopDayUnitsByCode: commUnitsByShopDate.get(key),
+            eligibleOnDutyByCode: eligibleOnDutyByShopDateCode.get(key),
+            eligibleDayFractionSumByCode: eligibleFractionByShopDateCode.get(key),
+            dayFraction: base.day_fraction,
+            workerRatesByCode: ratesByCode,
+            overrides: base.commission_overrides,
+            legacyFoldOverride: base.fold_share_override,
+          });
+          return {
+            ...base,
+            shop_day_folds: multi.fold.shop_day_folds,
+            on_duty_count: multi.fold.on_duty_count,
+            auto_fold_share: multi.fold.auto_fold_share,
+            effective_fold_share: multi.fold.effective_fold_share,
+            commissions: multi.commissions,
+            total_commission: multi.total_commission,
+          };
+        }
         const split = computeDailyFoldSplit({
           shopDayFolds: foldsByShopDate.get(key) ?? 0,
           onDutyCount: onDutyCountByShopDate.get(key) ?? 0,
@@ -1080,6 +1416,8 @@ export function makeAttendanceHandlers({
         scope,
         shops: allowedShops,
         has_fold_services: hasFoldServices,
+        has_commission_services: hasCommissionServices || hasFoldServices,
+        commission_types: activeTypesByShop.get(Number(req.shopId)) ?? [],
         workers,
         daily_folds,
         daily_folds_by_shop,
@@ -1188,7 +1526,7 @@ export function makeAttendanceHandlers({
         INSERT INTO attendance_logs (
           shop_id, user_id, work_date, time_in, time_out,
           break_minutes, day_fraction, ot_hours, fold_share_override,
-          source, notes, edited_by, updated_at
+          commission_overrides, source, notes, edited_by, updated_at
         )
         VALUES (
           ${targetShopId},
@@ -1200,6 +1538,7 @@ export function makeAttendanceHandlers({
           ${finalDayFraction},
           ${finalOtHours},
           ${parsed.fold_share_override},
+          ${JSON.stringify(parsed.commission_overrides ?? {})}::jsonb,
           'manager',
           ${parsed.notes},
           ${req.user?.id ?? null},
@@ -1216,6 +1555,7 @@ export function makeAttendanceHandlers({
           day_fraction,
           ot_hours,
           fold_share_override,
+          commission_overrides,
           source,
           notes,
           edited_by,
@@ -1306,6 +1646,7 @@ export function makeAttendanceHandlers({
           a.day_fraction,
           a.ot_hours,
           a.fold_share_override,
+          a.commission_overrides,
           a.source,
           a.notes,
           a.edited_by,
@@ -1412,6 +1753,18 @@ export function makeAttendanceHandlers({
             ? null
             : Number(existing.fold_share_override);
 
+      const nextCommissionOverrides =
+        patch.commission_overrides !== undefined
+          ? { ...patch.commission_overrides }
+          : { ...parseJsonObject(existing.commission_overrides) };
+      if (patch.fold_share_override !== undefined) {
+        if (nextFoldShareOverride === null) {
+          delete nextCommissionOverrides.fold;
+        } else {
+          nextCommissionOverrides.fold = nextFoldShareOverride;
+        }
+      }
+
       const nextNotes =
         patch.notes !== undefined ? patch.notes : (existing.notes ?? null);
 
@@ -1425,6 +1778,7 @@ export function makeAttendanceHandlers({
           day_fraction = ${nextDayFraction},
           ot_hours = ${nextOtHours},
           fold_share_override = ${nextFoldShareOverride},
+          commission_overrides = ${JSON.stringify(nextCommissionOverrides)}::jsonb,
           notes = ${nextNotes},
           edited_by = ${req.user?.id ?? null},
           updated_at = NOW()
@@ -1442,6 +1796,7 @@ export function makeAttendanceHandlers({
           day_fraction,
           ot_hours,
           fold_share_override,
+          commission_overrides,
           source,
           notes,
           edited_by,

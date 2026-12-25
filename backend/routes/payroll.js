@@ -15,6 +15,12 @@ import {
   deletePayslip,
   getMyPayslips,
 } from "../controllers/payrollController.js";
+import {
+  listCommissionTypes,
+  createCommissionType,
+  updateCommissionType,
+  deleteCommissionType,
+} from "../controllers/commissionsController.js";
 import { requireRole } from "../middleware/auth.js";
 
 const router = Router();
@@ -23,6 +29,11 @@ const allShopRoles = requireRole("worker", "manager", "super_admin");
 
 router.get("/profiles", managerUp, listPayProfiles);
 router.put("/profiles/:userId", managerUp, upsertPayProfile);
+
+router.get("/commissions", managerUp, listCommissionTypes);
+router.post("/commissions", managerUp, createCommissionType);
+router.put("/commissions/:id", managerUp, updateCommissionType);
+router.delete("/commissions/:id", managerUp, deleteCommissionType);
 
 router.get("/adjustments", managerUp, listAdjustments);
 router.post("/adjustments", managerUp, createAdjustment);

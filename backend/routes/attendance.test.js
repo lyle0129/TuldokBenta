@@ -596,6 +596,8 @@ describe("attendanceController manager operations", () => {
           edited_by: 5,
         },
       ],
+      // 2b. Commission types (empty -> legacy fold fallback)
+      [],
       // 3. Services
       [
         { service_name: "Full Service", fold_count: 1 },
@@ -639,9 +641,9 @@ describe("attendanceController manager operations", () => {
       assert.equal(call.queryText.includes("user_shops"), false);
       assert.equal(call.queryText.includes("timezone"), false);
     }
-    assert.match(sql.calls[2].queryText, /deleted_at IS NULL/);
-    assert.match(sql.calls[3].queryText, /AT TIME ZONE 'UTC' AT TIME ZONE/);
+    assert.match(sql.calls[3].queryText, /deleted_at IS NULL/);
     assert.match(sql.calls[4].queryText, /AT TIME ZONE 'UTC' AT TIME ZONE/);
+    assert.match(sql.calls[5].queryText, /AT TIME ZONE 'UTC' AT TIME ZONE/);
   });
 
   test("createAttendance enforces cross-shop worker rules and explicit manager precedence", async () => {
@@ -961,6 +963,8 @@ describe("attendanceController cross-shop calendar & mutations", () => {
           edited_by: 5,
         },
       ],
+      // 3b. Commission types (empty -> legacy fold fallback)
+      [],
       // 4. Services with fold_count across both shops
       [
         { shop_id: 1, service_name: "Wash & Fold", fold_count: 10 },

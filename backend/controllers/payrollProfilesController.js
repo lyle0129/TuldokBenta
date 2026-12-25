@@ -6,6 +6,7 @@ import {
   parsePositiveIntId,
   validatePayProfile,
 } from "../utils/workforce.js";
+import { validateWorkerCommissionRates } from "../utils/commissions.js";
 
 /**
  * Factory for worker pay profile handlers; supports dependency injection in tests.
@@ -33,7 +34,30 @@ export function makePayrollProfileHandlers({
                 wpp.standard_shift_hours,
                 wpp.half_day_threshold_hours,
                 wpp.updated_by,
-                wpp.updated_at
+                wpp.updated_at,
+                COALESCE(
+                  (
+                    SELECT json_agg(
+                      json_build_object(
+                        'commission_type_id', wcr.commission_type_id,
+                        'code', ct.code,
+                        'name', ct.name,
+                        'unit_label', ct.unit_label,
+                        'default_rate', ct.default_rate::float8,
+                        'is_active', ct.is_active,
+                        'rate', CASE WHEN wcr.rate IS NULL THEN NULL ELSE wcr.rate::float8 END,
+                        'is_enabled', wcr.is_enabled
+                      )
+                      ORDER BY ct.sort_order ASC, ct.id ASC
+                    )
+                    FROM worker_commission_rates wcr
+                    JOIN commission_types ct
+                      ON ct.id = wcr.commission_type_id AND ct.deleted_at IS NULL
+                    WHERE wcr.shop_id = ${req.shopId}
+                      AND wcr.user_id = u.id
+                  ),
+                  '[]'::json
+                ) AS commission_rates
               FROM users u
               LEFT JOIN worker_pay_profiles wpp
                 ON wpp.user_id = u.id AND wpp.shop_id = ${req.shopId}
@@ -57,7 +81,30 @@ export function makePayrollProfileHandlers({
                 wpp.standard_shift_hours,
                 wpp.half_day_threshold_hours,
                 wpp.updated_by,
-                wpp.updated_at
+                wpp.updated_at,
+                COALESCE(
+                  (
+                    SELECT json_agg(
+                      json_build_object(
+                        'commission_type_id', wcr.commission_type_id,
+                        'code', ct.code,
+                        'name', ct.name,
+                        'unit_label', ct.unit_label,
+                        'default_rate', ct.default_rate::float8,
+                        'is_active', ct.is_active,
+                        'rate', CASE WHEN wcr.rate IS NULL THEN NULL ELSE wcr.rate::float8 END,
+                        'is_enabled', wcr.is_enabled
+                      )
+                      ORDER BY ct.sort_order ASC, ct.id ASC
+                    )
+                    FROM worker_commission_rates wcr
+                    JOIN commission_types ct
+                      ON ct.id = wcr.commission_type_id AND ct.deleted_at IS NULL
+                    WHERE wcr.shop_id = ${req.shopId}
+                      AND wcr.user_id = u.id
+                  ),
+                  '[]'::json
+                ) AS commission_rates
               FROM users u
               LEFT JOIN worker_pay_profiles wpp
                 ON wpp.user_id = u.id AND wpp.shop_id = ${req.shopId}
@@ -132,7 +179,74 @@ export function makePayrollProfileHandlers({
           }
         : null;
 
-      const v = checked.value;
+      let commissionRatesPayload = null;
+      let commissionTypeById = new Map();
+      if (req.body?.commission_rates !== undefined) {
+        const checkedRates = validateWorkerCommissionRates(
+          req.body.commission_rates
+        );
+        if (!checkedRates.ok) {
+          return res.status(400).json({ message: checkedRates.message });
+        }
+        commissionRatesPayload = checkedRates.value;
+        if (commissionRatesPayload.length > 0) {
+          const typeIds = commissionRatesPayload.map((r) => r.commission_type_id);
+          const typeRows = await sql`
+            SELECT id, code, default_rate
+            FROM commission_types
+            WHERE shop_id = ${req.shopId}
+              AND deleted_at IS NULL
+              AND id = ANY(${typeIds}::int[])
+          `;
+          commissionTypeById = new Map(
+            typeRows.map((row) => [Number(row.id), row])
+          );
+          for (const item of commissionRatesPayload) {
+            if (!commissionTypeById.has(item.commission_type_id)) {
+              return res.status(400).json({
+                message: "One or more commission types do not exist in this shop",
+              });
+            }
+          }
+        }
+      }
+
+      const v = { ...checked.value };
+      if (commissionRatesPayload && req.body?.fold_rate === undefined) {
+        const foldEntry = commissionRatesPayload.find(
+          (item) => commissionTypeById.get(item.commission_type_id)?.code === "fold"
+        );
+        if (foldEntry) {
+          const foldMeta = commissionTypeById.get(foldEntry.commission_type_id);
+          v.fold_rate =
+            foldEntry.rate !== null
+              ? foldEntry.rate
+              : Number(foldMeta?.default_rate ?? 0);
+        }
+      }
+
+      const rateUpsertQueries = (commissionRatesPayload ?? []).map(
+        (item) => sql`
+          INSERT INTO worker_commission_rates (
+            shop_id, user_id, commission_type_id, rate, is_enabled, updated_by, updated_at
+          )
+          VALUES (
+            ${req.shopId},
+            ${targetUserId},
+            ${item.commission_type_id},
+            ${item.rate},
+            ${item.is_enabled},
+            ${req.user?.id ?? null},
+            NOW()
+          )
+          ON CONFLICT (shop_id, user_id, commission_type_id) DO UPDATE SET
+            rate = EXCLUDED.rate,
+            is_enabled = EXCLUDED.is_enabled,
+            updated_by = EXCLUDED.updated_by,
+            updated_at = NOW()
+        `
+      );
+
       const [upsertedRows] = await sql.transaction([
         sql`
           INSERT INTO worker_pay_profiles (
@@ -160,6 +274,7 @@ export function makePayrollProfileHandlers({
             updated_at = NOW()
           RETURNING *
         `,
+        ...rateUpsertQueries,
         auditQuery(req, {
           action: ACTIONS.payroll.profileUpdated,
           shop_id: req.shopId,
@@ -168,12 +283,38 @@ export function makePayrollProfileHandlers({
           entity_label: target.full_name || target.username,
           changes: {
             before: beforeSnapshot,
-            after: v,
+            after: {
+              ...v,
+              ...(commissionRatesPayload
+                ? { commission_rates: commissionRatesPayload }
+                : {}),
+            },
           },
         }),
       ]);
 
       const saved = upsertedRows?.[0] ?? {};
+      let savedCommissionRates;
+      if (commissionRatesPayload !== null) {
+        savedCommissionRates = await sql`
+          SELECT
+            wcr.commission_type_id,
+            ct.code,
+            ct.name,
+            ct.unit_label,
+            ct.default_rate::float8 AS default_rate,
+            ct.is_active,
+            CASE WHEN wcr.rate IS NULL THEN NULL ELSE wcr.rate::float8 END AS rate,
+            wcr.is_enabled
+          FROM worker_commission_rates wcr
+          JOIN commission_types ct
+            ON ct.id = wcr.commission_type_id AND ct.deleted_at IS NULL
+          WHERE wcr.shop_id = ${req.shopId}
+            AND wcr.user_id = ${targetUserId}
+          ORDER BY ct.sort_order ASC, ct.id ASC
+        `;
+      }
+
       res.status(200).json(
         formatPayProfileRow({
           ...target,
@@ -181,6 +322,9 @@ export function makePayrollProfileHandlers({
           ...v,
           ...saved,
           profile_id: saved.id ?? existing?.id ?? 1,
+          ...(savedCommissionRates !== undefined
+            ? { commission_rates: savedCommissionRates }
+            : {}),
         })
       );
     } catch (error) {
