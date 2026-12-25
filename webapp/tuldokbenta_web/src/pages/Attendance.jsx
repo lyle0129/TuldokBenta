@@ -56,7 +56,7 @@ const emptyFormFor = ({ shopId, defaultUserId, workDate }) => ({
   work_date: workDate,
   time_in: "",
   time_out: "",
-  break_minutes: "0",
+  break_minutes: "60",
   day_fraction: "1",
   ot_hours: "0",
   fold_share_override: "",

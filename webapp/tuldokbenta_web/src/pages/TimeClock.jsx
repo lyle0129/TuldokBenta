@@ -14,6 +14,8 @@ import {
   useTimeClock,
 } from "../hooks/useAttendance";
 
+const DEFAULT_BREAK_MINUTES = "60";
+
 const formatElapsed = (startIso, nowMs) => {
   if (!startIso) return "0m";
   const startMs = new Date(startIso).getTime();
@@ -108,7 +110,7 @@ const TimeClock = () => {
     setActionError(null);
     setStatusMessage(null);
 
-    const rawBreak = breakByUser[shift.user_id] ?? "0";
+    const rawBreak = breakByUser[shift.user_id] ?? DEFAULT_BREAK_MINUTES;
     const parsedBreak = rawBreak === "" ? 0 : Number(rawBreak);
     if (!Number.isInteger(parsedBreak) || parsedBreak < 0 || parsedBreak > 1440) {
       setActionError("Break minutes must be a whole number between 0 and 1440.");
@@ -290,7 +292,7 @@ const TimeClock = () => {
                         max={1440}
                         step={1}
                         aria-label={`Break minutes for ${displayName}`}
-                        value={breakByUser[shift.user_id] ?? "0"}
+                        value={breakByUser[shift.user_id] ?? DEFAULT_BREAK_MINUTES}
                         onChange={(e) =>
                           setBreakByUser((prev) => ({
                             ...prev,

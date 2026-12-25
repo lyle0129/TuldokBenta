@@ -503,6 +503,7 @@ describe("Attendance (manager+ workspace)", () => {
     const createDialog = screen.getByRole("dialog", { name: "Log Attendance" });
     expect(within(createDialog).getByLabelText("Work Date")).toHaveValue(day14);
     expect(within(createDialog).getByLabelText("Worker")).toHaveValue("10");
+    expect(within(createDialog).getByLabelText("Break (minutes)")).toHaveValue(60);
     fireEvent.change(within(createDialog).getByLabelText("Shop"), {
       target: { value: "2" },
     });
@@ -515,6 +516,7 @@ describe("Attendance (manager+ workspace)", () => {
       shop_id: 2,
       user_id: 10,
       work_date: day14,
+      break_minutes: 60,
     });
 
     // Click West Branch chip -> click Delete button in Edit footer -> sends shop_id=2
@@ -688,7 +690,9 @@ describe("TimeClock (shop kiosk one-tap clock in & out)", () => {
     const anaClockOutBtn = await screen.findByRole("button", {
       name: "Clock out Ana Santos",
     });
-    fireEvent.change(screen.getByLabelText("Break minutes for Ana Santos"), {
+    const breakInput = screen.getByLabelText("Break minutes for Ana Santos");
+    expect(breakInput).toHaveValue(60);
+    fireEvent.change(breakInput, {
       target: { value: "30" },
     });
     fireEvent.click(anaClockOutBtn);
