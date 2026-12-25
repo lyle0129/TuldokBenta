@@ -1,9 +1,10 @@
 import React, { useEffect, useState } from "react";
-import { RotateCcw, Trash2 } from "lucide-react";
+import { ChevronDown, RotateCcw, Trash2 } from "lucide-react";
 import { useTrash } from "../hooks/useTrash";
 import { useAuth } from "../hooks/useAuth";
 import { PERMISSIONS, hasPermission } from "../utils/permissions";
 import Modal from "../components/shared/Modal";
+import TrashItemDetails from "../components/trash/TrashItemDetails";
 import { formatDateTime } from "../utils/format";
 import {
   alertClass,
@@ -12,7 +13,6 @@ import {
   rowActionAccents,
   rowActionClass,
   rowActionsClass,
-  rowCardClass,
   submitButtonClass,
 } from "../components/shared/fieldStyles";
 
@@ -96,6 +96,7 @@ const formatShortage = (entry) => {
 const Trash = () => {
   const [type, setType] = useState("all");
   const [offset, setOffset] = useState(0);
+  const [expandedKeys, setExpandedKeys] = useState(() => new Set());
   const [confirmingItem, setConfirmingItem] = useState(null);
   const [restoreError, setRestoreError] = useState(null);
   const [restoreShortages, setRestoreShortages] = useState([]);
@@ -116,6 +117,16 @@ const Trash = () => {
   const handleSelectType = (nextType) => {
     setType(nextType);
     setOffset(0);
+    setExpandedKeys(new Set());
+  };
+
+  const toggleExpanded = (key) => {
+    setExpandedKeys((prev) => {
+      const next = new Set(prev);
+      if (next.has(key)) next.delete(key);
+      else next.add(key);
+      return next;
+    });
   };
 
   const openRestoreDialog = (item) => {
@@ -253,59 +264,90 @@ const Trash = () => {
                   item.entity_type === "closed_sales" &&
                   Boolean(item.metadata?.restocked_on_delete);
 
+                const itemKey = `${item.entity_type}-${item.id}`;
+                const isExpanded = expandedKeys.has(itemKey);
+                const detailsId = `trash-details-${itemKey}`;
+
                 return (
                   <div
-                    key={`${item.entity_type}-${item.id}`}
-                    className={rowCardClass}
+                    key={itemKey}
+                    className="border border-gray-200 dark:border-gray-700 rounded-lg shadow-sm bg-white dark:bg-gray-800 hover:shadow-md transition overflow-hidden"
                   >
-                    <div className="flex-1 min-w-0">
-                      <div className="flex flex-wrap items-center gap-2 mb-1">
-                        <span
-                          className={`inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-semibold ${badge.cls}`}
-                        >
-                          {badge.label}
-                        </span>
-                        {restockedOnDelete && (
-                          <span className="inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-semibold bg-amber-100 text-amber-800 dark:bg-amber-900/60 dark:text-amber-200">
-                            Restocked
+                    <div className="p-4 sm:p-5 flex flex-col sm:flex-row sm:justify-between sm:items-start gap-4">
+                      <div className="flex-1 min-w-0">
+                        <div className="flex flex-wrap items-center gap-2 mb-1">
+                          <span
+                            className={`inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-semibold ${badge.cls}`}
+                          >
+                            {badge.label}
                           </span>
-                        )}
-                        {item.delete_reason && (
-                          <span className="inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-medium bg-red-100 text-red-800 dark:bg-red-900/50 dark:text-red-200">
-                            Reason: {item.delete_reason}
-                          </span>
-                        )}
-                      </div>
+                          {restockedOnDelete && (
+                            <span className="inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-semibold bg-amber-100 text-amber-800 dark:bg-amber-900/60 dark:text-amber-200">
+                              Restocked
+                            </span>
+                          )}
+                          {item.delete_reason && (
+                            <span className="inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-medium bg-red-100 text-red-800 dark:bg-red-900/50 dark:text-red-200">
+                              Reason: {item.delete_reason}
+                            </span>
+                          )}
+                        </div>
 
-                      <h3 className="font-semibold text-lg text-gray-900 dark:text-gray-100 truncate">
-                        {item.label}
-                      </h3>
+                        <h3 className="font-semibold text-lg text-gray-900 dark:text-gray-100 truncate">
+                          {item.label}
+                        </h3>
 
-                      {item.summary && (
-                        <p className="text-sm text-gray-700 dark:text-gray-300 mt-0.5">
-                          {item.summary}
+                        {item.summary && (
+                          <p className="text-sm text-gray-700 dark:text-gray-300 mt-0.5">
+                            {item.summary}
+                          </p>
+                        )}
+
+                        <p className="text-xs sm:text-sm text-gray-500 dark:text-gray-400 mt-1.5">
+                          Deleted by{" "}
+                          <span className="font-medium text-gray-700 dark:text-gray-300">
+                            {item.deleted_by_username || "Unknown"}
+                          </span>{" "}
+                          · {formatDateTime(item.deleted_at)}
                         </p>
-                      )}
 
-                      <p className="text-xs sm:text-sm text-gray-500 dark:text-gray-400 mt-1.5">
-                        Deleted by{" "}
-                        <span className="font-medium text-gray-700 dark:text-gray-300">
-                          {item.deleted_by_username || "Unknown"}
-                        </span>{" "}
-                        · {formatDateTime(item.deleted_at)}
-                      </p>
-                    </div>
-
-                    {canRestore && (
-                      <div className={rowActionsClass}>
                         <button
                           type="button"
-                          onClick={() => openRestoreDialog(item)}
-                          className={rowActionClass(rowActionAccents.green)}
+                          onClick={() => toggleExpanded(itemKey)}
+                          aria-expanded={isExpanded}
+                          aria-controls={detailsId}
+                          className="mt-2.5 inline-flex items-center gap-1.5 text-xs sm:text-sm font-medium text-blue-600 dark:text-blue-400 hover:text-blue-700 dark:hover:text-blue-300 transition-colors"
                         >
-                          <RotateCcw className="w-4 h-4" />
-                          Restore
+                          <ChevronDown
+                            className={`w-4 h-4 transition-transform ${
+                              isExpanded ? "rotate-180" : ""
+                            }`}
+                            aria-hidden="true"
+                          />
+                          {isExpanded ? "Hide contents" : "Show contents"}
                         </button>
+                      </div>
+
+                      {canRestore && (
+                        <div className={rowActionsClass}>
+                          <button
+                            type="button"
+                            onClick={() => openRestoreDialog(item)}
+                            className={rowActionClass(rowActionAccents.green)}
+                          >
+                            <RotateCcw className="w-4 h-4" />
+                            Restore
+                          </button>
+                        </div>
+                      )}
+                    </div>
+
+                    {isExpanded && (
+                      <div
+                        id={detailsId}
+                        className="px-4 sm:px-5 py-4 border-t border-gray-200 dark:border-gray-700 bg-gray-50/80 dark:bg-gray-900/50 text-sm text-gray-800 dark:text-gray-100"
+                      >
+                        <TrashItemDetails item={item} />
                       </div>
                     )}
                   </div>
@@ -323,7 +365,10 @@ const Trash = () => {
                   <button
                     type="button"
                     disabled={offset === 0}
-                    onClick={() => setOffset((prev) => Math.max(0, prev - PAGE_SIZE))}
+                    onClick={() => {
+                      setExpandedKeys(new Set());
+                      setOffset((prev) => Math.max(0, prev - PAGE_SIZE));
+                    }}
                     className="px-3.5 py-2 min-h-10 rounded-md border border-gray-300 dark:border-gray-600 text-sm font-medium text-gray-700 dark:text-gray-200 disabled:opacity-40 disabled:cursor-not-allowed hover:bg-gray-100 dark:hover:bg-gray-700"
                   >
                     Previous
@@ -331,7 +376,10 @@ const Trash = () => {
                   <button
                     type="button"
                     disabled={!hasMore}
-                    onClick={() => setOffset((prev) => prev + PAGE_SIZE)}
+                    onClick={() => {
+                      setExpandedKeys(new Set());
+                      setOffset((prev) => prev + PAGE_SIZE);
+                    }}
                     className="px-3.5 py-2 min-h-10 rounded-md border border-gray-300 dark:border-gray-600 text-sm font-medium text-gray-700 dark:text-gray-200 disabled:opacity-40 disabled:cursor-not-allowed hover:bg-gray-100 dark:hover:bg-gray-700"
                   >
                     Next

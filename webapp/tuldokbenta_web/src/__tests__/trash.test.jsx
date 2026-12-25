@@ -330,6 +330,112 @@ describe("Trash page", () => {
     expect(keys).toContainEqual(queryKeys.trash(1));
   });
 
+  it("expands and collapses full contents for deleted sales, expenses, and services", async () => {
+    const detailedItems = [
+      {
+        entity_type: "closed_sales",
+        id: 101,
+        label: "INV-0008566",
+        summary: "2 items · ₱170.00 · GCASH · Maria",
+        deleted_at: "2026-12-14T12:56:02Z",
+        deleted_by_username: "lyle",
+        delete_reason: "Entered twice",
+        metadata: {
+          customer_name: "Maria",
+          paid_using: "GCASH",
+          paid_at: "2026-12-14T12:30:00Z",
+          created_at: "2026-12-14T12:00:00Z",
+          restocked_on_delete: true,
+          total: 170,
+          items: [
+            { type: "service", service_name: "Full Service", qty: 1, price: "170.00" },
+            { type: "item", item_name: "Plastic", qty: 1, price: 0 },
+          ],
+        },
+      },
+      {
+        entity_type: "expenses",
+        id: 102,
+        label: "Electricity (2026-12-10)",
+        summary: "₱2,500.00",
+        deleted_at: "2026-12-14T11:00:00Z",
+        deleted_by_username: "lyle",
+        delete_reason: null,
+        metadata: {
+          expense_date: "2026-12-10",
+          category_name: "Electricity",
+          amount: 2500,
+          source: "csv_import",
+          is_adjustment: false,
+          notes: "Full Meralco bill note for December branch meter",
+        },
+      },
+      {
+        entity_type: "services",
+        id: 103,
+        label: "Full Wash",
+        summary: "₱180.00 · 2 freebies",
+        deleted_at: "2026-12-14T10:00:00Z",
+        deleted_by_username: "lyle",
+        delete_reason: null,
+        metadata: {
+          price: 180,
+          freebies: ["Plastic", { item_name: "Detergent", qty: 2 }],
+        },
+      },
+    ];
+
+    stubTrashFetch({ items: detailedItems });
+    renderWithQuery(<Trash />, { shop: null });
+    withTrashRestore(1);
+
+    await waitFor(() =>
+      expect(screen.getByText("INV-0008566")).toBeInTheDocument()
+    );
+
+    // Collapsed by default
+    const toggles = screen.getAllByRole("button", { name: /show contents/i });
+    expect(toggles).toHaveLength(3);
+    toggles.forEach((btn) => expect(btn).toHaveAttribute("aria-expanded", "false"));
+    expect(screen.queryByText("Full Service")).toBeNull();
+    expect(screen.queryByText("Full Meralco bill note for December branch meter")).toBeNull();
+
+    // Expand closed sale
+    fireEvent.click(toggles[0]);
+    expect(screen.getByRole("button", { name: /hide contents/i })).toHaveAttribute(
+      "aria-expanded",
+      "true"
+    );
+    const saleDetails = document.getElementById("trash-details-closed_sales-101");
+    expect(within(saleDetails).getByText("Maria")).toBeInTheDocument();
+    expect(within(saleDetails).getByText("GCASH")).toBeInTheDocument();
+    expect(within(saleDetails).getByText("Full Service")).toBeInTheDocument();
+    expect(within(saleDetails).getByText("Plastic")).toBeInTheDocument();
+    expect(within(saleDetails).getByText("Free")).toBeInTheDocument();
+    expect(within(saleDetails).getByText("Entered twice")).toBeInTheDocument();
+    expect(within(saleDetails).getByText("Total")).toBeInTheDocument();
+    expect(within(saleDetails).getByText("Record ID: #101")).toBeInTheDocument();
+
+    // Collapse closed sale
+    fireEvent.click(screen.getByRole("button", { name: /hide contents/i }));
+    expect(screen.queryByText("Full Service")).toBeNull();
+
+    // Expand expense & service
+    const refreshedToggles = screen.getAllByRole("button", { name: /show contents/i });
+    fireEvent.click(refreshedToggles[1]);
+    fireEvent.click(refreshedToggles[2]);
+
+    const expenseDetails = document.getElementById("trash-details-expenses-102");
+    expect(within(expenseDetails).getByText("csv_import")).toBeInTheDocument();
+    expect(
+      within(expenseDetails).getByText("Full Meralco bill note for December branch meter")
+    ).toBeInTheDocument();
+
+    const serviceDetails = document.getElementById("trash-details-services-103");
+    expect(within(serviceDetails).getByText("Plastic")).toBeInTheDocument();
+    expect(within(serviceDetails).getByText("Detergent ×2")).toBeInTheDocument();
+  });
+
   it("filters by Expenses and Expense Categories tabs and invalidates expense caches on restore", async () => {
     const items = [
       {
