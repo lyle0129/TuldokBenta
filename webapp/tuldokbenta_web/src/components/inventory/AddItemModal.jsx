@@ -10,7 +10,14 @@ import {
   submitButtonClass,
 } from "../shared/fieldStyles";
 
-const EMPTY = { item_name: "", item_classification: "", stock: "", price: "" };
+const EMPTY = {
+  item_name: "",
+  item_classification: "",
+  stock: "",
+  price: "",
+  commission_enabled: false,
+  commission_amount: "",
+};
 
 /**
  * Creating a brand new item.
@@ -46,6 +53,13 @@ const AddItemModal = ({
   );
   const price = Number(form.price);
   const stock = form.stock === "" ? 0 : Number(form.stock);
+  const commissionAmount = Number(form.commission_amount);
+  const commissionValid =
+    !form.commission_enabled ||
+    (form.commission_amount !== "" &&
+      Number.isFinite(commissionAmount) &&
+      commissionAmount > 0 &&
+      commissionAmount <= 99999999.99);
 
   const isValid =
     name !== "" &&
@@ -54,7 +68,8 @@ const AddItemModal = ({
     Number.isFinite(price) &&
     price >= 0 &&
     Number.isInteger(stock) &&
-    stock >= 0;
+    stock >= 0 &&
+    commissionValid;
 
   const submit = () => {
     if (!isValid || isSubmitting) return;
@@ -63,6 +78,12 @@ const AddItemModal = ({
       item_classification: form.item_classification.trim(),
       stock,
       price,
+      ...(form.commission_enabled
+        ? {
+            commission_enabled: true,
+            commission_amount: Math.round(commissionAmount * 100) / 100,
+          }
+        : { commission_enabled: false, commission_amount: 0 }),
     });
   };
 
@@ -176,6 +197,47 @@ const AddItemModal = ({
               className={inputClass}
             />
           </div>
+        </div>
+
+        <div className="pt-3 border-t border-gray-200 dark:border-gray-700 space-y-3">
+          <label className="flex items-center gap-2.5 cursor-pointer">
+            <input
+              type="checkbox"
+              checked={Boolean(form.commission_enabled)}
+              onChange={(e) =>
+                setForm({
+                  ...form,
+                  commission_enabled: e.target.checked,
+                })
+              }
+              className="h-4 w-4 rounded border-gray-300 text-blue-600 focus:ring-blue-500"
+            />
+            <span className="text-sm font-medium text-gray-800 dark:text-gray-100">
+              Earn commission when sold
+            </span>
+          </label>
+          {form.commission_enabled && (
+            <div>
+              <label className={labelClass} htmlFor="add-item-commission-amount">
+                Commission per item (₱)
+              </label>
+              <input
+                id="add-item-commission-amount"
+                type="number"
+                inputMode="decimal"
+                min="0.01"
+                step="0.01"
+                value={form.commission_amount}
+                onChange={set("commission_amount")}
+                placeholder="0.00"
+                className={inputClass}
+              />
+              <p className="mt-1 text-xs text-gray-500 dark:text-gray-400">
+                Paid sales add this amount per unit to the daily on-duty Item Sales
+                pool. Freebies priced at ₱0 never earn commission.
+              </p>
+            </div>
+          )}
         </div>
       </form>
     </Modal>

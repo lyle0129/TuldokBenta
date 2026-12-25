@@ -228,19 +228,38 @@ const CommissionsPanel = () => {
                     </div>
 
                     <div className="flex flex-wrap gap-x-6 gap-y-1 text-sm text-gray-700 dark:text-gray-300">
-                      <span>
-                        Default rate:{" "}
-                        <strong className="text-gray-900 dark:text-gray-100">
-                          {formatCurrency(comm.default_rate)}
-                        </strong>{" "}
-                        / {comm.unit_label}
-                      </span>
-                      <span>
-                        Linked services:{" "}
-                        <strong className="text-gray-900 dark:text-gray-100">
-                          {comm.service_count ?? 0}
-                        </strong>
-                      </span>
+                      {comm.calc_mode === "fixed_amount" ? (
+                        <>
+                          <span>
+                            Rate:{" "}
+                            <strong className="text-gray-900 dark:text-gray-100">
+                              Per-item ₱ (configured in Inventory)
+                            </strong>
+                          </span>
+                          <span>
+                            Linked items:{" "}
+                            <strong className="text-gray-900 dark:text-gray-100">
+                              {comm.item_count ?? 0}
+                            </strong>
+                          </span>
+                        </>
+                      ) : (
+                        <>
+                          <span>
+                            Default rate:{" "}
+                            <strong className="text-gray-900 dark:text-gray-100">
+                              {formatCurrency(comm.default_rate)}
+                            </strong>{" "}
+                            / {comm.unit_label}
+                          </span>
+                          <span>
+                            Linked services:{" "}
+                            <strong className="text-gray-900 dark:text-gray-100">
+                              {comm.service_count ?? 0}
+                            </strong>
+                          </span>
+                        </>
+                      )}
                     </div>
                   </div>
 
@@ -348,43 +367,45 @@ const CommissionsPanel = () => {
             />
           </div>
 
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-            <div>
-              <label className={labelClass} htmlFor="comm-unit-label">
-                Unit Label
-              </label>
-              <input
-                id="comm-unit-label"
-                type="text"
-                required
-                maxLength={40}
-                placeholder="e.g. fold, pc, trip, load"
-                value={form.unit_label}
-                onChange={(e) =>
-                  setForm({ ...form, unit_label: e.target.value })
-                }
-                className={inputClass}
-              />
-            </div>
+          {!(modalMode === "edit" && editing?.calc_mode === "fixed_amount") && (
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+              <div>
+                <label className={labelClass} htmlFor="comm-unit-label">
+                  Unit Label
+                </label>
+                <input
+                  id="comm-unit-label"
+                  type="text"
+                  required
+                  maxLength={40}
+                  placeholder="e.g. fold, pc, trip, load"
+                  value={form.unit_label}
+                  onChange={(e) =>
+                    setForm({ ...form, unit_label: e.target.value })
+                  }
+                  className={inputClass}
+                />
+              </div>
 
-            <div>
-              <label className={labelClass} htmlFor="comm-default-rate">
-                Default Rate (₱/unit)
-              </label>
-              <input
-                id="comm-default-rate"
-                type="number"
-                inputMode="decimal"
-                min="0"
-                step="0.01"
-                value={form.default_rate}
-                onChange={(e) =>
-                  setForm({ ...form, default_rate: e.target.value })
-                }
-                className={inputClass}
-              />
+              <div>
+                <label className={labelClass} htmlFor="comm-default-rate">
+                  Default Rate (₱/unit)
+                </label>
+                <input
+                  id="comm-default-rate"
+                  type="number"
+                  inputMode="decimal"
+                  min="0"
+                  step="0.01"
+                  value={form.default_rate}
+                  onChange={(e) =>
+                    setForm({ ...form, default_rate: e.target.value })
+                  }
+                  className={inputClass}
+                />
+              </div>
             </div>
-          </div>
+          )}
 
           <div>
             <label className={labelClass} htmlFor="comm-split-mode">

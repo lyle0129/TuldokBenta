@@ -39,6 +39,13 @@ const EditItemModal = ({
             item_classification: item.item_classification ?? "",
             price: String(item.price ?? ""),
             stock: String(item.stock ?? ""),
+            commission_enabled: Boolean(item.commission_enabled),
+            commission_amount:
+              item.commission_amount !== undefined &&
+              item.commission_amount !== null &&
+              Number(item.commission_amount) > 0
+                ? String(item.commission_amount)
+                : "",
           }
         : null
     );
@@ -51,6 +58,13 @@ const EditItemModal = ({
   const name = form.item_name.trim();
   const price = Number(form.price);
   const stock = Number(form.stock);
+  const commissionAmount = Number(form.commission_amount);
+  const commissionValid =
+    !form.commission_enabled ||
+    (form.commission_amount !== "" &&
+      Number.isFinite(commissionAmount) &&
+      commissionAmount > 0 &&
+      commissionAmount <= 99999999.99);
 
   const isValid =
     name !== "" &&
@@ -59,7 +73,8 @@ const EditItemModal = ({
     price >= 0 &&
     form.stock !== "" &&
     Number.isInteger(stock) &&
-    stock >= 0;
+    stock >= 0 &&
+    commissionValid;
 
   const renamed = name !== item.item_name;
   const stockChanged = stock !== Number(item.stock);
@@ -74,6 +89,15 @@ const EditItemModal = ({
     }
     if (price !== Number(item.price)) updates.price = price;
     if (stockChanged) updates.stock = stock;
+
+    const origEnabled = Boolean(item.commission_enabled);
+    const origAmount = Number(item.commission_amount ?? 0);
+    const nextEnabled = Boolean(form.commission_enabled);
+    const nextAmount = nextEnabled
+      ? Math.round(commissionAmount * 100) / 100
+      : 0;
+    if (nextEnabled !== origEnabled) updates.commission_enabled = nextEnabled;
+    if (nextAmount !== origAmount) updates.commission_amount = nextAmount;
 
     onSubmit(item.id, updates);
   };
@@ -167,6 +191,47 @@ const EditItemModal = ({
             onChange={set("price")}
             className={`${inputClass} focus:ring-yellow-500`}
           />
+        </div>
+
+        <div className="pt-3 border-t border-gray-200 dark:border-gray-700 space-y-3">
+          <label className="flex items-center gap-2.5 cursor-pointer">
+            <input
+              type="checkbox"
+              checked={Boolean(form.commission_enabled)}
+              onChange={(e) =>
+                setForm({
+                  ...form,
+                  commission_enabled: e.target.checked,
+                })
+              }
+              className="h-4 w-4 rounded border-gray-300 text-yellow-500 focus:ring-yellow-500"
+            />
+            <span className="text-sm font-medium text-gray-800 dark:text-gray-100">
+              Earn commission when sold
+            </span>
+          </label>
+          {form.commission_enabled && (
+            <div>
+              <label className={labelClass} htmlFor="edit-item-commission-amount">
+                Commission per item (₱)
+              </label>
+              <input
+                id="edit-item-commission-amount"
+                type="number"
+                inputMode="decimal"
+                min="0.01"
+                step="0.01"
+                value={form.commission_amount}
+                onChange={set("commission_amount")}
+                placeholder="0.00"
+                className={`${inputClass} focus:ring-yellow-500`}
+              />
+              <p className="mt-1 text-xs text-gray-500 dark:text-gray-400">
+                Paid sales add this amount per unit to the daily on-duty Item Sales
+                pool. Freebies priced at ₱0 never earn commission.
+              </p>
+            </div>
+          )}
         </div>
 
         <div className="pt-4 border-t border-gray-200 dark:border-gray-700">

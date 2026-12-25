@@ -60,6 +60,12 @@ export function useCart() {
           name: item.item_name,
           price: item.price,
           quantity: 1,
+          ...(item.commission_enabled && Number(item.commission_amount) > 0
+            ? {
+                commission_enabled: true,
+                commission_amount: Number(item.commission_amount),
+              }
+            : {}),
         },
       ];
     });

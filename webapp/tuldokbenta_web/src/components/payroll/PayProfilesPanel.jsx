@@ -150,12 +150,15 @@ const PayProfilesPanel = () => {
       const commissionRatesPayload = [];
       for (const ct of activeCommissions) {
         const entry = commRatesForm[ct.id] ?? { is_enabled: true, rate: "" };
-        const rawRate = entry.rate;
+        const isFixedAmount = ct.calc_mode === "fixed_amount";
         let parsedRate = null;
-        if (rawRate !== "" && rawRate !== null && rawRate !== undefined) {
-          const n = Number(rawRate);
-          if (!Number.isFinite(n) || n < 0) return;
-          parsedRate = Math.round(n * 100) / 100;
+        if (!isFixedAmount) {
+          const rawRate = entry.rate;
+          if (rawRate !== "" && rawRate !== null && rawRate !== undefined) {
+            const n = Number(rawRate);
+            if (!Number.isFinite(n) || n < 0) return;
+            parsedRate = Math.round(n * 100) / 100;
+          }
         }
         commissionRatesPayload.push({
           commission_type_id: ct.id,
@@ -268,7 +271,9 @@ const PayProfilesPanel = () => {
                                 >
                                   {ct.name}:{" "}
                                   {info.isEnabled
-                                    ? `${formatCurrency(info.effectiveRate)}/${ct.unit_label}`
+                                    ? ct.calc_mode === "fixed_amount"
+                                      ? "On"
+                                      : `${formatCurrency(info.effectiveRate)}/${ct.unit_label}`
                                     : "Off"}
                                 </span>
                               );
@@ -433,35 +438,43 @@ const PayProfilesPanel = () => {
                           <span className="text-sm font-medium text-gray-800 dark:text-gray-100">
                             {ct.name}
                           </span>
-                          <span className="text-xs text-gray-500 dark:text-gray-400">
-                            (/{ct.unit_label})
-                          </span>
+                          {ct.calc_mode !== "fixed_amount" && (
+                            <span className="text-xs text-gray-500 dark:text-gray-400">
+                              (/{ct.unit_label})
+                            </span>
+                          )}
                         </label>
-                        <div className="flex items-center gap-1.5">
+                        {ct.calc_mode === "fixed_amount" ? (
                           <span className="text-xs text-gray-500 dark:text-gray-400">
-                            ₱
+                            Per-item ₱ (Inventory)
                           </span>
-                          <input
-                            type="number"
-                            inputMode="decimal"
-                            min="0"
-                            step="0.01"
-                            aria-label={`${ct.name} rate`}
-                            placeholder={`Default: ${Number(ct.default_rate ?? 0).toFixed(2)}`}
-                            value={entry.rate}
-                            disabled={!entry.is_enabled}
-                            onChange={(e) =>
-                              setCommRatesForm((prev) => ({
-                                ...prev,
-                                [ct.id]: {
-                                  ...entry,
-                                  rate: e.target.value,
-                                },
-                              }))
-                            }
-                            className="w-36 min-h-9 px-2 py-1 rounded-md border border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-900 text-sm text-gray-900 dark:text-gray-100 disabled:opacity-50"
-                          />
-                        </div>
+                        ) : (
+                          <div className="flex items-center gap-1.5">
+                            <span className="text-xs text-gray-500 dark:text-gray-400">
+                              ₱
+                            </span>
+                            <input
+                              type="number"
+                              inputMode="decimal"
+                              min="0"
+                              step="0.01"
+                              aria-label={`${ct.name} rate`}
+                              placeholder={`Default: ${Number(ct.default_rate ?? 0).toFixed(2)}`}
+                              value={entry.rate}
+                              disabled={!entry.is_enabled}
+                              onChange={(e) =>
+                                setCommRatesForm((prev) => ({
+                                  ...prev,
+                                  [ct.id]: {
+                                    ...entry,
+                                    rate: e.target.value,
+                                  },
+                                }))
+                              }
+                              className="w-36 min-h-9 px-2 py-1 rounded-md border border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-900 text-sm text-gray-900 dark:text-gray-100 disabled:opacity-50"
+                            />
+                          </div>
+                        )}
                       </div>
                     );
                   })}

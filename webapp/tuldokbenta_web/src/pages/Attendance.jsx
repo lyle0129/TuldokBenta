@@ -906,7 +906,10 @@ const Attendance = () => {
                                     className="flex items-center gap-1.5"
                                   >
                                     <span className="font-medium text-gray-900 dark:text-gray-100">
-                                      {c.name}: {c.effective_units}
+                                      {c.name}:{" "}
+                                      {c.calc_mode === "fixed_amount"
+                                        ? `₱${Number(c.effective_units ?? 0).toFixed(2)}`
+                                        : c.effective_units}
                                     </span>
                                     {c.override !== null &&
                                       c.override !== undefined && (
@@ -1405,9 +1408,13 @@ const Attendance = () => {
                     const val = form.commission_overrides?.[ct.code] ?? "";
                     const placeholder =
                       ct.split_mode === "manual"
-                        ? "Manual units (0)"
+                        ? ct.calc_mode === "fixed_amount"
+                          ? "Manual ₱ (0)"
+                          : "Manual units (0)"
                         : existingEntry
-                          ? `Auto: ${existingEntry.auto_share}`
+                          ? ct.calc_mode === "fixed_amount"
+                            ? `Auto: ₱${Number(existingEntry.auto_share ?? 0).toFixed(2)}`
+                            : `Auto: ${existingEntry.auto_share}`
                           : "Auto split";
                     return (
                       <div key={ct.code}>

@@ -98,7 +98,9 @@ const PayslipDocument = ({ payslip, adjustments = [] }) => {
               <span className="font-semibold text-gray-900 dark:text-gray-100 print:text-black">
                 {cr.is_enabled === false
                   ? "Disabled"
-                  : `${formatCurrency(cr.rate)} / ${cr.unit_label}`}
+                  : cr.calc_mode === "fixed_amount"
+                    ? "Per-item ₱ (Inventory)"
+                    : `${formatCurrency(cr.rate)} / ${cr.unit_label}`}
               </span>
             </div>
           ))
@@ -128,8 +130,10 @@ const PayslipDocument = ({ payslip, adjustments = [] }) => {
                   className="flex flex-wrap items-center justify-between gap-2 text-xs sm:text-sm"
                 >
                   <span className="text-gray-800 dark:text-gray-200 print:text-black">
-                    <strong>{c.name}</strong> ({c.total_units} {c.unit_label} ×{" "}
-                    {formatCurrency(c.rate)})
+                    <strong>{c.name}</strong>{" "}
+                    {c.calc_mode === "fixed_amount"
+                      ? "(per-item share)"
+                      : `(${c.total_units} ${c.unit_label} × ${formatCurrency(c.rate)})`}
                     {c.split_mode === "manual" && (
                       <span className="ml-1.5 text-[10px] px-1.5 py-0.5 rounded bg-amber-100 text-amber-800 dark:bg-amber-900/60 dark:text-amber-200 print:border print:border-gray-300">
                         manual
@@ -259,7 +263,19 @@ const PayslipDocument = ({ payslip, adjustments = [] }) => {
                                 {c.name}:
                               </span>{" "}
                               {c.split_mode === "manual" ? (
-                                <span>{c.effective_units} (manual)</span>
+                                <span>
+                                  {c.calc_mode === "fixed_amount"
+                                    ? `${formatCurrency(c.effective_units)} (manual)`
+                                    : `${c.effective_units} (manual)`}
+                                </span>
+                              ) : c.calc_mode === "fixed_amount" ? (
+                                <span>
+                                  {formatCurrency(c.shop_day_units)} /{" "}
+                                  {c.eligible_count} →{" "}
+                                  <span className="font-semibold text-gray-900 dark:text-white print:text-black">
+                                    {formatCurrency(c.effective_units)}
+                                  </span>
+                                </span>
                               ) : (
                                 <span>
                                   {c.shop_day_units} / {c.eligible_count} →{" "}

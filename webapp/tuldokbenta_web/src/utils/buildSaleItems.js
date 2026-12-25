@@ -67,7 +67,17 @@ export const freebieLinesFor = (freebies = []) =>
 export const buildSaleItems = (cart) =>
   cart.flatMap((i) => {
     if (i.type === "inventory") {
-      return [{ type: "item", item_name: i.name, qty: i.quantity, price: i.price }];
+      return [
+        {
+          type: "item",
+          item_name: i.name,
+          qty: i.quantity,
+          price: i.price,
+          ...(i.commission_enabled && Number(i.commission_amount) > 0
+            ? { commission_amount: Number(i.commission_amount) }
+            : {}),
+        },
+      ];
     }
 
     if (i.type === "service") {

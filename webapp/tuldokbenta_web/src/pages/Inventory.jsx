@@ -76,6 +76,9 @@ const Inventory = () => {
     const stock = Number(i.stock) || 0;
     return stock <= LOW_STOCK_THRESHOLD;
   }).length;
+  const commCount = inventory.filter(
+    (i) => i.commission_enabled && Number(i.commission_amount) > 0
+  ).length;
 
   const { showSuccess, showError } = useFeedback();
 
@@ -208,6 +211,14 @@ const Inventory = () => {
                 {" · "}
                 <span className="font-semibold text-orange-600 dark:text-orange-400">
                   {lowCount} low on stock
+                </span>
+              </>
+            )}
+            {commCount > 0 && (
+              <>
+                {" · "}
+                <span className="font-semibold text-indigo-700 dark:text-indigo-400">
+                  {commCount} with commission
                 </span>
               </>
             )}

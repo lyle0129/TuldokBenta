@@ -84,9 +84,17 @@ const InventoryList = ({
                 <h3 className="font-semibold text-lg text-gray-900 dark:text-gray-100 mt-0.5 break-words">
                   {item.item_name}
                 </h3>
-                <p className="text-base font-medium mt-1 text-gray-800 dark:text-gray-100">
-                  {formatCurrency(item.price)}
-                </p>
+                <div className="flex flex-wrap items-center gap-2 mt-1">
+                  <p className="text-base font-medium text-gray-800 dark:text-gray-100">
+                    {formatCurrency(item.price)}
+                  </p>
+                  {item.commission_enabled &&
+                    Number(item.commission_amount) > 0 && (
+                      <span className="inline-flex items-center px-2 py-0.5 rounded-full text-xs font-medium bg-indigo-100 text-indigo-800 dark:bg-indigo-900 dark:text-indigo-200 border border-indigo-200 dark:border-indigo-700">
+                        Comm: {formatCurrency(item.commission_amount)} / sold
+                      </span>
+                    )}
+                </div>
                 <p
                   className={`text-sm mt-1 ${
                     outOfStock
