@@ -463,16 +463,17 @@ export const upsertPayProfile = (userId, profile) =>
   });
 
 const scheduleQueryPath = (basePath, monthOrOptions, maybeOptions) => {
-  const month =
-    typeof monthOrOptions === "string"
-      ? monthOrOptions
-      : monthOrOptions?.month;
-  const signal =
-    typeof monthOrOptions === "string"
-      ? maybeOptions?.signal
-      : monthOrOptions?.signal;
+  const isStr = typeof monthOrOptions === "string";
+  const month = isStr ? monthOrOptions : monthOrOptions?.month;
+  const scope = isStr ? maybeOptions?.scope : monthOrOptions?.scope;
+  const shopId = isStr ? maybeOptions?.shop_id : monthOrOptions?.shop_id;
+  const signal = isStr ? maybeOptions?.signal : monthOrOptions?.signal;
   const qs = new URLSearchParams();
   if (month) qs.set("month", month);
+  if (scope === "all") qs.set("scope", "all");
+  if (shopId !== undefined && shopId !== null && shopId !== "") {
+    qs.set("shop_id", String(shopId));
+  }
   const query = qs.toString();
   return {
     path: query ? `${basePath}?${query}` : basePath,

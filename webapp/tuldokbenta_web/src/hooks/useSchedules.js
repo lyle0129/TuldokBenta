@@ -92,18 +92,33 @@ export const formatTimeRange = (startTime, endTime) => {
 };
 
 /**
- * Manager / super_admin monthly duty schedule hook for the active shop.
+ * Manager / super_admin monthly duty schedule hook.
+ * Supports `scope: "shop"` (default) and `scope: "all"` (all accessible shops).
  *
  * @param {string} month YYYY-MM
+ * @param {{ scope?: "shop" | "all", shop_id?: string | number }} [options]
  */
-export const useSchedules = (month) => {
+export const useSchedules = (month, { scope = "shop", shop_id = "" } = {}) => {
   const queryClient = useQueryClient();
   const shopId = useActiveShopId();
-  const key = queryKeys.schedules(shopId, month);
+  const normalizedScope = scope === "all" ? "all" : "shop";
+  const normalizedShopId =
+    shop_id !== undefined && shop_id !== null ? String(shop_id) : "";
+  const cacheBucket =
+    normalizedScope === "shop" && !normalizedShopId
+      ? month
+      : `${month}:${normalizedScope}:${normalizedShopId}`;
+  const key = queryKeys.schedules(shopId, cacheBucket);
 
   const { data, isLoading, isFetching, error } = useQuery({
     queryKey: key,
-    queryFn: ({ signal }) => getSchedules({ month, signal }),
+    queryFn: ({ signal }) =>
+      getSchedules({
+        month,
+        scope: normalizedScope,
+        shop_id: normalizedShopId,
+        signal,
+      }),
     staleTime: staleTimes.schedules,
     enabled: Boolean(shopId && month),
   });
@@ -134,6 +149,7 @@ export const useSchedules = (month) => {
 
   return {
     data: data ?? null,
+    shops: data?.shops ?? [],
     workers: data?.workers ?? [],
     schedules: data?.schedules ?? [],
     isLoading,

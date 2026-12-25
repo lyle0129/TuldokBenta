@@ -3,6 +3,7 @@ import { useMemo, useState } from "react";
 import { CalendarDays, ChevronLeft, ChevronRight, Save, Table, Trash2, Wand2 } from "lucide-react";
 import ScheduleCalendar from "../components/schedules/ScheduleCalendar";
 import Modal from "../components/shared/Modal";
+import { useActiveShop } from "../hooks/useActiveShop";
 import { useFeedback } from "../context/FeedbackContext";
 import {
   alertClass,
@@ -55,16 +56,24 @@ const shortLabel = (label) => {
   return label.length > 6 ? `${label.slice(0, 5)}…` : label;
 };
 
-const cellKey = (userId, dutyDate) => `${userId}:${dutyDate}`;
+const cellKey = (shopId, userId, dutyDate) =>
+  `${Number(shopId)}:${Number(userId)}:${dutyDate}`;
 
 const normalizeTimeInput = (raw) => (raw ? String(raw).slice(0, 5) : "");
 
 const Schedules = () => {
+  const {
+    shopId: activeShopId,
+    shop: activeShop,
+    shops: sessionShops,
+  } = useActiveShop();
+
   const [month, setMonth] = useState(() => currentMonthString());
   const today = useMemo(() => todayIsoString(), []);
   const days = useMemo(() => buildMonthDays(month), [month]);
 
   const {
+    shops: apiShops,
     workers,
     schedules,
     isLoading,
@@ -74,15 +83,33 @@ const Schedules = () => {
     isSaving,
     resetError,
     saveSchedules,
-  } = useSchedules(month);
+  } = useSchedules(month, { scope: "all" });
+
+  const availableShops = useMemo(() => {
+    if (apiShops.length > 0) return apiShops;
+    if (sessionShops.length > 0) {
+      return sessionShops.map((s) => ({ id: Number(s.id), name: s.name }));
+    }
+    if (activeShopId) {
+      return [
+        { id: Number(activeShopId), name: activeShop?.name || "Current Shop" },
+      ];
+    }
+    return [];
+  }, [apiShops, sessionShops, activeShopId, activeShop]);
+
+  const hasMultiShop = availableShops.length > 1;
 
   // View mode controls
   const [viewMode, setViewMode] = useState("calendar"); // "calendar" | "grid"
+  const [calendarShopId, setCalendarShopId] = useState("");
   const [calendarWorkerId, setCalendarWorkerId] = useState("");
+  const [gridShopId, setGridShopId] = useState("");
 
-  // Staged edits keyed by month -> cellKey -> entry payload
+  // Staged edits keyed by month -> `${shopId}:${userId}:${dutyDate}` -> entry payload
   const [draftsByMonth, setDraftsByMonth] = useState({});
   const [selectedQuickWorkerId, setSelectedQuickWorkerId] = useState("");
+  const [selectedQuickShopId, setSelectedQuickShopId] = useState("");
   const [editingCell, setEditingCell] = useState(null);
   const [editorForm, setEditorForm] = useState(null);
   const [editorError, setEditorError] = useState(null);
@@ -90,13 +117,61 @@ const Schedules = () => {
 
   const monthDrafts = draftsByMonth[month] ?? {};
 
+  const fallbackShopId = useMemo(() => {
+    if (
+      activeShopId &&
+      availableShops.some((s) => Number(s.id) === Number(activeShopId))
+    ) {
+      return Number(activeShopId);
+    }
+    return availableShops[0] ? Number(availableShops[0].id) : Number(activeShopId || 0);
+  }, [activeShopId, availableShops]);
+
+  const resolvedGridShopId = useMemo(() => {
+    if (
+      gridShopId &&
+      availableShops.some((s) => String(s.id) === String(gridShopId))
+    ) {
+      return Number(gridShopId);
+    }
+    return fallbackShopId;
+  }, [gridShopId, availableShops, fallbackShopId]);
+
+  const resolvedQuickShopId = useMemo(() => {
+    if (
+      selectedQuickShopId &&
+      availableShops.some((s) => String(s.id) === String(selectedQuickShopId))
+    ) {
+      return Number(selectedQuickShopId);
+    }
+    if (
+      viewMode === "calendar" &&
+      calendarShopId &&
+      availableShops.some((s) => String(s.id) === String(calendarShopId))
+    ) {
+      return Number(calendarShopId);
+    }
+    if (viewMode === "grid") {
+      return resolvedGridShopId;
+    }
+    return fallbackShopId;
+  }, [
+    selectedQuickShopId,
+    availableShops,
+    viewMode,
+    calendarShopId,
+    resolvedGridShopId,
+    fallbackShopId,
+  ]);
+
   const savedByCell = useMemo(() => {
     const map = new Map();
     for (const row of schedules) {
-      map.set(cellKey(row.user_id, row.duty_date), row);
+      const sid = row.shop_id ?? fallbackShopId;
+      map.set(cellKey(sid, row.user_id, row.duty_date), row);
     }
     return map;
-  }, [schedules]);
+  }, [schedules, fallbackShopId]);
 
   const dirtyEntries = useMemo(() => Object.values(monthDrafts), [monthDrafts]);
 
@@ -110,8 +185,8 @@ const Schedules = () => {
     return workers[0] ? String(workers[0].user_id) : "";
   }, [selectedQuickWorkerId, workers]);
 
-  const getEffectiveCell = (userId, dutyDate) => {
-    const key = cellKey(userId, dutyDate);
+  const getEffectiveCell = (shopId, userId, dutyDate) => {
+    const key = cellKey(shopId, userId, dutyDate);
     if (Object.prototype.hasOwnProperty.call(monthDrafts, key)) {
       const draft = monthDrafts[key];
       return {
@@ -141,10 +216,23 @@ const Schedules = () => {
     });
   };
 
-  const openCellEditor = (worker, day, { allowWorkerPick = false } = {}) => {
-    const { row } = getEffectiveCell(worker.user_id, day.date);
+  const openCellEditor = (
+    worker,
+    day,
+    targetShopId = resolvedGridShopId,
+    { allowWorkerPick = false } = {}
+  ) => {
+    const sid = Number(targetShopId ?? fallbackShopId);
+    const { row } = getEffectiveCell(sid, worker.user_id, day.date);
     setEditorError(null);
-    setEditingCell({ worker, day, allowWorkerPick });
+    setEditingCell({
+      worker,
+      day,
+      shopId: sid,
+      originalShopId: sid,
+      hasOriginalRow: Boolean(row),
+      allowWorkerPick,
+    });
     setEditorForm({
       shift_label: row?.shift_label ?? "Full Day",
       start_time: normalizeTimeInput(row?.start_time),
@@ -155,22 +243,25 @@ const Schedules = () => {
 
   const handleAddForDate = (day) => {
     if (workers.length === 0) return;
+    const defaultShop = calendarShopId ? Number(calendarShopId) : fallbackShopId;
     if (calendarWorkerId) {
       const target = workers.find(
         (w) => String(w.user_id) === String(calendarWorkerId)
       );
       if (target) {
-        openCellEditor(target, day, { allowWorkerPick: false });
+        openCellEditor(target, day, defaultShop, { allowWorkerPick: false });
         return;
       }
     }
     const firstUnassigned = workers.find(
-      (w) => !getEffectiveCell(w.user_id, day.date).row
+      (w) => !getEffectiveCell(defaultShop, w.user_id, day.date).row
     );
-    const fallback =
+    const fallbackWorker =
       workers.find((w) => String(w.user_id) === String(resolvedQuickWorkerId)) ??
       workers[0];
-    openCellEditor(firstUnassigned ?? fallback, day, { allowWorkerPick: true });
+    openCellEditor(firstUnassigned ?? fallbackWorker, day, defaultShop, {
+      allowWorkerPick: true,
+    });
   };
 
   const handleEditorWorkerChange = (nextUserId) => {
@@ -179,15 +270,38 @@ const Schedules = () => {
       (w) => String(w.user_id) === String(nextUserId)
     );
     if (!nextWorker) return;
-    const { row } = getEffectiveCell(nextWorker.user_id, editingCell.day.date);
+    const { row } = getEffectiveCell(
+      editingCell.shopId,
+      nextWorker.user_id,
+      editingCell.day.date
+    );
     setEditorError(null);
-    setEditingCell((prev) => (prev ? { ...prev, worker: nextWorker } : prev));
+    setEditingCell((prev) =>
+      prev
+        ? {
+            ...prev,
+            worker: nextWorker,
+            originalShopId: prev.shopId,
+            hasOriginalRow: Boolean(row),
+          }
+        : prev
+    );
     setEditorForm({
       shift_label: row?.shift_label ?? "Full Day",
       start_time: normalizeTimeInput(row?.start_time),
       end_time: normalizeTimeInput(row?.end_time),
       notes: row?.notes ?? "",
     });
+  };
+
+  const handleEditorShopChange = (nextShopIdRaw) => {
+    if (!editingCell) return;
+    const nextShopId = Number(nextShopIdRaw);
+    if (!nextShopId) return;
+    setEditorError(null);
+    setEditingCell((prev) =>
+      prev ? { ...prev, shopId: nextShopId } : prev
+    );
   };
 
   const closeCellEditor = () => {
@@ -209,10 +323,32 @@ const Schedules = () => {
       return;
     }
 
-    const key = cellKey(editingCell.worker.user_id, editingCell.day.date);
-    setMonthDraft((current) => ({
-      ...current,
-      [key]: {
+    const nextShopId = Number(editingCell.shopId);
+    const origShopId = Number(editingCell.originalShopId);
+    const movedShop = editingCell.hasOriginalRow && origShopId !== nextShopId;
+    const destKey = cellKey(nextShopId, editingCell.worker.user_id, editingCell.day.date);
+
+    setMonthDraft((current) => {
+      const next = { ...current };
+      if (movedShop) {
+        const origKey = cellKey(
+          origShopId,
+          editingCell.worker.user_id,
+          editingCell.day.date
+        );
+        if (savedByCell.has(origKey)) {
+          next[origKey] = {
+            shop_id: origShopId,
+            user_id: editingCell.worker.user_id,
+            duty_date: editingCell.day.date,
+            action: "delete",
+          };
+        } else {
+          delete next[origKey];
+        }
+      }
+      next[destKey] = {
+        shop_id: nextShopId,
         user_id: editingCell.worker.user_id,
         duty_date: editingCell.day.date,
         action: "upsert",
@@ -220,20 +356,29 @@ const Schedules = () => {
         start_time: editorForm.start_time || null,
         end_time: editorForm.end_time || null,
         notes: trimmedNotes || null,
-      },
-    }));
+      };
+      return next;
+    });
     closeCellEditor();
   };
 
   const handleClearCell = () => {
     if (!editingCell) return;
-    const key = cellKey(editingCell.worker.user_id, editingCell.day.date);
+    const targetShop = editingCell.hasOriginalRow
+      ? editingCell.originalShopId
+      : editingCell.shopId;
+    const key = cellKey(
+      targetShop,
+      editingCell.worker.user_id,
+      editingCell.day.date
+    );
     const hasSaved = savedByCell.has(key);
 
     setMonthDraft((current) => {
       const next = { ...current };
       if (hasSaved) {
         next[key] = {
+          shop_id: Number(targetShop),
           user_id: editingCell.worker.user_id,
           duty_date: editingCell.day.date,
           action: "delete",
@@ -248,14 +393,16 @@ const Schedules = () => {
 
   const handleFillWeekdaysFullDay = () => {
     const workerId = Number(resolvedQuickWorkerId);
-    if (!workerId) return;
+    const shopId = Number(resolvedQuickShopId);
+    if (!workerId || !shopId) return;
 
     setMonthDraft((current) => {
       const next = { ...current };
       for (const day of days) {
         if (day.isWeekend) continue;
-        const key = cellKey(workerId, day.date);
+        const key = cellKey(shopId, workerId, day.date);
         next[key] = {
+          shop_id: shopId,
           user_id: workerId,
           duty_date: day.date,
           action: "upsert",
@@ -271,14 +418,16 @@ const Schedules = () => {
 
   const handleClearWorkerMonth = () => {
     const workerId = Number(resolvedQuickWorkerId);
-    if (!workerId) return;
+    const shopId = Number(resolvedQuickShopId);
+    if (!workerId || !shopId) return;
 
     setMonthDraft((current) => {
       const next = { ...current };
       for (const day of days) {
-        const key = cellKey(workerId, day.date);
+        const key = cellKey(shopId, workerId, day.date);
         if (savedByCell.has(key)) {
           next[key] = {
+            shop_id: shopId,
             user_id: workerId,
             duty_date: day.date,
             action: "delete",
@@ -297,9 +446,21 @@ const Schedules = () => {
 
   const handleSave = async () => {
     if (dirtyEntries.length === 0 || isSaving) return;
+    const payloadEntries = dirtyEntries.map((entry) => {
+      if (
+        entry.shop_id === undefined ||
+        entry.shop_id === null ||
+        Number(entry.shop_id) === Number(activeShopId)
+      ) {
+        const { shop_id: _omitted, ...rest } = entry;
+        return rest;
+      }
+      return { ...entry, shop_id: Number(entry.shop_id) };
+    });
+
     const res = await saveSchedules({
       month,
-      entries: dirtyEntries,
+      entries: payloadEntries,
     });
     if (res.ok) {
       setDraftsByMonth((prev) => {
@@ -324,6 +485,9 @@ const Schedules = () => {
     setMonth(nextMonth);
   };
 
+  const activeGridShopName =
+    availableShops.find((s) => Number(s.id) === resolvedGridShopId)?.name || "";
+
   return (
     <div className="max-w-7xl mx-auto px-2 sm:px-4 py-4 sm:py-6 space-y-5">
       <div className="flex flex-col lg:flex-row lg:items-center lg:justify-between gap-4">
@@ -333,7 +497,7 @@ const Schedules = () => {
             Duty Schedule
           </h1>
           <p className="text-sm text-gray-600 dark:text-gray-300 mt-1">
-            Plan monthly worker shifts. Click any day cell to assign, edit, or clear a shift, then save changes.
+            Plan monthly worker shifts across shops. Click any shift or day to assign, edit, move shops, or clear, then save changes.
           </p>
         </div>
 
@@ -431,10 +595,26 @@ const Schedules = () => {
             )}
           </select>
 
+          {hasMultiShop && (
+            <select
+              id="quick-fill-shop"
+              aria-label="Quick-fill shop"
+              value={String(resolvedQuickShopId)}
+              onChange={(e) => setSelectedQuickShopId(e.target.value)}
+              className="min-h-11 px-3 py-2 rounded-md border border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-800 text-sm text-gray-800 dark:text-gray-100"
+            >
+              {availableShops.map((s) => (
+                <option key={s.id} value={String(s.id)}>
+                  {s.name}
+                </option>
+              ))}
+            </select>
+          )}
+
           <button
             type="button"
             onClick={handleFillWeekdaysFullDay}
-            disabled={!resolvedQuickWorkerId || days.length === 0}
+            disabled={!resolvedQuickWorkerId || !resolvedQuickShopId || days.length === 0}
             className="min-h-11 px-3 py-2 rounded-md border border-blue-200 dark:border-blue-700 bg-blue-50 dark:bg-blue-900/40 text-blue-700 dark:text-blue-200 hover:bg-blue-100 dark:hover:bg-blue-900/60 text-sm font-medium flex items-center gap-1.5 disabled:opacity-50"
           >
             <Wand2 size={16} aria-hidden="true" />
@@ -444,7 +624,7 @@ const Schedules = () => {
           <button
             type="button"
             onClick={handleClearWorkerMonth}
-            disabled={!resolvedQuickWorkerId || days.length === 0}
+            disabled={!resolvedQuickWorkerId || !resolvedQuickShopId || days.length === 0}
             className="min-h-11 px-3 py-2 rounded-md border border-gray-200 dark:border-gray-600 bg-gray-100 dark:bg-gray-700 text-gray-700 dark:text-gray-200 hover:bg-gray-200 dark:hover:bg-gray-600 text-sm font-medium flex items-center gap-1.5 disabled:opacity-50"
           >
             <Trash2 size={16} aria-hidden="true" />
@@ -493,8 +673,11 @@ const Schedules = () => {
           month={month}
           today={today}
           days={days}
+          shops={availableShops}
           workers={workers}
           getEffectiveCell={getEffectiveCell}
+          selectedShopId={calendarShopId}
+          onSelectShop={setCalendarShopId}
           selectedWorkerId={calendarWorkerId}
           onSelectWorker={setCalendarWorkerId}
           shiftBadgeClass={shiftBadgeClass}
@@ -506,135 +689,164 @@ const Schedules = () => {
         />
       ) : (
         <div className="bg-white dark:bg-gray-800 border border-gray-200 dark:border-gray-700 rounded-xl shadow-sm overflow-hidden">
-        <div className="px-4 py-3 border-b border-gray-200 dark:border-gray-700 flex items-center justify-between">
-          <h2 className="font-semibold text-gray-800 dark:text-gray-100">
-            {formatMonthHeading(month)}
-          </h2>
-          {isFetching && !isLoading && (
-            <span className="text-xs text-gray-500 dark:text-gray-400">
-              Refreshing…
-            </span>
-          )}
-        </div>
-
-        {isLoading ? (
-          <p className="py-12 text-center text-gray-500 dark:text-gray-400 animate-pulse">
-            Loading monthly duty schedule…
-          </p>
-        ) : workers.length === 0 ? (
-          <p className="py-12 text-center text-gray-500 dark:text-gray-400 italic">
-            No active workers in your scope for this shop.
-          </p>
-        ) : (
-          <div className="overflow-x-auto">
-            <table className="min-w-full border-collapse text-xs">
-              <thead>
-                <tr className="bg-gray-50 dark:bg-gray-900/70 border-b border-gray-200 dark:border-gray-700">
-                  <th
-                    scope="col"
-                    className="sticky left-0 z-10 bg-gray-50 dark:bg-gray-900 px-3 py-2.5 text-left font-semibold text-gray-700 dark:text-gray-200 border-r border-gray-200 dark:border-gray-700 min-w-40"
+          <div className="px-4 py-3 border-b border-gray-200 dark:border-gray-700 flex flex-wrap items-center justify-between gap-2">
+            <div className="flex flex-wrap items-center gap-3">
+              <h2 className="font-semibold text-gray-800 dark:text-gray-100">
+                {formatMonthHeading(month)}
+                {activeGridShopName && hasMultiShop ? ` · ${activeGridShopName}` : ""}
+              </h2>
+              {hasMultiShop && (
+                <div className="flex items-center gap-2">
+                  <label
+                    htmlFor="grid-shop-select"
+                    className="text-xs font-medium text-gray-600 dark:text-gray-300"
                   >
-                    Worker
-                  </th>
-                  {days.map((day) => {
-                    const isToday = day.date === today;
+                    Shop:
+                  </label>
+                  <select
+                    id="grid-shop-select"
+                    aria-label="Grid shop"
+                    value={String(resolvedGridShopId)}
+                    onChange={(e) => setGridShopId(e.target.value)}
+                    className="min-h-9 px-2.5 py-1 rounded-md border border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-800 text-xs text-gray-800 dark:text-gray-100"
+                  >
+                    {availableShops.map((s) => (
+                      <option key={s.id} value={String(s.id)}>
+                        {s.name}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              )}
+            </div>
+            {isFetching && !isLoading && (
+              <span className="text-xs text-gray-500 dark:text-gray-400">
+                Refreshing…
+              </span>
+            )}
+          </div>
+
+          {isLoading ? (
+            <p className="py-12 text-center text-gray-500 dark:text-gray-400 animate-pulse">
+              Loading monthly duty schedule…
+            </p>
+          ) : workers.length === 0 ? (
+            <p className="py-12 text-center text-gray-500 dark:text-gray-400 italic">
+              No active workers in your scope for this shop.
+            </p>
+          ) : (
+            <div className="overflow-x-auto">
+              <table className="min-w-full border-collapse text-xs">
+                <thead>
+                  <tr className="bg-gray-50 dark:bg-gray-900/70 border-b border-gray-200 dark:border-gray-700">
+                    <th
+                      scope="col"
+                      className="sticky left-0 z-10 bg-gray-50 dark:bg-gray-900 px-3 py-2.5 text-left font-semibold text-gray-700 dark:text-gray-200 border-r border-gray-200 dark:border-gray-700 min-w-40"
+                    >
+                      Worker
+                    </th>
+                    {days.map((day) => {
+                      const isToday = day.date === today;
+                      return (
+                        <th
+                          key={day.date}
+                          scope="col"
+                          className={`px-1.5 py-2 text-center font-medium border-r border-gray-200 dark:border-gray-700 min-w-14 ${
+                            isToday
+                              ? "bg-blue-100/80 dark:bg-blue-900/50 text-blue-800 dark:text-blue-200"
+                              : day.isWeekend
+                                ? "bg-gray-100 dark:bg-gray-800/90 text-gray-500 dark:text-gray-400"
+                                : "text-gray-700 dark:text-gray-200"
+                          }`}
+                        >
+                          <div className="font-bold">{day.day}</div>
+                          <div className="text-[10px] uppercase">{day.weekdayShort}</div>
+                        </th>
+                      );
+                    })}
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-gray-200 dark:divide-gray-700">
+                  {workers.map((worker) => {
+                    const displayName = worker.full_name || worker.username;
                     return (
-                      <th
-                        key={day.date}
-                        scope="col"
-                        className={`px-1.5 py-2 text-center font-medium border-r border-gray-200 dark:border-gray-700 min-w-14 ${
-                          isToday
-                            ? "bg-blue-100/80 dark:bg-blue-900/50 text-blue-800 dark:text-blue-200"
-                            : day.isWeekend
-                              ? "bg-gray-100 dark:bg-gray-800/90 text-gray-500 dark:text-gray-400"
-                              : "text-gray-700 dark:text-gray-200"
-                        }`}
-                      >
-                        <div className="font-bold">{day.day}</div>
-                        <div className="text-[10px] uppercase">{day.weekdayShort}</div>
-                      </th>
+                      <tr key={worker.user_id} className="hover:bg-gray-50/50 dark:hover:bg-gray-700/30">
+                        <th
+                          scope="row"
+                          className="sticky left-0 z-10 bg-white dark:bg-gray-800 px-3 py-2 text-left border-r border-gray-200 dark:border-gray-700"
+                        >
+                          <div className="font-semibold text-sm text-gray-900 dark:text-gray-100 truncate max-w-36">
+                            {displayName}
+                          </div>
+                          <div className="text-[11px] font-normal text-gray-500 dark:text-gray-400">
+                            @{worker.username}
+                          </div>
+                        </th>
+
+                        {days.map((day) => {
+                          const { row, isDirty, isDeleted } = getEffectiveCell(
+                            resolvedGridShopId,
+                            worker.user_id,
+                            day.date
+                          );
+                          const isToday = day.date === today;
+                          const timeRange = row
+                            ? formatTimeRange(row.start_time, row.end_time)
+                            : "";
+
+                          return (
+                            <td
+                              key={day.date}
+                              className={`p-1 border-r border-gray-200 dark:border-gray-700 text-center align-middle ${
+                                isToday
+                                  ? "bg-blue-50/60 dark:bg-blue-950/30"
+                                  : day.isWeekend
+                                    ? "bg-gray-50 dark:bg-gray-900/40"
+                                    : ""
+                              }`}
+                            >
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  openCellEditor(worker, day, resolvedGridShopId)
+                                }
+                                aria-label={`${displayName} on ${day.date}: ${
+                                  row ? row.shift_label : "Unassigned"
+                                }`}
+                                className={`w-full min-h-11 px-1 py-1 rounded border transition flex flex-col items-center justify-center gap-0.5 ${
+                                  row
+                                    ? shiftBadgeClass(row.shift_label)
+                                    : isDeleted
+                                      ? "border-dashed border-red-300 dark:border-red-700 text-red-400 dark:text-red-500 hover:bg-red-50 dark:hover:bg-red-950/40"
+                                      : "border-transparent text-gray-400 dark:text-gray-500 hover:border-gray-300 dark:hover:border-gray-600 hover:bg-gray-100 dark:hover:bg-gray-700/60"
+                                } ${isDirty ? "ring-2 ring-amber-400 dark:ring-amber-500" : ""}`}
+                              >
+                                {row ? (
+                                  <>
+                                    <span className="font-semibold leading-tight">
+                                      {shortLabel(row.shift_label)}
+                                    </span>
+                                    {timeRange && (
+                                      <span className="text-[9px] opacity-80 leading-none">
+                                        {timeRange}
+                                      </span>
+                                    )}
+                                  </>
+                                ) : (
+                                  <span className="text-xs leading-none">+</span>
+                                )}
+                              </button>
+                            </td>
+                          );
+                        })}
+                      </tr>
                     );
                   })}
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-gray-200 dark:divide-gray-700">
-                {workers.map((worker) => {
-                  const displayName = worker.full_name || worker.username;
-                  return (
-                    <tr key={worker.user_id} className="hover:bg-gray-50/50 dark:hover:bg-gray-700/30">
-                      <th
-                        scope="row"
-                        className="sticky left-0 z-10 bg-white dark:bg-gray-800 px-3 py-2 text-left border-r border-gray-200 dark:border-gray-700"
-                      >
-                        <div className="font-semibold text-sm text-gray-900 dark:text-gray-100 truncate max-w-36">
-                          {displayName}
-                        </div>
-                        <div className="text-[11px] font-normal text-gray-500 dark:text-gray-400">
-                          @{worker.username}
-                        </div>
-                      </th>
-
-                      {days.map((day) => {
-                        const { row, isDirty, isDeleted } = getEffectiveCell(
-                          worker.user_id,
-                          day.date
-                        );
-                        const isToday = day.date === today;
-                        const timeRange = row
-                          ? formatTimeRange(row.start_time, row.end_time)
-                          : "";
-
-                        return (
-                          <td
-                            key={day.date}
-                            className={`p-1 border-r border-gray-200 dark:border-gray-700 text-center align-middle ${
-                              isToday
-                                ? "bg-blue-50/60 dark:bg-blue-950/30"
-                                : day.isWeekend
-                                  ? "bg-gray-50 dark:bg-gray-900/40"
-                                  : ""
-                            }`}
-                          >
-                            <button
-                              type="button"
-                              onClick={() => openCellEditor(worker, day)}
-                              aria-label={`${displayName} on ${day.date}: ${
-                                row ? row.shift_label : "Unassigned"
-                              }`}
-                              className={`w-full min-h-11 px-1 py-1 rounded border transition flex flex-col items-center justify-center gap-0.5 ${
-                                row
-                                  ? shiftBadgeClass(row.shift_label)
-                                  : isDeleted
-                                    ? "border-dashed border-red-300 dark:border-red-700 text-red-400 dark:text-red-500 hover:bg-red-50 dark:hover:bg-red-950/40"
-                                    : "border-transparent text-gray-400 dark:text-gray-500 hover:border-gray-300 dark:hover:border-gray-600 hover:bg-gray-100 dark:hover:bg-gray-700/60"
-                              } ${isDirty ? "ring-2 ring-amber-400 dark:ring-amber-500" : ""}`}
-                            >
-                              {row ? (
-                                <>
-                                  <span className="font-semibold leading-tight">
-                                    {shortLabel(row.shift_label)}
-                                  </span>
-                                  {timeRange && (
-                                    <span className="text-[9px] opacity-80 leading-none">
-                                      {timeRange}
-                                    </span>
-                                  )}
-                                </>
-                              ) : (
-                                <span className="text-xs leading-none">+</span>
-                              )}
-                            </button>
-                          </td>
-                        );
-                      })}
-                    </tr>
-                  );
-                })}
-              </tbody>
-            </table>
-          </div>
-        )}
-      </div>
+                </tbody>
+              </table>
+            </div>
+          )}
+        </div>
       )}
 
       {/* Shift Cell Editor Modal */}
@@ -685,25 +897,53 @@ const Schedules = () => {
 
         {editorForm && (
           <div className="space-y-4">
-            {editingCell?.allowWorkerPick && workers.length > 1 && (
+            <div
+              className={`grid grid-cols-1 ${
+                editingCell?.allowWorkerPick && workers.length > 1
+                  ? "sm:grid-cols-2"
+                  : ""
+              } gap-4`}
+            >
               <div>
-                <label className={labelClass} htmlFor="schedule-editor-worker">
-                  Worker
+                <label className={labelClass} htmlFor="schedule-editor-shop">
+                  Shop
                 </label>
                 <select
-                  id="schedule-editor-worker"
-                  value={String(editingCell.worker.user_id)}
-                  onChange={(e) => handleEditorWorkerChange(e.target.value)}
+                  id="schedule-editor-shop"
+                  aria-label="Shift shop"
+                  value={String(editingCell.shopId)}
+                  disabled={!hasMultiShop}
+                  onChange={(e) => handleEditorShopChange(e.target.value)}
                   className={inputClass}
                 >
-                  {workers.map((w) => (
-                    <option key={w.user_id} value={String(w.user_id)}>
-                      {w.full_name || w.username}
+                  {availableShops.map((s) => (
+                    <option key={s.id} value={String(s.id)}>
+                      {s.name}
                     </option>
                   ))}
                 </select>
               </div>
-            )}
+
+              {editingCell?.allowWorkerPick && workers.length > 1 && (
+                <div>
+                  <label className={labelClass} htmlFor="schedule-editor-worker">
+                    Worker
+                  </label>
+                  <select
+                    id="schedule-editor-worker"
+                    value={String(editingCell.worker.user_id)}
+                    onChange={(e) => handleEditorWorkerChange(e.target.value)}
+                    className={inputClass}
+                  >
+                    {workers.map((w) => (
+                      <option key={w.user_id} value={String(w.user_id)}>
+                        {w.full_name || w.username}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              )}
+            </div>
 
             <div>
               <span className={labelClass}>Quick Presets</span>

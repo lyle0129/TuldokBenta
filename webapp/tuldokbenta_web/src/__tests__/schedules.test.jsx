@@ -362,6 +362,146 @@ describe("Schedules (monthly calendar view)", () => {
     await waitFor(() => expect(bulkRequests).toHaveLength(1));
     expect(bulkRequests[0].entries).toHaveLength(23);
   });
+
+  it("supports multi-shop display, filtering, quick-fill target shop, and moving a shift between shops", async () => {
+    const bulkRequests = [];
+    const fetchMock = vi.fn((url, options) => {
+      const u = String(url);
+      if (u.includes("/schedules/bulk")) {
+        const body = JSON.parse(options.body);
+        bulkRequests.push(body);
+        return Promise.resolve(
+          jsonResponse(200, {
+            month: body.month,
+            upserted_count: body.entries.filter((e) => e.action !== "delete").length,
+            deleted_count: body.entries.filter((e) => e.action === "delete").length,
+            upserted: [],
+            deleted: [],
+          })
+        );
+      }
+      return Promise.resolve(
+        jsonResponse(200, {
+          month: "2026-12",
+          start_date: "2026-12-01",
+          end_date: "2026-12-31",
+          days_in_month: 31,
+          scope: "all",
+          shops: [
+            { id: 1, name: "Main Branch" },
+            { id: 2, name: "West Branch" },
+          ],
+          workers: [
+            { user_id: 10, username: "ana", full_name: "Ana Santos", role: "worker", is_active: true },
+          ],
+          schedules: [
+            {
+              id: 1,
+              shop_id: 1,
+              shop_name: "Main Branch",
+              user_id: 10,
+              duty_date: "2026-12-01",
+              shift_label: "Opening",
+              start_time: "07:00:00",
+              end_time: "15:00:00",
+              notes: null,
+            },
+            {
+              id: 2,
+              shop_id: 2,
+              shop_name: "West Branch",
+              user_id: 10,
+              duty_date: "2026-12-02",
+              shift_label: "Closing",
+              start_time: "13:00:00",
+              end_time: "21:00:00",
+              notes: null,
+            },
+          ],
+        })
+      );
+    });
+    vi.stubGlobal("fetch", fetchMock);
+
+    renderWithQuery(<Schedules />);
+    fireEvent.change(screen.getByLabelText("Schedule month"), {
+      target: { value: "2026-12" },
+    });
+
+    const mainChip = await screen.findByRole("button", {
+      name: "Ana Santos on 2026-12-01: Opening at Main Branch",
+    });
+    expect(
+      screen.getByRole("button", {
+        name: "Ana Santos on 2026-12-02: Closing at West Branch",
+      })
+    ).toBeInTheDocument();
+
+    // Filter to West Branch only
+    fireEvent.change(screen.getByLabelText("Filter calendar by shop"), {
+      target: { value: "2" },
+    });
+    expect(
+      screen.queryByRole("button", {
+        name: "Ana Santos on 2026-12-01: Opening at Main Branch",
+      })
+    ).toBeNull();
+    expect(
+      screen.getByRole("button", {
+        name: "Ana Santos on 2026-12-02: Closing at West Branch",
+      })
+    ).toBeInTheDocument();
+
+    // Reset to All Shops and move Main Branch shift on Dec 1 to West Branch
+    fireEvent.change(screen.getByLabelText("Filter calendar by shop"), {
+      target: { value: "" },
+    });
+    fireEvent.click(
+      screen.getByRole("button", {
+        name: "Ana Santos on 2026-12-01: Opening at Main Branch",
+      })
+    );
+    const dialog = screen.getByRole("dialog", { name: "Ana Santos · 2026-12-01" });
+    fireEvent.change(within(dialog).getByLabelText("Shift shop"), {
+      target: { value: "2" },
+    });
+    fireEvent.click(within(dialog).getByRole("button", { name: "Apply Shift" }));
+
+    expect(
+      screen.getByRole("button", {
+        name: "Ana Santos on 2026-12-01: Opening at West Branch",
+      })
+    ).toBeInTheDocument();
+    expect(screen.getByText("2 unsaved changes")).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: "Save Schedule" }));
+    await waitFor(() => expect(bulkRequests).toHaveLength(1));
+    expect(bulkRequests[0].entries).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          user_id: 10,
+          duty_date: "2026-12-01",
+          action: "delete",
+        }),
+        expect.objectContaining({
+          shop_id: 2,
+          user_id: 10,
+          duty_date: "2026-12-01",
+          action: "upsert",
+          shift_label: "Opening",
+        }),
+      ])
+    );
+
+    // Quick-fill targeting West Branch
+    fireEvent.change(screen.getByLabelText("Quick-fill shop"), {
+      target: { value: "2" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Fill Weekdays Full Day" }));
+    fireEvent.click(screen.getByRole("button", { name: "Save Schedule" }));
+    await waitFor(() => expect(bulkRequests).toHaveLength(2));
+    expect(bulkRequests[1].entries.every((e) => e.shop_id === 2)).toBe(true);
+  });
 });
 
 describe("MySchedule (worker read-only view)", () => {

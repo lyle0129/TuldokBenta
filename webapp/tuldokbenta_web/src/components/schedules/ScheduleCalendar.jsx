@@ -1,6 +1,6 @@
 // components/schedules/ScheduleCalendar.jsx
 import { useMemo, useState } from "react";
-import { Plus } from "lucide-react";
+import { Plus, Store } from "lucide-react";
 import Modal from "../shared/Modal";
 import { cancelButtonClass, submitButtonClass } from "../shared/fieldStyles";
 import { formatMonthHeading, formatTimeRange } from "../../hooks/useSchedules";
@@ -21,12 +21,20 @@ const shortName = (worker) => {
   return full.length > 14 ? `${full.slice(0, 13)}…` : full;
 };
 
+const shortShopName = (name) => {
+  if (!name) return "";
+  return name.length > 12 ? `${name.slice(0, 11)}…` : name;
+};
+
 const ScheduleCalendar = ({
   month,
   today,
   days = [],
+  shops = [],
   workers = [],
   getEffectiveCell,
+  selectedShopId = "",
+  onSelectShop,
   selectedWorkerId = "",
   onSelectWorker,
   shiftBadgeClass,
@@ -39,6 +47,21 @@ const ScheduleCalendar = ({
   const [detailDate, setDetailDate] = useState(null);
 
   const leadingBlanks = days.length > 0 ? days[0].weekdayIndex : 0;
+  const hasMultiShop = shops.length > 1;
+
+  const shopNameById = useMemo(() => {
+    const map = new Map();
+    for (const s of shops) {
+      map.set(Number(s.id), s.name);
+    }
+    return map;
+  }, [shops]);
+
+  const visibleShops = useMemo(() => {
+    if (!selectedShopId) return shops;
+    const targetId = Number(selectedShopId);
+    return shops.filter((s) => Number(s.id) === targetId);
+  }, [shops, selectedShopId]);
 
   const visibleWorkers = useMemo(() => {
     if (!selectedWorkerId) return workers;
@@ -51,33 +74,40 @@ const ScheduleCalendar = ({
     for (const day of days) {
       const list = [];
       for (const worker of visibleWorkers) {
-        const state = getEffectiveCell(worker.user_id, day.date);
-        if (state.row) {
-          list.push({
-            worker,
-            day,
-            row: state.row,
-            isDirty: state.isDirty,
-          });
+        for (const shop of visibleShops) {
+          const state = getEffectiveCell(shop.id, worker.user_id, day.date);
+          if (state.row) {
+            list.push({
+              shopId: Number(shop.id),
+              shopName: shop.name || shopNameById.get(Number(shop.id)) || `Shop #${shop.id}`,
+              worker,
+              day,
+              row: state.row,
+              isDirty: state.isDirty,
+            });
+          }
         }
       }
       map.set(day.date, list);
     }
     return map;
-  }, [days, visibleWorkers, getEffectiveCell]);
+  }, [days, visibleWorkers, visibleShops, getEffectiveCell, shopNameById]);
 
   const summary = useMemo(() => {
     let shiftCount = 0;
     const workersSeen = new Set();
+    const shopsSeen = new Set();
     for (const list of entriesByDate.values()) {
       shiftCount += list.length;
       for (const item of list) {
         workersSeen.add(Number(item.worker.user_id));
+        shopsSeen.add(Number(item.shopId));
       }
     }
     return {
       shiftCount,
       workersScheduled: workersSeen.size,
+      shopsScheduled: shopsSeen.size,
     };
   }, [entriesByDate]);
 
@@ -98,10 +128,18 @@ const ScheduleCalendar = ({
   );
 
   const isSingleWorker = Boolean(selectedWorkerId) && visibleWorkers.length === 1;
+  const isSingleShop = visibleShops.length === 1;
+  const showShopTags = hasMultiShop && !selectedShopId;
+
+  const chipAriaLabel = (entry) => {
+    const displayName = entry.worker.full_name || entry.worker.username;
+    const suffix = hasMultiShop ? ` at ${entry.shopName}` : "";
+    return `${displayName} on ${entry.day.date}: ${entry.row.shift_label}${suffix}`;
+  };
 
   return (
     <div className="space-y-4">
-      {/* Summary & Worker Filter bar */}
+      {/* Summary & Filters bar */}
       <div className="bg-white dark:bg-gray-800 border border-gray-200 dark:border-gray-700 rounded-xl shadow-sm p-4 flex flex-col lg:flex-row lg:items-center lg:justify-between gap-3">
         <div className="flex flex-wrap items-center gap-3">
           <h2 className="text-lg font-semibold text-gray-800 dark:text-gray-100">
@@ -112,6 +150,32 @@ const ScheduleCalendar = ({
               Refreshing…
             </span>
           )}
+
+          {hasMultiShop && (
+            <div className="flex items-center gap-2">
+              <label
+                htmlFor="calendar-shop-filter"
+                className="text-xs font-medium text-gray-600 dark:text-gray-300"
+              >
+                Shop:
+              </label>
+              <select
+                id="calendar-shop-filter"
+                aria-label="Filter calendar by shop"
+                value={selectedShopId}
+                onChange={(e) => onSelectShop?.(e.target.value)}
+                className="min-h-10 px-3 py-1.5 rounded-md border border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-800 text-sm text-gray-800 dark:text-gray-100"
+              >
+                <option value="">All Shops</option>
+                {shops.map((s) => (
+                  <option key={s.id} value={String(s.id)}>
+                    {s.name}
+                  </option>
+                ))}
+              </select>
+            </div>
+          )}
+
           <div className="flex items-center gap-2">
             <label
               htmlFor="calendar-worker-filter"
@@ -147,6 +211,11 @@ const ScheduleCalendar = ({
               {summary.workersScheduled}
             </strong>
           </span>
+          {hasMultiShop && summary.shopsScheduled > 0 && (
+            <span className="px-2.5 py-1 rounded-full bg-purple-50 dark:bg-purple-900/40 text-purple-800 dark:text-purple-200 font-medium">
+              Shops: <strong>{summary.shopsScheduled}</strong>
+            </span>
+          )}
         </div>
       </div>
 
@@ -202,14 +271,16 @@ const ScheduleCalendar = ({
                 const overflow = entries.length - MAX_VISIBLE_CHIPS;
                 const visibleEntries =
                   overflow > 0 ? entries.slice(0, MAX_VISIBLE_CHIPS) : entries;
-                const singleWorkerEmpty = isSingleWorker && entries.length === 0;
+                const singleEmpty =
+                  isSingleWorker && isSingleShop && entries.length === 0;
 
                 return (
                   <div
                     key={day.date}
                     onClick={
-                      singleWorkerEmpty
-                        ? () => onEditCell(visibleWorkers[0], day)
+                      singleEmpty
+                        ? () =>
+                            onEditCell(visibleWorkers[0], day, visibleShops[0].id)
                         : undefined
                     }
                     className={`min-h-28 p-1.5 flex flex-col gap-1 transition-colors ${
@@ -219,7 +290,7 @@ const ScheduleCalendar = ({
                           ? "bg-gray-50/80 dark:bg-gray-900/40"
                           : "bg-white dark:bg-gray-800"
                     } ${
-                      singleWorkerEmpty
+                      singleEmpty
                         ? "cursor-pointer hover:bg-gray-100/70 dark:hover:bg-gray-700/40"
                         : ""
                     }`}
@@ -248,21 +319,21 @@ const ScheduleCalendar = ({
                     </div>
 
                     <div className="flex flex-col gap-1 mt-0.5">
-                      {visibleEntries.map(({ worker, row, isDirty }) => {
-                        const displayName = worker.full_name || worker.username;
+                      {visibleEntries.map((entry) => {
+                        const { shopId, shopName, worker, row, isDirty } = entry;
                         const timeRange = formatTimeRange(
                           row.start_time,
                           row.end_time
                         );
                         return (
                           <button
-                            key={`${worker.user_id}-${day.date}`}
+                            key={`${shopId}-${worker.user_id}-${day.date}`}
                             type="button"
                             onClick={(e) => {
                               e.stopPropagation();
-                              onEditCell(worker, day);
+                              onEditCell(worker, day, shopId);
                             }}
-                            aria-label={`${displayName} on ${day.date}: ${row.shift_label}`}
+                            aria-label={chipAriaLabel(entry)}
                             className={`w-full text-left px-1.5 py-1 rounded border text-[11px] leading-tight transition ${shiftBadgeClass(
                               row.shift_label
                             )} ${
@@ -283,6 +354,12 @@ const ScheduleCalendar = ({
                                 </span>
                               )}
                             </div>
+                            {showShopTags && (
+                              <div className="flex items-center gap-0.5 text-[9px] opacity-85 truncate">
+                                <Store size={9} aria-hidden="true" className="shrink-0" />
+                                <span className="truncate">{shortShopName(shopName)}</span>
+                              </div>
+                            )}
                             {timeRange && (
                               <div className="text-[10px] opacity-80 truncate">
                                 {timeRange}
@@ -350,7 +427,8 @@ const ScheduleCalendar = ({
                     </button>
                   </div>
                   <div className="p-3 space-y-2">
-                    {entries.map(({ worker, row, isDirty }) => {
+                    {entries.map((entry) => {
+                      const { shopId, shopName, worker, row, isDirty } = entry;
                       const displayName = worker.full_name || worker.username;
                       const timeRange = formatTimeRange(
                         row.start_time,
@@ -358,9 +436,9 @@ const ScheduleCalendar = ({
                       );
                       return (
                         <button
-                          key={`${worker.user_id}-${day.date}`}
+                          key={`${shopId}-${worker.user_id}-${day.date}`}
                           type="button"
-                          onClick={() => onEditCell(worker, day)}
+                          onClick={() => onEditCell(worker, day, shopId)}
                           className={`w-full text-left px-3 py-2.5 rounded-lg border flex items-center justify-between gap-2 ${shiftBadgeClass(
                             row.shift_label
                           )} ${
@@ -373,6 +451,11 @@ const ScheduleCalendar = ({
                             <div className="font-semibold text-sm truncate">
                               {displayName}
                             </div>
+                            {hasMultiShop && (
+                              <div className="text-[11px] opacity-85 truncate">
+                                {shopName}
+                              </div>
+                            )}
                             {timeRange && (
                               <div className="text-xs opacity-80">
                                 {timeRange}
@@ -430,16 +513,17 @@ const ScheduleCalendar = ({
         }
       >
         <div className="space-y-2">
-          {detailEntries.map(({ worker, day, row, isDirty }) => {
+          {detailEntries.map((entry) => {
+            const { shopId, shopName, worker, day, row, isDirty } = entry;
             const displayName = worker.full_name || worker.username;
             const timeRange = formatTimeRange(row.start_time, row.end_time);
             return (
               <button
-                key={`${worker.user_id}-${day.date}`}
+                key={`${shopId}-${worker.user_id}-${day.date}`}
                 type="button"
                 onClick={() => {
                   setDetailDate(null);
-                  onEditCell(worker, day);
+                  onEditCell(worker, day, shopId);
                 }}
                 className={`w-full text-left px-3 py-2.5 rounded-lg border flex items-center justify-between gap-3 ${shiftBadgeClass(
                   row.shift_label
@@ -449,6 +533,9 @@ const ScheduleCalendar = ({
               >
                 <div className="min-w-0">
                   <div className="font-semibold text-sm">{displayName}</div>
+                  {hasMultiShop && (
+                    <div className="text-[11px] opacity-85">{shopName}</div>
+                  )}
                   {timeRange && (
                     <div className="text-xs opacity-80">{timeRange}</div>
                   )}
