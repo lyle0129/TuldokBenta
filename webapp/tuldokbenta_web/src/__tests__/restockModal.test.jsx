@@ -24,6 +24,9 @@ describe("RestockModal", () => {
       "aria-pressed",
       "true"
     );
+    for (const size of ["7", "12", "14"]) {
+      expect(screen.getByRole("button", { name: size })).toBeInTheDocument();
+    }
 
     const submitBtn = screen.getByRole("button", { name: "Add to Stock" });
     expect(submitBtn).toBeDisabled();
@@ -137,7 +140,7 @@ describe("RestockModal", () => {
     fireEvent.change(screen.getByLabelText("Number of packs"), {
       target: { value: "4" },
     });
-    fireEvent.click(screen.getByRole("button", { name: "24" }));
+    fireEvent.click(screen.getByRole("button", { name: "14" }));
     fireEvent.click(screen.getByRole("tab", { name: "By Units" }));
     fireEvent.change(screen.getByLabelText("Quantity to add"), {
       target: { value: "9" },

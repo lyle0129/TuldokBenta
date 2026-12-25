@@ -10,7 +10,7 @@ import {
 } from "../shared/fieldStyles";
 
 /** Common pack sizes for quick one-tap selection. */
-const PACK_SIZE_PRESETS = [6, 12, 24];
+const PACK_SIZE_PRESETS = [6, 7, 12, 14];
 
 /** Tap-sized shortcuts for adding individual units. */
 const QUICK_UNIT_AMOUNTS = [1, 6, 12, 24];
