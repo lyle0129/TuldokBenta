@@ -4,6 +4,7 @@ import { Plus, Store } from "lucide-react";
 import Modal from "../shared/Modal";
 import { cancelButtonClass, submitButtonClass } from "../shared/fieldStyles";
 import { formatMonthHeading, formatTimeRange } from "../../hooks/useSchedules";
+import { buildShopColorMap } from "../../utils/shopColors";
 
 const WEEKDAY_HEADERS = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
 const MAX_VISIBLE_CHIPS = 4;
@@ -48,6 +49,11 @@ const ScheduleCalendar = ({
 
   const leadingBlanks = days.length > 0 ? days[0].weekdayIndex : 0;
   const hasMultiShop = shops.length > 1;
+
+  const { sortedShops, colorForShop } = useMemo(
+    () => buildShopColorMap(shops),
+    [shops]
+  );
 
   const shopNameById = useMemo(() => {
     const map = new Map();
@@ -219,16 +225,43 @@ const ScheduleCalendar = ({
         </div>
       </div>
 
-      {/* Shift legend */}
-      <div className="flex flex-wrap items-center gap-2 text-xs">
-        {LEGEND_ITEMS.map((label) => (
-          <span
-            key={label}
-            className={`px-2 py-0.5 rounded-full border font-medium ${shiftBadgeClass(label)}`}
-          >
-            {label}
-          </span>
-        ))}
+      {/* Color legend: shops when viewing All Shops in multi-shop mode, shift types otherwise */}
+      <div
+        aria-label={showShopTags ? "Shop color legend" : "Shift type legend"}
+        className="flex flex-wrap items-center gap-2 text-xs"
+      >
+        {showShopTags ? (
+          <>
+            <span className="font-medium text-gray-500 dark:text-gray-400 flex items-center gap-1 mr-1">
+              <Store size={13} aria-hidden="true" />
+              Shops:
+            </span>
+            {sortedShops.map((shop) => {
+              const palette = colorForShop(shop.id);
+              return (
+                <span
+                  key={shop.id}
+                  className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full font-medium bg-white dark:bg-gray-800 border border-gray-200 dark:border-gray-700 text-gray-700 dark:text-gray-200"
+                >
+                  <span
+                    className={`w-2 h-2 rounded-full ${palette.dot}`}
+                    aria-hidden="true"
+                  />
+                  {shop.name}
+                </span>
+              );
+            })}
+          </>
+        ) : (
+          LEGEND_ITEMS.map((label) => (
+            <span
+              key={label}
+              className={`px-2 py-0.5 rounded-full border font-medium ${shiftBadgeClass(label)}`}
+            >
+              {label}
+            </span>
+          ))
+        )}
         <span className="ml-auto text-gray-500 dark:text-gray-400">
           Amber ring = unsaved change
         </span>
@@ -325,6 +358,10 @@ const ScheduleCalendar = ({
                           row.start_time,
                           row.end_time
                         );
+                        const shopPalette = colorForShop(shopId);
+                        const chipClass = showShopTags
+                          ? shopPalette.chip
+                          : shiftBadgeClass(row.shift_label);
                         return (
                           <button
                             key={`${shopId}-${worker.user_id}-${day.date}`}
@@ -334,9 +371,7 @@ const ScheduleCalendar = ({
                               onEditCell(worker, day, shopId);
                             }}
                             aria-label={chipAriaLabel(entry)}
-                            className={`w-full text-left px-1.5 py-1 rounded border text-[11px] leading-tight transition ${shiftBadgeClass(
-                              row.shift_label
-                            )} ${
+                            className={`w-full text-left px-1.5 py-1 rounded border text-[11px] leading-tight transition ${chipClass} ${
                               isDirty
                                 ? "ring-2 ring-amber-400 dark:ring-amber-500"
                                 : ""
@@ -355,9 +390,18 @@ const ScheduleCalendar = ({
                               )}
                             </div>
                             {showShopTags && (
-                              <div className="flex items-center gap-0.5 text-[9px] opacity-85 truncate">
-                                <Store size={9} aria-hidden="true" className="shrink-0" />
-                                <span className="truncate">{shortShopName(shopName)}</span>
+                              <div className="mt-0.5 flex items-center">
+                                <span
+                                  className={`inline-flex items-center gap-1 px-1 rounded text-[9px] font-medium truncate max-w-full ${shopPalette.badge}`}
+                                >
+                                  <span
+                                    className={`w-1.5 h-1.5 rounded-full shrink-0 ${shopPalette.dot}`}
+                                    aria-hidden="true"
+                                  />
+                                  <span className="truncate">
+                                    {shortShopName(shopName)}
+                                  </span>
+                                </span>
                               </div>
                             )}
                             {timeRange && (
@@ -434,14 +478,16 @@ const ScheduleCalendar = ({
                         row.start_time,
                         row.end_time
                       );
+                      const shopPalette = colorForShop(shopId);
+                      const chipClass = showShopTags
+                        ? shopPalette.chip
+                        : shiftBadgeClass(row.shift_label);
                       return (
                         <button
                           key={`${shopId}-${worker.user_id}-${day.date}`}
                           type="button"
                           onClick={() => onEditCell(worker, day, shopId)}
-                          className={`w-full text-left px-3 py-2.5 rounded-lg border flex items-center justify-between gap-2 ${shiftBadgeClass(
-                            row.shift_label
-                          )} ${
+                          className={`w-full text-left px-3 py-2.5 rounded-lg border flex items-center justify-between gap-2 ${chipClass} ${
                             isDirty
                               ? "ring-2 ring-amber-400 dark:ring-amber-500"
                               : ""
@@ -452,8 +498,16 @@ const ScheduleCalendar = ({
                               {displayName}
                             </div>
                             {hasMultiShop && (
-                              <div className="text-[11px] opacity-85 truncate">
-                                {shopName}
+                              <div className="mt-0.5">
+                                <span
+                                  className={`inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[11px] font-medium ${shopPalette.badge}`}
+                                >
+                                  <span
+                                    className={`w-1.5 h-1.5 rounded-full shrink-0 ${shopPalette.dot}`}
+                                    aria-hidden="true"
+                                  />
+                                  {shopName}
+                                </span>
                               </div>
                             )}
                             {timeRange && (
@@ -517,6 +571,10 @@ const ScheduleCalendar = ({
             const { shopId, shopName, worker, day, row, isDirty } = entry;
             const displayName = worker.full_name || worker.username;
             const timeRange = formatTimeRange(row.start_time, row.end_time);
+            const shopPalette = colorForShop(shopId);
+            const chipClass = showShopTags
+              ? shopPalette.chip
+              : shiftBadgeClass(row.shift_label);
             return (
               <button
                 key={`${shopId}-${worker.user_id}-${day.date}`}
@@ -525,16 +583,24 @@ const ScheduleCalendar = ({
                   setDetailDate(null);
                   onEditCell(worker, day, shopId);
                 }}
-                className={`w-full text-left px-3 py-2.5 rounded-lg border flex items-center justify-between gap-3 ${shiftBadgeClass(
-                  row.shift_label
-                )} ${
+                className={`w-full text-left px-3 py-2.5 rounded-lg border flex items-center justify-between gap-3 ${chipClass} ${
                   isDirty ? "ring-2 ring-amber-400 dark:ring-amber-500" : ""
                 }`}
               >
                 <div className="min-w-0">
                   <div className="font-semibold text-sm">{displayName}</div>
                   {hasMultiShop && (
-                    <div className="text-[11px] opacity-85">{shopName}</div>
+                    <div className="mt-0.5">
+                      <span
+                        className={`inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[11px] font-medium ${shopPalette.badge}`}
+                      >
+                        <span
+                          className={`w-1.5 h-1.5 rounded-full shrink-0 ${shopPalette.dot}`}
+                          aria-hidden="true"
+                        />
+                        {shopName}
+                      </span>
+                    </div>
                   )}
                   {timeRange && (
                     <div className="text-xs opacity-80">{timeRange}</div>

@@ -431,11 +431,17 @@ describe("Schedules (monthly calendar view)", () => {
     const mainChip = await screen.findByRole("button", {
       name: "Ana Santos on 2026-12-01: Opening at Main Branch",
     });
-    expect(
-      screen.getByRole("button", {
-        name: "Ana Santos on 2026-12-02: Closing at West Branch",
-      })
-    ).toBeInTheDocument();
+    const westChip = screen.getByRole("button", {
+      name: "Ana Santos on 2026-12-02: Closing at West Branch",
+    });
+    expect(westChip).toBeInTheDocument();
+
+    // All Shops view shows the shared shop color legend and per-shop chip colors
+    const shopLegend = screen.getByLabelText("Shop color legend");
+    expect(within(shopLegend).getByText("Main Branch")).toBeInTheDocument();
+    expect(within(shopLegend).getByText("West Branch")).toBeInTheDocument();
+    expect(mainChip).toHaveClass("bg-blue-100");
+    expect(westChip).toHaveClass("bg-emerald-100");
 
     // Filter to West Branch only
     fireEvent.change(screen.getByLabelText("Filter calendar by shop"), {
