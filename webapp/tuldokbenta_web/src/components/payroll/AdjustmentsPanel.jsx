@@ -1,6 +1,7 @@
 // components/payroll/AdjustmentsPanel.jsx
 import { useState } from "react";
 import { Plus, Trash2 } from "lucide-react";
+import { useFeedback } from "../../context/FeedbackContext";
 import { usePayProfiles } from "../../hooks/usePayProfiles";
 import { ADJUSTMENT_TYPE_META, usePayrollAdjustments } from "../../hooks/usePayroll";
 import { manilaDateString } from "../../hooks/useAttendance";
@@ -57,12 +58,11 @@ const AdjustmentsPanel = () => {
 
   const [deleteTarget, setDeleteTarget] = useState(null);
   const [deleteReason, setDeleteReason] = useState("");
-  const [statusMessage, setStatusMessage] = useState(null);
+  const { showSuccess } = useFeedback();
 
   const openCreateModal = () => {
     resetError();
     setFormError(null);
-    setStatusMessage(null);
     const defaultWorker =
       userIdFilter || (workers[0] ? String(workers[0].user_id) : "");
     setForm(emptyFormFor(defaultWorker, manilaDateString()));
@@ -108,10 +108,11 @@ const AdjustmentsPanel = () => {
 
     const res = await createAdjustment(payload);
     if (res.ok) {
-      setStatusMessage(
+      showSuccess(
         payload.post_to_expenses
           ? "Cash advance logged and posted to Expenses (Salary)."
-          : "Payroll adjustment logged."
+          : "Payroll adjustment logged.",
+        "Adjustment Logged"
       );
       closeCreateModal();
     } else {
@@ -123,7 +124,7 @@ const AdjustmentsPanel = () => {
     if (!deleteTarget || isSaving) return;
     const res = await deleteAdjustment(deleteTarget.id, deleteReason);
     if (res.ok) {
-      setStatusMessage("Unsettled adjustment deleted.");
+      showSuccess("Unsettled adjustment deleted.", "Adjustment Deleted");
       setDeleteTarget(null);
       setDeleteReason("");
     }
@@ -213,15 +214,6 @@ const AdjustmentsPanel = () => {
           />
         </div>
       </div>
-
-      {statusMessage && (
-        <div
-          role="status"
-          className="rounded-md border border-green-300 dark:border-green-800 bg-green-50 dark:bg-green-950 px-4 py-2 text-sm text-green-800 dark:text-green-200"
-        >
-          {statusMessage}
-        </div>
-      )}
 
       {(error || rangeInvalid) && (
         <div role="alert" className={alertClass}>

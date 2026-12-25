@@ -2,6 +2,7 @@
 import { useMemo, useState } from "react";
 import { CalendarDays, ChevronLeft, ChevronRight, Save, Trash2, Wand2 } from "lucide-react";
 import Modal from "../components/shared/Modal";
+import { useFeedback } from "../context/FeedbackContext";
 import {
   alertClass,
   cancelButtonClass,
@@ -80,7 +81,7 @@ const Schedules = () => {
   const [editingCell, setEditingCell] = useState(null);
   const [editorForm, setEditorForm] = useState(null);
   const [editorError, setEditorError] = useState(null);
-  const [statusMessage, setStatusMessage] = useState(null);
+  const { showSuccess, showError } = useFeedback();
 
   const monthDrafts = draftsByMonth[month] ?? {};
 
@@ -122,7 +123,6 @@ const Schedules = () => {
   };
 
   const setMonthDraft = (updater) => {
-    setStatusMessage(null);
     resetError();
     setDraftsByMonth((prev) => {
       const current = prev[month] ?? {};
@@ -267,15 +267,17 @@ const Schedules = () => {
       });
       const upsertedCount = res.data?.upserted_count ?? 0;
       const deletedCount = res.data?.deleted_count ?? 0;
-      setStatusMessage(
-        `Saved ${formatMonthHeading(month)} schedule (${upsertedCount} updated, ${deletedCount} cleared).`
+      showSuccess(
+        `Saved ${formatMonthHeading(month)} schedule (${upsertedCount} updated, ${deletedCount} cleared).`,
+        "Schedule Saved"
       );
+    } else {
+      showError(res.message || "Could not save duty schedule.", "Save Failed");
     }
   };
 
   const handleMonthChange = (nextMonth) => {
     if (!nextMonth || !/^\d{4}-\d{2}$/.test(nextMonth)) return;
-    setStatusMessage(null);
     resetError();
     setMonth(nextMonth);
   };
@@ -401,15 +403,6 @@ const Schedules = () => {
           </button>
         </div>
       </div>
-
-      {statusMessage && (
-        <div
-          role="status"
-          className="rounded-md border border-green-300 dark:border-green-800 bg-green-50 dark:bg-green-950 px-4 py-2 text-sm text-green-800 dark:text-green-200"
-        >
-          {statusMessage}
-        </div>
-      )}
 
       {(error || mutationError) && (
         <div role="alert" className={alertClass}>

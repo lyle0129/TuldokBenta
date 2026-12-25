@@ -3,6 +3,7 @@ import { useMemo, useState } from "react";
 import { Banknote, Clock, Download, FileText } from "lucide-react";
 import { useOpenSales, useClosedSalesWindow } from "../hooks/useSales";
 import { useActiveShop } from "../hooks/useActiveShop";
+import { useFeedback } from "../context/FeedbackContext";
 import { useReportAnalytics } from "../hooks/useReportAnalytics";
 import ReportToolbar from "../components/reporting/ReportToolbar";
 import ReportSalesList from "../components/reporting/ReportSalesList";
@@ -123,6 +124,8 @@ const Reporting = () => {
   const { rangeEnd } = analytics;
   const asOfLabel = `as of ${formatDayLabel(to)}`;
 
+  const { showSuccess } = useFeedback();
+
   const handleExportXlsx = async () => {
     setExporting(true);
     setExportError(null);
@@ -135,6 +138,7 @@ const Reporting = () => {
         to,
         shop,
       });
+      showSuccess("Excel report downloaded.", "Export Complete");
     } catch (err) {
       setExportError(err?.message || "Failed to export sales report.");
     } finally {

@@ -37,6 +37,7 @@ import { accessForPath } from "./components/shared/navItems";
 import Footer from "./components/shared/Footer";
 import OpenSalesOffline from "./pages/OpenSalesOffline";
 import { BleProvider } from "./context/BleContext";
+import { FeedbackProvider } from "./context/FeedbackContext";
 import { useOfflineCatalogSync } from "./hooks/useOfflineCatalogSync";
 
 /**
@@ -86,49 +87,51 @@ const guarded = (path, element) => {
 function App() {
   return (
     <div className="min-h-screen bg-gray-50 dark:bg-gray-900 transition-colors duration-300">
-      <Router>
-        <Routes>
-          <Route path="/login" element={<Login />} />
-          <Route path="/change-password" element={<ChangePassword />} />
-          {/* Outside the shell for the same reason as the two above: it is
-              where a user with no shop lands, and every link in the nav leads
-              to a page that would send them straight back. */}
-          <Route path="/select-shop" element={<SelectShop />} />
+      <FeedbackProvider>
+        <Router>
+          <Routes>
+            <Route path="/login" element={<Login />} />
+            <Route path="/change-password" element={<ChangePassword />} />
+            {/* Outside the shell for the same reason as the two above: it is
+                where a user with no shop lands, and every link in the nav leads
+                to a page that would send them straight back. */}
+            <Route path="/select-shop" element={<SelectShop />} />
 
-          <Route element={<AppShell />}>
-            <Route path="/" element={<Navigate to="/open-sales" replace />} />
-            {guarded("/open-sales", <OpenSales />)}
-            {guarded("/open-sales-offline", <OpenSalesOffline />)}
-            {guarded("/closed-sales", <ClosedSales />)}
-            {guarded("/daily-overview", <DailyOverview />)}
-            {guarded("/time-clock", <TimeClock />)}
-            {guarded("/inventory", <Inventory />)}
-            {guarded("/services", <Services />)}
-            {guarded("/payment-methods", <PaymentMethods />)}
-            {guarded("/expenses", <Expenses />)}
-            {guarded("/shop-settings", <ShopSettings />)}
-            {guarded("/team", <TeamWorkers />)}
-            {guarded("/schedules", <Schedules />)}
-            {guarded("/attendance", <Attendance />)}
-            {guarded("/payroll", <Payroll />)}
-            {guarded("/my-schedule", <MySchedule />)}
-            {guarded("/my-attendance", <MyAttendance />)}
-            {guarded("/my-payslips", <MyPayslips />)}
-            {guarded("/trash", <Trash />)}
-            {guarded("/audit", <ShopAudit />)}
-            {guarded("/reporting", <Reporting />)}
-            {guarded("/financial-report", <FinancialReport />)}
+            <Route element={<AppShell />}>
+              <Route path="/" element={<Navigate to="/open-sales" replace />} />
+              {guarded("/open-sales", <OpenSales />)}
+              {guarded("/open-sales-offline", <OpenSalesOffline />)}
+              {guarded("/closed-sales", <ClosedSales />)}
+              {guarded("/daily-overview", <DailyOverview />)}
+              {guarded("/time-clock", <TimeClock />)}
+              {guarded("/inventory", <Inventory />)}
+              {guarded("/services", <Services />)}
+              {guarded("/payment-methods", <PaymentMethods />)}
+              {guarded("/expenses", <Expenses />)}
+              {guarded("/shop-settings", <ShopSettings />)}
+              {guarded("/team", <TeamWorkers />)}
+              {guarded("/schedules", <Schedules />)}
+              {guarded("/attendance", <Attendance />)}
+              {guarded("/payroll", <Payroll />)}
+              {guarded("/my-schedule", <MySchedule />)}
+              {guarded("/my-attendance", <MyAttendance />)}
+              {guarded("/my-payslips", <MyPayslips />)}
+              {guarded("/trash", <Trash />)}
+              {guarded("/audit", <ShopAudit />)}
+              {guarded("/reporting", <Reporting />)}
+              {guarded("/financial-report", <FinancialReport />)}
 
-            {/* The console. Guarded by the same rolesForPath lookup as every
-                route above — the Admin group in navItems.js is what makes
-                these super-admin-only, on both the nav and the router. */}
-            {guarded("/admin/shops", <AdminShops />)}
-            {guarded("/admin/users", <AdminUsers />)}
-            {guarded("/admin/audit", <AdminAudit />)}
-          </Route>
-        </Routes>
-      </Router>
-      <Footer />
+              {/* The console. Guarded by the same rolesForPath lookup as every
+                  route above — the Admin group in navItems.js is what makes
+                  these super-admin-only, on both the nav and the router. */}
+              {guarded("/admin/shops", <AdminShops />)}
+              {guarded("/admin/users", <AdminUsers />)}
+              {guarded("/admin/audit", <AdminAudit />)}
+            </Route>
+          </Routes>
+        </Router>
+        <Footer />
+      </FeedbackProvider>
     </div>
   );
 }

@@ -2,6 +2,7 @@
 import { useEffect, useMemo, useState } from "react";
 import { Plus } from "lucide-react";
 import { useAdminShops } from "../hooks/useAdminShops";
+import { useFeedback } from "../context/FeedbackContext";
 import SearchInput from "../components/shared/SearchInput";
 import ConfirmDialog from "../components/shared/ConfirmDialog";
 import FilterTabs from "../components/shared/FilterTabs";
@@ -106,12 +107,15 @@ const AdminShops = () => {
    * shop — the admin has a shop with no logo, which they can fix by editing it,
    * and that is a better outcome than losing the shop.
    */
+  const { showSuccess, showError } = useFeedback();
+
   const handleCreate = async (shop, pendingLogo) => {
     const created = await createShop(shop);
     if (!created) return;
 
     if (pendingLogo) await saveShopLogo(created.id, pendingLogo);
     setIsAdding(false);
+    showSuccess(`Shop "${created.name || shop.name}" created.`, "Shop Created");
   };
 
   /**
@@ -140,6 +144,7 @@ const AdminShops = () => {
     }
 
     closeEdit();
+    showSuccess(`Shop "${updated.name || "settings"}" updated.`, "Shop Updated");
   };
 
   const closeEdit = () => {
@@ -154,8 +159,18 @@ const AdminShops = () => {
 
   const handleToggleConfirm = async () => {
     if (!togglingShop) return;
-    await setShopActive(togglingShop.id, !togglingShop.is_active);
+    const name = togglingShop.name;
+    const nextActive = !togglingShop.is_active;
+    const ok = await setShopActive(togglingShop.id, nextActive);
     setTogglingShop(null);
+    if (ok) {
+      showSuccess(
+        `Shop "${name}" ${nextActive ? "reactivated" : "deactivated"}.`,
+        "Shop Updated"
+      );
+    } else {
+      showError(`Could not update shop "${name}".`, "Update Failed");
+    }
   };
 
   const isFormOpen = isAdding || editingShop !== null;

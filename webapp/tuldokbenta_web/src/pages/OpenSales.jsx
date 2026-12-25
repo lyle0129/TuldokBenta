@@ -24,6 +24,7 @@ import {
 } from "../utils/storage";
 import { useActiveShopId } from "../hooks/useActiveShop";
 import { useShopProfile } from "../hooks/useShopProfile";
+import { useFeedback } from "../context/FeedbackContext";
 
 const OpenSales = () => {
   const { inventory } = useInventory();
@@ -41,6 +42,7 @@ const OpenSales = () => {
   const { nextInvoice } = useNextInvoice();
   const { createOpenSale, updateOpenSale, deleteOpenSale, paySale } =
     useSaleMutations();
+  const { showSuccess } = useFeedback();
 
   const [customerName, setCustomerName] = useState("");
   const [showCart, setShowCart] = useState(false);
@@ -117,6 +119,12 @@ const OpenSales = () => {
       // Belongs to the sale that just closed, not to the next customer.
       setCustomerName("");
       setShowCart(false);
+      showSuccess(
+        data?.invoice_number
+          ? `Invoice #${data.invoice_number} opened.`
+          : "Open sale created.",
+        "Sale Opened"
+      );
     } else {
       // Surfaced in the cart sheet rather than an alert(), so the cashier can
       // see which line the server complained about while fixing it.

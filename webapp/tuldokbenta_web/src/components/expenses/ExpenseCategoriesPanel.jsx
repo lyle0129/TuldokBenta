@@ -12,6 +12,7 @@ import {
 } from "lucide-react";
 import SearchInput from "../shared/SearchInput";
 import DeleteExpenseModal from "./DeleteExpenseModal";
+import { useFeedback } from "../../context/FeedbackContext";
 import {
   alertClass,
   inputClass,
@@ -105,6 +106,7 @@ const ExpenseCategoriesPanel = ({
   const [editingName, setEditingName] = useState("");
   const [deletingCategory, setDeletingCategory] = useState(null);
   const addInputRef = useRef(null);
+  const { showSuccess, showError } = useFeedback();
 
   useEffect(() => {
     if (focusAddSignal > 0) {
@@ -141,6 +143,7 @@ const ExpenseCategoriesPanel = ({
     if (!trimmed || isMutating) return;
     if (await onCreateCategory({ name: trimmed })) {
       setNewName("");
+      showSuccess(`Category "${trimmed}" added.`, "Category Added");
     }
   };
 
@@ -155,14 +158,17 @@ const ExpenseCategoriesPanel = ({
     if (await onUpdateCategory(id, { name: trimmed })) {
       setEditingId(null);
       setEditingName("");
+      showSuccess(`Category renamed to "${trimmed}".`, "Category Updated");
     }
   };
 
   const handleDeleteConfirm = async (reason) => {
     if (!deletingCategory) return;
+    const name = deletingCategory.name;
     const ok = await onDeleteCategory(deletingCategory.id, reason);
     if (ok) {
       setDeletingCategory(null);
+      showSuccess(`Category "${name}" moved to Recently Deleted.`, "Category Deleted");
     }
   };
 
@@ -363,9 +369,23 @@ const ExpenseCategoriesPanel = ({
                     <button
                       type="button"
                       disabled={isMutating}
-                      onClick={() =>
-                        onUpdateCategory(cat.id, { is_active: !cat.is_active })
-                      }
+                      onClick={async () => {
+                        const nextActive = !cat.is_active;
+                        const ok = await onUpdateCategory(cat.id, {
+                          is_active: nextActive,
+                        });
+                        if (ok) {
+                          showSuccess(
+                            `Category "${cat.name}" ${nextActive ? "activated" : "deactivated"}.`,
+                            "Category Updated"
+                          );
+                        } else {
+                          showError(
+                            `Could not update "${cat.name}".`,
+                            "Update Failed"
+                          );
+                        }
+                      }}
                       aria-pressed={Boolean(cat.is_active)}
                       className={rowActionClass(
                         cat.is_active

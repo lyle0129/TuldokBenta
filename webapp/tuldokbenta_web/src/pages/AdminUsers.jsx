@@ -2,6 +2,7 @@
 import { useEffect, useMemo, useState } from "react";
 import { Plus } from "lucide-react";
 import { useAdminUsers } from "../hooks/useAdminUsers";
+import { useFeedback } from "../context/FeedbackContext";
 import { useAdminShops, shopsById } from "../hooks/useAdminShops";
 import { useAuth } from "../hooks/useAuth";
 import SearchInput from "../components/shared/SearchInput";
@@ -125,34 +126,61 @@ const AdminUsers = () => {
 
   const activeCount = users.filter((u) => u.is_active).length;
 
+  const { showSuccess, showError } = useFeedback();
+
   const handleCreate = (user) => createUser(user);
 
   const handleEditSave = async (id, updates) => {
-    if (await updateUser(id, updates)) setEditingUser(null);
+    if (await updateUser(id, updates)) {
+      setEditingUser(null);
+      showSuccess("User updated.", "User Updated");
+    }
   };
 
   const handleAssignSave = async (id, shopIds) => {
-    if (await setUserShops(id, shopIds)) setAssigningUser(null);
+    if (await setUserShops(id, shopIds)) {
+      setAssigningUser(null);
+      showSuccess("Shop assignments updated.", "Shops Assigned");
+    }
   };
 
   const handlePermissionsSave = async (id, permissions) => {
-    if (await updateUserPermissions(id, permissions)) setPermissionsUser(null);
+    if (await updateUserPermissions(id, permissions)) {
+      setPermissionsUser(null);
+      showSuccess("User permissions updated.", "Permissions Updated");
+    }
   };
 
   const handleResetSave = (id, password) => resetPassword(id, password);
 
   // The confirm dialogs have nowhere to render an error, so a refusal surfaces
-  // in the page-level banner — the same split PaymentMethods uses.
+  // in the failure modal and page-level banner.
   const handleToggleConfirm = async () => {
     if (!togglingUser) return;
-    await setUserActive(togglingUser.id, !togglingUser.is_active);
+    const label = togglingUser.full_name || togglingUser.username;
+    const nextActive = !togglingUser.is_active;
+    const ok = await setUserActive(togglingUser.id, nextActive);
     setTogglingUser(null);
+    if (ok) {
+      showSuccess(
+        `User "${label}" ${nextActive ? "reactivated" : "deactivated"}.`,
+        "User Updated"
+      );
+    } else {
+      showError(`Could not update user "${label}".`, "Update Failed");
+    }
   };
 
   const handleDeleteConfirm = async () => {
     if (!deletingUser) return;
-    await deleteUser(deletingUser.id);
+    const label = deletingUser.full_name || deletingUser.username;
+    const ok = await deleteUser(deletingUser.id);
     setDeletingUser(null);
+    if (ok) {
+      showSuccess(`User "${label}" deleted.`, "User Deleted");
+    } else {
+      showError(`Could not delete user "${label}".`, "Delete Failed");
+    }
   };
 
   const openModal = (setter) => (user) => {

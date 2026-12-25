@@ -2,6 +2,7 @@
 import { useMemo, useState } from "react";
 import { Plus } from "lucide-react";
 import { usePaymentMethods } from "../hooks/usePaymentMethods";
+import { useFeedback } from "../context/FeedbackContext";
 import SearchInput from "../components/shared/SearchInput";
 import ConfirmDialog from "../components/shared/ConfirmDialog";
 import PaymentMethodsList from "../components/payment-methods/PaymentMethodsList";
@@ -67,25 +68,49 @@ const PaymentMethods = () => {
     reorderPaymentMethods(orderedIds);
   };
 
+  const { showSuccess, showError } = useFeedback();
+
   // Each form closes only on success, so a rejected write leaves the modal
   // open with the error rather than silently discarding what was typed.
   const handleCreate = async (method) => {
-    if (await createPaymentMethod(method)) setIsAdding(false);
+    if (await createPaymentMethod(method)) {
+      setIsAdding(false);
+      showSuccess(`"${method.label}" added.`, "Payment Method Added");
+    }
   };
 
   const handleEditSave = async (id, updates) => {
-    if (await updatePaymentMethod(id, updates)) setEditingMethod(null);
+    if (await updatePaymentMethod(id, updates)) {
+      setEditingMethod(null);
+      showSuccess("Payment method updated.", "Payment Method Updated");
+    }
   };
 
-  const handleToggleActive = (method) =>
-    updatePaymentMethod(method.id, { is_active: !method.is_active });
+  const handleToggleActive = async (method) => {
+    const nextActive = !method.is_active;
+    const ok = await updatePaymentMethod(method.id, { is_active: nextActive });
+    if (ok) {
+      showSuccess(
+        `"${method.label}" ${nextActive ? "activated" : "deactivated"}.`,
+        "Payment Method Updated"
+      );
+    } else {
+      showError(`Could not update "${method.label}".`, "Update Failed");
+    }
+  };
 
   // Always closes: the confirm dialog has nowhere to show an error, so a
-  // failure surfaces in the page-level banner instead.
+  // failure surfaces in the failure modal and page-level banner.
   const handleDeleteConfirm = async () => {
     if (!deletingMethod) return;
-    await deletePaymentMethod(deletingMethod.id);
+    const label = deletingMethod.label;
+    const ok = await deletePaymentMethod(deletingMethod.id);
     setDeletingMethod(null);
+    if (ok) {
+      showSuccess(`"${label}" moved to Recently Deleted.`, "Payment Method Deleted");
+    } else {
+      showError(`Could not delete "${label}".`, "Delete Failed");
+    }
   };
 
   const isFormOpen = isAdding || editingMethod !== null;

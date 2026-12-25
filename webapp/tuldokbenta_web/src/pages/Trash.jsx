@@ -1,7 +1,8 @@
-import React, { useEffect, useState } from "react";
+import React, { useState } from "react";
 import { ChevronDown, RotateCcw, Trash2 } from "lucide-react";
 import { useTrash } from "../hooks/useTrash";
 import { useAuth } from "../hooks/useAuth";
+import { useFeedback } from "../context/FeedbackContext";
 import { PERMISSIONS, hasPermission } from "../utils/permissions";
 import Modal from "../components/shared/Modal";
 import TrashItemDetails from "../components/trash/TrashItemDetails";
@@ -100,19 +101,13 @@ const Trash = () => {
   const [confirmingItem, setConfirmingItem] = useState(null);
   const [restoreError, setRestoreError] = useState(null);
   const [restoreShortages, setRestoreShortages] = useState([]);
-  const [feedback, setFeedback] = useState(null);
+  const { showSuccess } = useFeedback();
 
   const session = useAuth();
   const canRestore = hasPermission(session?.user, PERMISSIONS.TRASH_RESTORE);
 
   const { items, total, hasMore, isLoading, isFetching, error, restoreItem, isRestoring } =
     useTrash({ type, limit: PAGE_SIZE, offset });
-
-  useEffect(() => {
-    if (!feedback) return;
-    const timer = setTimeout(() => setFeedback(null), 4000);
-    return () => clearTimeout(timer);
-  }, [feedback]);
 
   const handleSelectType = (nextType) => {
     setType(nextType);
@@ -165,10 +160,11 @@ const Trash = () => {
     const restoredLabel = confirmingItem.label || `#${confirmingItem.id}`;
     const newInvoice = res.data?.invoice_number;
     setConfirmingItem(null);
-    setFeedback(
+    showSuccess(
       newInvoice
         ? `Restored "${restoredLabel}" as ${newInvoice}.`
-        : `Restored "${restoredLabel}".`
+        : `Restored "${restoredLabel}".`,
+      "Item Restored"
     );
   };
 
@@ -195,22 +191,6 @@ const Trash = () => {
           </span>
         )}
       </div>
-
-      {feedback && (
-        <div
-          role="status"
-          className="mb-4 rounded-lg border border-green-300 dark:border-green-800 bg-green-50 dark:bg-green-950 px-4 py-3 text-sm text-green-800 dark:text-green-200 flex items-center justify-between gap-3"
-        >
-          <span>{feedback}</span>
-          <button
-            type="button"
-            onClick={() => setFeedback(null)}
-            className="text-xs font-medium underline hover:no-underline"
-          >
-            Dismiss
-          </button>
-        </div>
-      )}
 
       {/* Entity Type Filter Tabs */}
       <div

@@ -28,6 +28,7 @@ import {
 import { ensureLegacyOfflineMigration } from "../utils/offlineMigration";
 import { effectiveOfflinePrefix } from "../utils/offlineConfig";
 import { useActiveShop } from "../hooks/useActiveShop";
+import { useFeedback } from "../context/FeedbackContext";
 import {
   rowCardClass,
   rowActionsClass,
@@ -72,6 +73,7 @@ const OpenSalesOffline = () => {
   // the queue is still on screen, and doesn't block the UI thread.
   const [status, setStatus] = useState(null); // { tone: "ok" | "error", text }
   const [query, setQuery] = useState("");
+  const { showSuccess, showError } = useFeedback();
 
   // Mutations only. useSales() used to drag three list fetches onto a page that
   // renders none of them — the last thing a flaky connection needs.
@@ -250,14 +252,15 @@ const OpenSalesOffline = () => {
   // 💾 Save to localStorage
   const saveOffline = () => {
     if (offlineConfig.enabled === false) {
-      setStatus({
-        tone: "error",
-        text: "Offline Mode is disabled for this shop.",
-      });
+      const msg = "Offline Mode is disabled for this shop.";
+      setStatus({ tone: "error", text: msg });
+      showError(msg, "Offline Mode Disabled");
       return;
     }
     if (!shopId) {
-      setStatus({ tone: "error", text: "Choose a shop before saving a sale." });
+      const msg = "Choose a shop before saving a sale.";
+      setStatus({ tone: "error", text: msg });
+      showError(msg, "No Shop Selected");
       return;
     }
 
@@ -277,7 +280,9 @@ const OpenSalesOffline = () => {
 
     const updated = [...sales, sale];
     if (!persist(updated)) {
-      setStatus({ tone: "error", text: "Could not write to offline storage." });
+      const msg = "Could not write to offline storage.";
+      setStatus({ tone: "error", text: msg });
+      showError(msg, "Save Failed");
       return;
     }
 
@@ -286,7 +291,8 @@ const OpenSalesOffline = () => {
     clearCart();
     setCustomerName("");
     setShowCart(false);
-    setStatus({ tone: "ok", text: `Sale ${sale.invoice_number} saved offline.` });
+    setStatus(null);
+    showSuccess(`Sale ${sale.invoice_number} saved offline.`, "Saved Offline");
   };
 
   const handleCheckout = () => {
@@ -346,26 +352,25 @@ const OpenSalesOffline = () => {
           // easy to walk past.
           setReassigned({ requested: sale.invoice_number, created: data });
         } else {
-          setStatus({
-            tone: "ok",
-            text: `Open Sale “${data?.invoice_number ?? sale.invoice_number}” created and removed from offline storage.`,
-          });
+          setStatus(null);
+          showSuccess(
+            `Open Sale “${data?.invoice_number ?? sale.invoice_number}” created and removed from offline storage.`,
+            "Synced to Server"
+          );
         }
       } else {
         // Kept in local storage so it can be retried. A duplicate invoice number is
         // no longer one of the reasons this fails — what's left is a genuine stock
         // shortage, or a server still out of reach.
-        setStatus({
-          tone: "error",
-          text: `Could not create “${sale.invoice_number}”: ${message} It is still saved offline.`,
-        });
+        const msg = `Could not create “${sale.invoice_number}”: ${message} It is still saved offline.`;
+        setStatus({ tone: "error", text: msg });
+        showError(msg, "Sync Failed");
       }
     } catch (error) {
       console.error("Error creating open sale:", error);
-      setStatus({
-        tone: "error",
-        text: `Unexpected error while creating “${sale.invoice_number}”.`,
-      });
+      const msg = `Unexpected error while creating “${sale.invoice_number}”.`;
+      setStatus({ tone: "error", text: msg });
+      showError(msg, "Sync Failed");
     } finally {
       syncingRef.current = false;
       setSyncingSale(null);
@@ -410,11 +415,14 @@ const OpenSalesOffline = () => {
     // "offline_sales", so the edit was reported as saved and then vanished on
     // reload. Both now go through the one shared key.
     if (!persist(updatedSales)) {
-      setStatus({ tone: "error", text: "Failed to update the queued sale." });
+      const msg = "Failed to update the queued sale.";
+      setStatus({ tone: "error", text: msg });
+      showError(msg, "Update Failed");
       return;
     }
     setEditingSale(null);
-    setStatus({ tone: "ok", text: "Queued sale updated." });
+    setStatus(null);
+    showSuccess("Queued sale updated.", "Sale Updated");
   };
 
   const visibleSales = useMemo(() => filterSales(sales, query), [sales, query]);
@@ -754,8 +762,15 @@ const OpenSalesOffline = () => {
         cancelLabel="Cancel"
         onCancel={() => setDeletingSale(null)}
         onConfirm={() => {
-          removeFromQueue(deletingSale);
+          const target = deletingSale;
+          removeFromQueue(target);
           setDeletingSale(null);
+          if (target) {
+            showSuccess(
+              `Queued sale ${target.invoice_number} deleted.`,
+              "Sale Deleted"
+            );
+          }
         }}
       />
     </div>

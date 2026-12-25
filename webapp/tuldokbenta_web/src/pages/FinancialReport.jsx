@@ -24,6 +24,7 @@ import {
 import { useClosedSalesWindow, useOpenSales } from "../hooks/useSales";
 import { useExpenseCategories, useExpenses } from "../hooks/useExpenses";
 import { useActiveShop } from "../hooks/useActiveShop";
+import { useFeedback } from "../context/FeedbackContext";
 import RangeStepper from "../components/reporting/RangeStepper";
 import ReportSalesList from "../components/reporting/ReportSalesList";
 import ChartTooltip from "../components/charts/ChartTooltip";
@@ -282,6 +283,8 @@ const FinancialReport = () => {
     setExpensePage(1);
   };
 
+  const { showSuccess } = useFeedback();
+
   const handleExportXlsx = async () => {
     setExporting(true);
     setExportError(null);
@@ -296,6 +299,7 @@ const FinancialReport = () => {
         filteredSales: pnl.activeSales,
         filteredExpenses: pnl.filteredExpenses,
       });
+      showSuccess("Excel report downloaded.", "Export Complete");
     } catch (err) {
       setExportError(err?.message || "Failed to export P&L report.");
     } finally {

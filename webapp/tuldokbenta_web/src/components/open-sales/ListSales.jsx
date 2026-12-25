@@ -9,6 +9,7 @@ import Pagination from "../shared/Pagination";
 import { useAuth } from "../../hooks/useAuth";
 import { PERMISSIONS, hasPermission } from "../../utils/permissions";
 import { useShopProfile } from "../../hooks/useShopProfile";
+import { useFeedback } from "../../context/FeedbackContext";
 import { filterSales } from "../../utils/filterSales";
 import { isFreeLine } from "../../utils/buildSaleItems";
 import { formatCurrency, formatDateTime, saleTotal } from "../../utils/format";
@@ -49,8 +50,7 @@ const ListSales = ({
 
   const [editError, setEditError] = useState(null);
   const [isSaving, setIsSaving] = useState(false);
-  const [showSuccessModal, setShowSuccessModal] = useState(false);
-  const [successMessage, setSuccessMessage] = useState("");
+  const { showSuccess, showError } = useFeedback();
 
   const [query, setQuery] = useState("");
   const [currentPage, setCurrentPage] = useState(1);
@@ -72,12 +72,6 @@ const ListSales = ({
     indexOfLastSale - salesPerPage,
     indexOfLastSale
   );
-
-  const flashSuccess = (message) => {
-    setSuccessMessage(message);
-    setShowSuccessModal(true);
-    setTimeout(() => setShowSuccessModal(false), 2000);
-  };
 
   const openEditModal = (sale) => {
     setEditingSale(sale);
@@ -103,7 +97,7 @@ const ListSales = ({
     }
 
     closeEditModal();
-    flashSuccess(`Invoice #${updatedSale.invoice_number} updated.`);
+    showSuccess(`Invoice #${updatedSale.invoice_number} updated.`, "Sale Updated");
   };
 
   // 🧾 Render
@@ -267,8 +261,17 @@ const ListSales = ({
         sale={payingSale}
         onClose={() => setPayingSale(null)}
         onConfirm={async (method) => {
-          await paySale(payingSale.id, method);
+          const target = payingSale;
+          const res = await paySale(target.id, method);
           setPayingSale(null);
+          if (res && res.ok === false) {
+            showError(res.message || "Could not process payment.", "Payment Failed");
+            return;
+          }
+          showSuccess(
+            `Invoice #${target.invoice_number} marked as paid.`,
+            "Payment Recorded"
+          );
         }}
       />
 
@@ -277,8 +280,17 @@ const ListSales = ({
         sale={deletingSale}
         onClose={() => setDeletingSale(null)}
         onConfirm={async (reason) => {
-          await deleteOpenSale(deletingSale.id, reason);
+          const target = deletingSale;
+          const res = await deleteOpenSale(target.id, reason);
           setDeletingSale(null);
+          if (res && res.ok === false) {
+            showError(res.message || "Could not delete sale.", "Delete Failed");
+            return;
+          }
+          showSuccess(
+            `Invoice #${target.invoice_number} moved to Recently Deleted.`,
+            "Sale Deleted"
+          );
         }}
       />
 
@@ -288,37 +300,6 @@ const ListSales = ({
         sale={correctingSale}
         onClose={() => setCorrectingSale(null)}
       />
-
-      {/* ✅ SUCCESS MODAL */}
-      {showSuccessModal && (
-        <div className="fixed inset-0 bg-black/40 dark:bg-black/60 backdrop-blur-sm flex items-center justify-center z-50">
-          <div className="bg-white dark:bg-gray-900 rounded-2xl shadow-xl p-6 sm:p-8 w-full max-w-sm text-center border border-gray-200 dark:border-gray-700 transition-all">
-            <div className="flex flex-col items-center space-y-3">
-              <div className="bg-green-100 dark:bg-green-800 text-green-600 dark:text-green-300 w-12 h-12 flex items-center justify-center rounded-full shadow-inner">
-                <svg
-                  xmlns="http://www.w3.org/2000/svg"
-                  className="w-6 h-6"
-                  fill="none"
-                  viewBox="0 0 24 24"
-                  stroke="currentColor"
-                  strokeWidth="2"
-                >
-                  <path
-                    strokeLinecap="round"
-                    strokeLinejoin="round"
-                    d="M5 13l4 4L19 7"
-                  />
-                </svg>
-              </div>
-
-              <h2 className="text-lg font-semibold text-green-600 dark:text-green-400">
-                Success!
-              </h2>
-              <p className="text-gray-700 dark:text-gray-300">{successMessage}</p>
-            </div>
-          </div>
-        </div>
-      )}
     </div>
   );
 };

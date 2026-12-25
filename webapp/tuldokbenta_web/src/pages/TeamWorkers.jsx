@@ -2,6 +2,7 @@
 import { useEffect, useMemo, useState } from "react";
 import { KeyRound, Pencil, Plus } from "lucide-react";
 import { useTeamWorkers } from "../hooks/useTeamWorkers";
+import { useFeedback } from "../context/FeedbackContext";
 import { useActiveShop } from "../hooks/useActiveShop";
 import SearchInput from "../components/shared/SearchInput";
 import ConfirmDialog from "../components/shared/ConfirmDialog";
@@ -349,14 +350,29 @@ const TeamWorkers = () => {
     setter(worker);
   };
 
+  const { showSuccess, showError } = useFeedback();
+
   const handleEditSave = async (id, updates) => {
-    if (await updateWorker(id, updates)) setEditingWorker(null);
+    if (await updateWorker(id, updates)) {
+      setEditingWorker(null);
+      showSuccess("Worker updated.", "Worker Updated");
+    }
   };
 
   const handleToggleConfirm = async () => {
     if (!togglingWorker) return;
-    await setWorkerActive(togglingWorker.id, !togglingWorker.is_active);
+    const label = togglingWorker.full_name || togglingWorker.username;
+    const nextActive = !togglingWorker.is_active;
+    const ok = await setWorkerActive(togglingWorker.id, nextActive);
     setTogglingWorker(null);
+    if (ok) {
+      showSuccess(
+        `Worker "${label}" ${nextActive ? "reactivated" : "deactivated"}.`,
+        "Worker Updated"
+      );
+    } else {
+      showError(`Could not update worker "${label}".`, "Update Failed");
+    }
   };
 
   const isFormOpen =

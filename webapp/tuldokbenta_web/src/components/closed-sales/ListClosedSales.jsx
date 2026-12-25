@@ -10,6 +10,7 @@ import { useAuth } from "../../hooks/useAuth";
 import { PERMISSIONS, hasPermission } from "../../utils/permissions";
 import { usePaymentMethods } from "../../hooks/usePaymentMethods";
 import { useShopProfile } from "../../hooks/useShopProfile";
+import { useFeedback } from "../../context/FeedbackContext";
 import { buildMethodLookup, resolveMethod } from "../../utils/paymentMethods";
 import {
   rowCardClass,
@@ -31,6 +32,7 @@ const ListClosedSales = ({
   const [editingSale, setEditingSale] = useState(null);
   const [deletingSale, setDeletingSale] = useState(null);
   const [correctingSale, setCorrectingSale] = useState(null);
+  const { showSuccess, showError } = useFeedback();
 
   // Date correction is available to super admins and managers with sales.correct_dates.
   const session = useAuth();
@@ -121,7 +123,20 @@ const ListClosedSales = ({
             <div className={rowActionsClass}>
               <button
                 type="button"
-                onClick={() => revertSale(sale.id)}
+                onClick={async () => {
+                  const res = await revertSale(sale.id);
+                  if (res && res.ok === false) {
+                    showError(
+                      res.message || "Could not revert sale.",
+                      "Revert Failed"
+                    );
+                    return;
+                  }
+                  showSuccess(
+                    `Invoice #${sale.invoice_number} reverted to Open Sales.`,
+                    "Sale Reverted"
+                  );
+                }}
                 className={rowActionClass(rowActionAccents.yellow)}
               >
                 Revert
@@ -182,13 +197,33 @@ const ListClosedSales = ({
       <EditClosedSaleModal
         sale={editingSale}
         onClose={() => setEditingSale(null)}
-        onSave={(patch) => updateClosedSale(editingSale.id, patch)}
+        onSave={async (patch) => {
+          const target = editingSale;
+          const res = await updateClosedSale(target.id, patch);
+          if (!res || res.ok !== false) {
+            showSuccess(
+              `Invoice #${target.invoice_number} updated.`,
+              "Sale Updated"
+            );
+          }
+          return res;
+        }}
       />
 
       <DeleteClosedSaleModal
         sale={deletingSale}
         onClose={() => setDeletingSale(null)}
-        onConfirm={(opts) => deleteClosedSale(deletingSale.id, opts)}
+        onConfirm={async (opts) => {
+          const target = deletingSale;
+          const res = await deleteClosedSale(target.id, opts);
+          if (!res || res.ok !== false) {
+            showSuccess(
+              `Invoice #${target.invoice_number} moved to Recently Deleted.`,
+              "Sale Deleted"
+            );
+          }
+          return res;
+        }}
       />
 
       {/* Invalidates for the SALE's shop, which need not be the active one —

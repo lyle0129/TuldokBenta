@@ -1,7 +1,14 @@
 import React from "react";
-import { render, screen, fireEvent, waitFor, within } from "@testing-library/react";
+import { render as rtlRender, screen, fireEvent, waitFor, within } from "@testing-library/react";
 import { describe, it, expect, vi, beforeEach } from "vitest";
+import { FeedbackProvider } from "../context/FeedbackContext";
 import Payroll from "../pages/Payroll";
+
+const render = (ui, options) =>
+  rtlRender(ui, {
+    wrapper: ({ children }) => <FeedbackProvider>{children}</FeedbackProvider>,
+    ...options,
+  });
 
 const mockUsePayProfiles = vi.fn();
 

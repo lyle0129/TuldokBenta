@@ -25,13 +25,16 @@ import { render as rtlRender, screen, fireEvent, waitFor, act } from "@testing-l
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import fc from "fast-check";
 import { BleProvider } from "../context/BleContext";
+import { FeedbackProvider } from "../context/FeedbackContext";
 import OpenSalesOffline from "../pages/OpenSalesOffline";
 
 const render = (ui, options) =>
   rtlRender(ui, {
     wrapper: ({ children }) => (
       <MemoryRouter>
-        <BleProvider>{children}</BleProvider>
+        <FeedbackProvider>
+          <BleProvider>{children}</BleProvider>
+        </FeedbackProvider>
       </MemoryRouter>
     ),
     ...options,

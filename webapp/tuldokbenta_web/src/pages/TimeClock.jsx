@@ -8,6 +8,7 @@ import {
   submitButtonClass,
 } from "../components/shared/fieldStyles";
 import { useActiveShop } from "../hooks/useActiveShop";
+import { useFeedback } from "../context/FeedbackContext";
 import {
   formatManilaDateTime,
   formatManilaTime,
@@ -48,8 +49,8 @@ const TimeClock = () => {
   const [shiftNote, setShiftNote] = useState("");
   const [breakByUser, setBreakByUser] = useState({});
   const [actionError, setActionError] = useState(null);
-  const [statusMessage, setStatusMessage] = useState(null);
   const [nowMs, setNowMs] = useState(() => Date.now());
+  const { showSuccess, showError } = useFeedback();
 
   useEffect(() => {
     if (openShifts.length === 0) return undefined;
@@ -89,7 +90,6 @@ const TimeClock = () => {
     if (isClockingIn || isClockingOut) return;
     resetError();
     setActionError(null);
-    setStatusMessage(null);
 
     const displayName = worker.full_name || worker.username;
     const res = await clockIn({
@@ -98,9 +98,9 @@ const TimeClock = () => {
     });
     if (res.ok) {
       setShiftNote("");
-      setStatusMessage(`${displayName} clocked in.`);
+      showSuccess(`${displayName} clocked in.`, "Clocked In");
     } else {
-      setActionError(res.message);
+      showError(res.message, "Clock In Failed");
     }
   };
 
@@ -108,7 +108,6 @@ const TimeClock = () => {
     if (isClockingIn || isClockingOut) return;
     resetError();
     setActionError(null);
-    setStatusMessage(null);
 
     const rawBreak = breakByUser[shift.user_id] ?? DEFAULT_BREAK_MINUTES;
     const parsedBreak = rawBreak === "" ? 0 : Number(rawBreak);
@@ -132,13 +131,14 @@ const TimeClock = () => {
         return copy;
       });
       const suggestion = res.data?.suggestion;
-      setStatusMessage(
+      showSuccess(
         suggestion
           ? `${displayName} clocked out (${suggestion.day_fraction} day, ${suggestion.ot_hours} OT hrs).`
-          : `${displayName} clocked out.`
+          : `${displayName} clocked out.`,
+        "Clocked Out"
       );
     } else {
-      setActionError(res.message);
+      showError(res.message, "Clock Out Failed");
     }
   };
 
@@ -171,15 +171,6 @@ const TimeClock = () => {
           </span>
         </div>
       </div>
-
-      {statusMessage && (
-        <div
-          role="status"
-          className="rounded-md border border-green-300 dark:border-green-800 bg-green-50 dark:bg-green-950 px-4 py-2.5 text-sm text-green-800 dark:text-green-200"
-        >
-          {statusMessage}
-        </div>
-      )}
 
       {(error || actionError || mutationError) && (
         <div role="alert" className={alertClass}>

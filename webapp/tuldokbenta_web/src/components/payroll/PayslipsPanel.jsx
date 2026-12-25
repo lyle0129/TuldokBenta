@@ -10,6 +10,7 @@ import {
   Trash2,
   AlertTriangle,
 } from "lucide-react";
+import { useFeedback } from "../../context/FeedbackContext";
 import { usePayProfiles } from "../../hooks/usePayProfiles";
 import {
   ADJUSTMENT_TYPE_META,
@@ -98,13 +99,11 @@ const PayslipsPanel = () => {
   // Delete draft modal state
   const [deleteTarget, setDeleteTarget] = useState(null);
   const [deleteReason, setDeleteReason] = useState("");
-
-  const [bannerMessage, setBannerMessage] = useState(null);
+  const { showSuccess } = useFeedback();
 
   const openCreateModal = () => {
     resetError();
     setCreateError(null);
-    setBannerMessage(null);
     setPreview(null);
     setSelectedAdjustmentIds([]);
     setAllowOverlap(false);
@@ -207,8 +206,9 @@ const PayslipsPanel = () => {
         res.data?.payslip?.full_name ||
         res.data?.payslip?.username ||
         "worker";
-      setBannerMessage(
-        `Created draft payslip #${res.data?.payslip?.id ?? ""} for ${workerName}.`
+      showSuccess(
+        `Created draft payslip #${res.data?.payslip?.id ?? ""} for ${workerName}.`,
+        "Payslip Created"
       );
       closeCreateModal();
     } else {
@@ -219,7 +219,6 @@ const PayslipsPanel = () => {
   const openStatusModal = (payslip, nextStatus) => {
     resetError();
     setStatusModalError(null);
-    setBannerMessage(null);
     setStatusModal({ payslip, nextStatus });
     setPostToExpenses(false);
     setPaidDate(nextStatus === "paid" ? manilaDateString() : "");
@@ -253,7 +252,10 @@ const PayslipsPanel = () => {
       const extra = payload.post_to_expenses
         ? " and posted Net Pay to Expenses (Salary)"
         : "";
-      setBannerMessage(`Payslip #${payslip.id} ${verb}${extra}.`);
+      showSuccess(
+        `Payslip #${payslip.id} ${verb}${extra}.`,
+        nextStatus === "paid" ? "Payslip Paid" : "Payslip Finalized"
+      );
       closeStatusModal();
     } else {
       setStatusModalError(res.message);
@@ -265,10 +267,11 @@ const PayslipsPanel = () => {
     const res = await deletePayslip(deleteTarget.id, deleteReason);
     if (res.ok) {
       const detachedCount = res.data?.detached_adjustment_ids?.length ?? 0;
-      setBannerMessage(
+      showSuccess(
         detachedCount > 0
           ? `Draft payslip #${deleteTarget.id} deleted (${detachedCount} adjustment(s) returned to unsettled pool).`
-          : `Draft payslip #${deleteTarget.id} deleted.`
+          : `Draft payslip #${deleteTarget.id} deleted.`,
+        "Draft Deleted"
       );
       setDeleteTarget(null);
       setDeleteReason("");
@@ -363,15 +366,6 @@ const PayslipsPanel = () => {
           />
         </div>
       </div>
-
-      {bannerMessage && (
-        <div
-          role="status"
-          className="rounded-md border border-green-300 dark:border-green-800 bg-green-50 dark:bg-green-950 px-4 py-2 text-sm text-green-800 dark:text-green-200"
-        >
-          {bannerMessage}
-        </div>
-      )}
 
       {(error || rangeInvalid) && (
         <div role="alert" className={alertClass}>

@@ -26,6 +26,7 @@ import {
   submitButtonClass,
 } from "../components/shared/fieldStyles";
 import { useActiveShop } from "../hooks/useActiveShop";
+import { useFeedback } from "../context/FeedbackContext";
 import {
   defaultAttendanceRange,
   formatManilaTime,
@@ -202,7 +203,7 @@ const Attendance = () => {
 
   const [deleteTarget, setDeleteTarget] = useState(null);
   const [deleteReason, setDeleteReason] = useState("");
-  const [statusMessage, setStatusMessage] = useState(null);
+  const { showSuccess, showError } = useFeedback();
 
   const openCreateModal = (prefill = {}) => {
     resetError();
@@ -380,7 +381,7 @@ const Attendance = () => {
         ...(includeShopId ? { shop_id: Number(form.shop_id) } : {}),
       });
       if (res.ok) {
-        setStatusMessage("Attendance log created.");
+        showSuccess("Attendance log created.", "Attendance Logged");
         closeEditorModal();
       } else {
         setFormError(res.message);
@@ -394,7 +395,7 @@ const Attendance = () => {
         ...(includeShopId ? { shop_id: Number(editingRow.shop_id) } : {}),
       });
       if (res.ok) {
-        setStatusMessage("Attendance log updated.");
+        showSuccess("Attendance log updated.", "Attendance Updated");
         closeEditorModal();
       } else {
         setFormError(res.message);
@@ -415,15 +416,16 @@ const Attendance = () => {
       targetShopId
     );
     if (res.ok) {
-      setStatusMessage("Attendance log deleted.");
+      showSuccess("Attendance log deleted.", "Attendance Deleted");
       setDeleteTarget(null);
       setDeleteReason("");
+    } else {
+      showError(res.message || "Could not delete attendance log.", "Delete Failed");
     }
   };
 
   const handleMonthChange = (nextMonth) => {
     if (!nextMonth || !/^\d{4}-\d{2}$/.test(nextMonth)) return;
-    setStatusMessage(null);
     setMonth(nextMonth);
   };
 
@@ -679,7 +681,6 @@ const Attendance = () => {
               type="date"
               value={from}
               onChange={(e) => {
-                setStatusMessage(null);
                 setFrom(e.target.value);
               }}
               className={inputClass}
@@ -695,7 +696,6 @@ const Attendance = () => {
               type="date"
               value={to}
               onChange={(e) => {
-                setStatusMessage(null);
                 setTo(e.target.value);
               }}
               className={inputClass}
@@ -744,15 +744,6 @@ const Attendance = () => {
           <span>
             No services have a fold count configured yet — edit Services to enable automatic fold commissions.
           </span>
-        </div>
-      )}
-
-      {statusMessage && (
-        <div
-          role="status"
-          className="rounded-md border border-green-300 dark:border-green-800 bg-green-50 dark:bg-green-950 px-4 py-2 text-sm text-green-800 dark:text-green-200"
-        >
-          {statusMessage}
         </div>
       )}
 

@@ -2,6 +2,7 @@
 import { useMemo, useState } from "react";
 import { Pencil, Plus, Trash2, Upload } from "lucide-react";
 import { useExpenseCategories, useExpenses } from "../hooks/useExpenses";
+import { useFeedback } from "../context/FeedbackContext";
 import SearchInput from "../components/shared/SearchInput";
 import ExpenseFormModal from "../components/expenses/ExpenseFormModal";
 import DeleteExpenseModal from "../components/expenses/DeleteExpenseModal";
@@ -92,6 +93,7 @@ const Expenses = () => {
   const [editingExpense, setEditingExpense] = useState(null);
   const [deletingExpense, setDeletingExpense] = useState(null);
   const [isImportingCsv, setIsImportingCsv] = useState(false);
+  const { showSuccess, showError } = useFeedback();
 
   const {
     categories,
@@ -178,9 +180,11 @@ const Expenses = () => {
     if (editingExpense) {
       if (await updateExpense(editingExpense.id, payload)) {
         setEditingExpense(null);
+        showSuccess("Expense updated.", "Expense Updated");
       }
     } else if (await createExpense(payload)) {
       setIsAddingExpense(false);
+      showSuccess("Expense recorded.", "Expense Added");
     }
   };
 
@@ -188,7 +192,18 @@ const Expenses = () => {
     if (!deletingExpense) return;
     if (await deleteExpense(deletingExpense.id, reason)) {
       setDeletingExpense(null);
+      showSuccess("Expense moved to Recently Deleted.", "Expense Deleted");
     }
+  };
+
+  const handleSeedCategories = async (template) => {
+    const ok = await seedCategories(template);
+    if (ok) {
+      showSuccess("Starter expense categories added.", "Categories Added");
+    } else {
+      showError("Could not add starter categories.", "Action Failed");
+    }
+    return ok;
   };
 
   const isExpenseModalOpen = isAddingExpense || editingExpense !== null;
@@ -270,7 +285,7 @@ const Expenses = () => {
           isMutating={isCategoryMutating}
           focusAddSignal={focusAddSignal}
           onCreateCategory={createCategory}
-          onSeedCategories={seedCategories}
+          onSeedCategories={handleSeedCategories}
           onUpdateCategory={updateCategory}
           onReorderCategories={reorderCategories}
           onDeleteCategory={deleteCategory}
@@ -285,7 +300,7 @@ const Expenses = () => {
                 </div>
               )}
               <StarterTemplateBanner
-                onSeed={seedCategories}
+                onSeed={handleSeedCategories}
                 onStartCustom={handleStartCustomCategory}
                 isMutating={isCategoryMutating}
               />

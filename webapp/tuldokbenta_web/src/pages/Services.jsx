@@ -3,6 +3,7 @@ import { useMemo, useState } from "react";
 import { Plus } from "lucide-react";
 import { useServices } from "../hooks/useServices";
 import { useInventory } from "../hooks/useInventory";
+import { useFeedback } from "../context/FeedbackContext";
 import SearchInput from "../components/shared/SearchInput";
 import ConfirmDialog from "../components/shared/ConfirmDialog";
 import ServicesList from "../components/services/ServicesList";
@@ -92,21 +93,35 @@ const Services = () => {
     reorderServices(orderedIds);
   };
 
+  const { showSuccess, showError } = useFeedback();
+
   // Each form closes only on success, so a rejected write leaves the modal
   // open with the error rather than silently discarding what was typed.
   const handleCreate = async (service) => {
-    if (await createService(service)) setIsAdding(false);
+    if (await createService(service)) {
+      setIsAdding(false);
+      showSuccess(`"${service.service_name}" added.`, "Service Added");
+    }
   };
 
   const handleEditSave = async (id, updates) => {
-    if (await updateService(id, updates)) setEditingService(null);
+    if (await updateService(id, updates)) {
+      setEditingService(null);
+      showSuccess("Service updated.", "Service Updated");
+    }
   };
 
   // Deleting used to fire straight from the row with no confirmation at all.
   const handleDeleteConfirm = async () => {
     if (!deletingService) return;
-    await deleteService(deletingService.id);
+    const name = deletingService.service_name;
+    const ok = await deleteService(deletingService.id);
     setDeletingService(null);
+    if (ok) {
+      showSuccess(`"${name}" moved to Recently Deleted.`, "Service Deleted");
+    } else {
+      showError(`Could not delete "${name}".`, "Delete Failed");
+    }
   };
 
   const isFormOpen = isAdding || editingService !== null;

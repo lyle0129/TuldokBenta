@@ -6,6 +6,7 @@ import {
   toApiTimestamp,
   toInputValue,
 } from "../../hooks/useCorrectSaleDates";
+import { useFeedback } from "../../context/FeedbackContext";
 import {
   labelClass,
   inputClass,
@@ -27,6 +28,7 @@ import {
  */
 const CorrectDatesModal = ({ table, sale, onClose }) => {
   const { correctDates, isSaving } = useCorrectSaleDates();
+  const { showSuccess } = useFeedback();
 
   const [createdAt, setCreatedAt] = useState("");
   const [paidAt, setPaidAt] = useState("");
@@ -61,6 +63,10 @@ const CorrectDatesModal = ({ table, sale, onClose }) => {
 
     const { ok, message } = await correctDates(table, sale, patch);
     if (ok) {
+      showSuccess(
+        `Dates updated for Invoice #${sale.invoice_number}.`,
+        "Dates Updated"
+      );
       onClose();
       return;
     }

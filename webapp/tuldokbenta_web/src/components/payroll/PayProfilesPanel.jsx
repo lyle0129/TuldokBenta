@@ -1,6 +1,7 @@
 // components/payroll/PayProfilesPanel.jsx
 import { useState } from "react";
 import { Pencil } from "lucide-react";
+import { useFeedback } from "../../context/FeedbackContext";
 import { usePayProfiles } from "../../hooks/usePayProfiles";
 import { formatCurrency } from "../../utils/format";
 import Modal from "../shared/Modal";
@@ -74,11 +75,10 @@ const PayProfilesPanel = () => {
 
   const [editing, setEditing] = useState(null);
   const [form, setForm] = useState(null);
-  const [statusMessage, setStatusMessage] = useState(null);
+  const { showSuccess } = useFeedback();
 
   const openEditor = (worker) => {
     resetError();
-    setStatusMessage(null);
     setEditing(worker);
     setForm({
       daily_rate: String(worker.daily_rate ?? 0),
@@ -102,7 +102,7 @@ const PayProfilesPanel = () => {
     const res = await saveProfile(editing.user_id, validation.value);
     if (res.ok) {
       const label = editing.full_name || editing.username;
-      setStatusMessage(`Saved pay profile for ${label}.`);
+      showSuccess(`Saved pay profile for ${label}.`, "Pay Profile Saved");
       setEditing(null);
       setForm(null);
     }
@@ -116,15 +116,6 @@ const PayProfilesPanel = () => {
           shift hour thresholds for each worker in this shop.
         </p>
       </div>
-
-      {statusMessage && (
-        <div
-          role="status"
-          className="rounded-md border border-green-300 dark:border-green-800 bg-green-50 dark:bg-green-950 px-4 py-2 text-sm text-green-800 dark:text-green-200"
-        >
-          {statusMessage}
-        </div>
-      )}
 
       {error && (
         <div role="alert" className={alertClass}>

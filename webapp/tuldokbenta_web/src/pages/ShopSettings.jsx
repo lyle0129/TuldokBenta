@@ -1,6 +1,7 @@
 // pages/ShopSettings.jsx
 import { useEffect, useState } from "react";
 import { useShopProfile } from "../hooks/useShopProfile";
+import { useFeedback } from "../context/FeedbackContext";
 import { useInventory } from "../hooks/useInventory";
 import { useServices } from "../hooks/useServices";
 import { useOfflineCatalog } from "../hooks/useOfflineCatalog";
@@ -60,6 +61,7 @@ const ShopSettings = () => {
 
   const [warning, setWarning] = useState(null);
   const [saved, setSaved] = useState(false);
+  const { showSuccess, showError } = useFeedback();
 
   // Seeded once the profile lands, and re-seeded whenever the server's copy
   // changes underneath — after a save, or after a switch to another shop.
@@ -130,13 +132,19 @@ const ShopSettings = () => {
       ...profileBody(form),
       offline_config: normalizeOfflineConfig(offlineConfig),
     });
-    if (!updated) return;
+    if (!updated) {
+      showError("Could not save receipt settings.", "Save Failed");
+      return;
+    }
 
     // The logo is its own request, made after the profile save so that a
     // rejected image cannot also lose the address that was just typed.
     if (pendingLogo !== undefined) {
       const ok = pendingLogo ? await uploadLogo(pendingLogo) : await removeLogo();
-      if (!ok) return;
+      if (!ok) {
+        showError("Could not update shop logo.", "Logo Update Failed");
+        return;
+      }
       setPendingLogo(undefined);
     }
 
@@ -145,6 +153,12 @@ const ShopSettings = () => {
     // server bothers to send it.
     setWarning(updated.warning ?? null);
     setSaved(true);
+    if (!updated.warning) {
+      showSuccess(
+        "Saved. New receipts print with these details.",
+        "Settings Saved"
+      );
+    }
   };
 
   return (
@@ -172,15 +186,6 @@ const ShopSettings = () => {
         {warning && (
           <div role="status" className={`${noticeClass} mb-4`}>
             {warning}
-          </div>
-        )}
-
-        {saved && !warning && (
-          <div
-            role="status"
-            className="rounded-md border border-green-300 dark:border-green-800 bg-green-50 dark:bg-green-950 px-4 py-2 text-sm text-green-700 dark:text-green-300 mb-4"
-          >
-            Saved. New receipts print with these details.
           </div>
         )}
 

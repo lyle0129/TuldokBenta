@@ -1,6 +1,7 @@
 import { useMemo, useState } from "react";
 import { Plus } from "lucide-react";
 import { useInventory } from "../hooks/useInventory";
+import { useFeedback } from "../context/FeedbackContext";
 import SearchInput from "../components/shared/SearchInput";
 import ConfirmDialog from "../components/shared/ConfirmDialog";
 import InventoryList, {
@@ -76,6 +77,8 @@ const Inventory = () => {
     return stock <= LOW_STOCK_THRESHOLD;
   }).length;
 
+  const { showSuccess, showError } = useFeedback();
+
   const moveItem = (id, direction) => {
     const index = inventory.findIndex((i) => i.id === id);
     const target = index + direction;
@@ -92,24 +95,40 @@ const Inventory = () => {
   // Each handler closes its modal only on success, so a rejected write leaves
   // the form open with the error banner rather than silently discarding it.
   const handleCreate = async (item) => {
-    if (await createInventoryItem(item)) setIsAdding(false);
+    if (await createInventoryItem(item)) {
+      setIsAdding(false);
+      showSuccess(`"${item.item_name}" added to inventory.`, "Item Added");
+    }
   };
 
   const handleEditSave = async (id, updates) => {
-    if (await updateInventoryItem(id, updates)) setEditingItem(null);
+    if (await updateInventoryItem(id, updates)) {
+      setEditingItem(null);
+      showSuccess("Inventory item updated.", "Item Updated");
+    }
   };
 
   const handleRestock = async (id, amount) => {
-    if (await restockInventoryItem(id, amount)) setRestockingItem(null);
+    const targetName = restockingItem?.item_name || "item";
+    if (await restockInventoryItem(id, amount)) {
+      setRestockingItem(null);
+      showSuccess(`Added +${amount} stock to "${targetName}".`, "Stock Updated");
+    }
   };
 
   // Unlike the forms above, this one always closes: there is no typed input to
   // lose, and ConfirmDialog has nowhere to show an error — a failure surfaces
-  // in the page banner instead.
+  // in the failure modal and page banner.
   const handleDeleteConfirm = async () => {
     if (!deletingItem) return;
-    await deleteInventoryItem(deletingItem.id);
+    const targetName = deletingItem.item_name;
+    const ok = await deleteInventoryItem(deletingItem.id);
     setDeletingItem(null);
+    if (ok) {
+      showSuccess(`"${targetName}" moved to Recently Deleted.`, "Item Deleted");
+    } else {
+      showError(`Could not delete "${targetName}".`, "Delete Failed");
+    }
   };
 
   // The three form modals render their own copy of the error, so the page
