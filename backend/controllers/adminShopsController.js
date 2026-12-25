@@ -35,6 +35,8 @@ import {
   prefixWarning,
   normalizeOfflineConfig,
 } from "../utils/shopProfile.js";
+import { normalizeLowStockConfig } from "../utils/lowStockConfig.js";
+import { parseShopTemplateOptions } from "../utils/shopTemplate.js";
 
 /**
  * The stable key a shop is filed under, normalised the same way
@@ -72,7 +74,7 @@ export const listShops = async (req, res) => {
 };
 
 // POST /api/admin/shops
-export const createShop = async (req, res) => {
+export const makeCreateShop = (db = sql, writeAudit = auditQuery) => async (req, res) => {
   try {
     const body = req.body ?? {};
 
@@ -92,15 +94,26 @@ export const createShop = async (req, res) => {
     const { error, profile } = readProfile(body);
     if (error) return res.status(400).json({ message: error });
 
-    // The id is reserved before anything is written, and this is the whole
-    // reason the handler looks like this. Both dependent inserts and the audit
-    // row need the new shop's id, and a neon-http statement cannot pass a
-    // RETURNING value to the next statement in the same batch — so the choice is
-    // to allocate the id up front and write all three atomically, or to insert
-    // the shop first and leave a window where it exists with no payment methods.
-    //
-    // A burned sequence value when the transaction fails is the entire cost.
-    const [{ id }] = await sql`
+    const templateOpts = parseShopTemplateOptions(body);
+    if (templateOpts.error) {
+      return res.status(400).json({ message: templateOpts.error });
+    }
+    const { templateShopId, copyInventory, copyServices, copyStock } = templateOpts;
+
+    let templateShop = null;
+    if (templateShopId) {
+      const [found] = await db`
+        SELECT id, name, slug FROM shops WHERE id = ${templateShopId}
+      `;
+      if (!found) {
+        return res.status(404).json({ message: "Template shop not found" });
+      }
+      templateShop = found;
+    }
+
+    // The id is reserved before anything is written so the shop row, seeded
+    // defaults, optional catalog clones, and audit row commit atomically.
+    const [{ id }] = await db`
       SELECT nextval(pg_get_serial_sequence('shops', 'id'))::int AS id
     `;
 
@@ -115,49 +128,172 @@ export const createShop = async (req, res) => {
       receipt_paper_width_mm: profile.receipt_paper_width_mm ?? 58,
       invoice_prefix: profile.invoice_prefix ?? "INV-",
       offline_config: profile.offline_config ?? normalizeOfflineConfig(null),
+      low_stock_config: profile.low_stock_config ?? normalizeLowStockConfig(null),
     };
 
-    const [rows] = await sql.transaction([
-      sql`
+    const txStatements = [
+      db`
         INSERT INTO shops (
           id, name, slug, address_line, contact_number, logo_url,
-          receipt_footer, receipt_paper_width_mm, invoice_prefix, offline_config
+          receipt_footer, receipt_paper_width_mm, invoice_prefix,
+          offline_config, low_stock_config
         ) VALUES (
           ${created.id}, ${created.name}, ${created.slug}, ${created.address_line},
           ${created.contact_number}, ${created.logo_url}, ${created.receipt_footer},
           ${created.receipt_paper_width_mm}, ${created.invoice_prefix},
-          ${JSON.stringify(created.offline_config)}::jsonb
+          ${JSON.stringify(created.offline_config)}::jsonb,
+          ${JSON.stringify(created.low_stock_config)}::jsonb
         )
         RETURNING ${shopColumns}
       `,
-      // Seeded in the same transaction, because a shop that exists but cannot
-      // take a payment is worse than a shop that failed to be created. The seed
-      // in initDB.js is guarded on the whole payment_methods table being empty,
-      // so it fires once ever and those rows belong to Shop 1 — a shop created
-      // here would otherwise open with an empty pay dialog and no obvious cause.
-      //
-      // Inventory and services are deliberately NOT copied from another shop. A
-      // new branch starts empty; cloning a catalog is a separate feature with
-      // its own questions (prices? stock? sort order?) that nobody has asked for.
-      sql`
+      db`
         INSERT INTO payment_methods (shop_id, code, label, icon, sort_order)
         VALUES (${id}, 'cash', 'Cash', 'banknote', 1),
                (${id}, 'gcash', 'GCash', 'smartphone', 2)
       `,
-      auditQuery(req, {
+    ];
+
+    if (templateShopId && (copyServices || copyInventory)) {
+      txStatements.push(db`
+        INSERT INTO commission_types (
+          shop_id, code, name, unit_label, default_rate, split_mode, calc_mode, is_active, sort_order
+        )
+        SELECT
+          ${id}, code, name, unit_label, default_rate, split_mode, calc_mode, is_active, sort_order
+        FROM commission_types
+        WHERE shop_id = ${templateShopId}
+          AND deleted_at IS NULL
+        ORDER BY sort_order ASC, id ASC
+      `);
+      txStatements.push(db`
+        INSERT INTO commission_types (
+          shop_id, code, name, unit_label, default_rate, split_mode, calc_mode, is_active, sort_order
+        )
+        SELECT ${id}, 'fold', 'Fold', 'fold', 0, 'even_on_duty', 'per_unit_rate', TRUE, 1
+        WHERE NOT EXISTS (
+          SELECT 1 FROM commission_types WHERE shop_id = ${id} AND code = 'fold' AND deleted_at IS NULL
+        )
+      `);
+      txStatements.push(db`
+        INSERT INTO commission_types (
+          shop_id, code, name, unit_label, default_rate, split_mode, calc_mode, is_active, sort_order
+        )
+        SELECT ${id}, 'item_sales', 'Item Sales', 'item', 0, 'even_on_duty', 'fixed_amount', TRUE, 2
+        WHERE NOT EXISTS (
+          SELECT 1 FROM commission_types WHERE shop_id = ${id} AND code = 'item_sales' AND deleted_at IS NULL
+        )
+      `);
+    } else {
+      txStatements.push(db`
+        INSERT INTO commission_types (
+          shop_id, code, name, unit_label, default_rate, split_mode, calc_mode, is_active, sort_order
+        )
+        VALUES
+          (${id}, 'fold', 'Fold', 'fold', 0, 'even_on_duty', 'per_unit_rate', TRUE, 1),
+          (${id}, 'item_sales', 'Item Sales', 'item', 0, 'even_on_duty', 'fixed_amount', TRUE, 2)
+      `);
+    }
+
+    let inventoryIdx = null;
+    if (templateShopId && copyInventory) {
+      inventoryIdx = txStatements.length;
+      txStatements.push(db`
+        INSERT INTO inventory (
+          shop_id, item_name, price, stock, item_classification,
+          sort_order, commission_enabled, commission_amount,
+          low_stock_notify, low_stock_threshold
+        )
+        SELECT
+          ${id}, item_name, price,
+          CASE WHEN ${copyStock}::boolean THEN stock ELSE 0 END,
+          item_classification, sort_order,
+          commission_enabled, commission_amount,
+          low_stock_notify, low_stock_threshold
+        FROM inventory
+        WHERE shop_id = ${templateShopId}
+          AND deleted_at IS NULL
+        ORDER BY sort_order NULLS LAST, id ASC
+        RETURNING id
+      `);
+    }
+
+    let servicesIdx = null;
+    if (templateShopId && copyServices) {
+      servicesIdx = txStatements.length;
+      txStatements.push(db`
+        INSERT INTO services (
+          shop_id, service_name, price, freebies, fold_count, sort_order
+        )
+        SELECT
+          ${id}, service_name, price, freebies, fold_count, sort_order
+        FROM services
+        WHERE shop_id = ${templateShopId}
+          AND deleted_at IS NULL
+        ORDER BY sort_order NULLS LAST, id ASC
+        RETURNING id
+      `);
+      txStatements.push(db`
+        INSERT INTO service_commissions (
+          shop_id, service_id, commission_type_id, units_per_qty, is_enabled
+        )
+        SELECT
+          ${id}, s_new.id, ct_new.id, sc_src.units_per_qty, sc_src.is_enabled
+        FROM service_commissions sc_src
+        JOIN services s_src
+          ON s_src.id = sc_src.service_id AND s_src.deleted_at IS NULL
+        JOIN services s_new
+          ON s_new.shop_id = ${id} AND s_new.service_name = s_src.service_name AND s_new.deleted_at IS NULL
+        JOIN commission_types ct_src
+          ON ct_src.id = sc_src.commission_type_id AND ct_src.deleted_at IS NULL
+        JOIN commission_types ct_new
+          ON ct_new.shop_id = ${id} AND ct_new.code = ct_src.code AND ct_new.deleted_at IS NULL
+        WHERE sc_src.shop_id = ${templateShopId}
+        ON CONFLICT (service_id, commission_type_id) DO NOTHING
+      `);
+    }
+
+    txStatements.push(
+      writeAudit(req, {
         action: ACTIONS.shop.create,
         shop_id: id,
         entity_type: "shop",
         entity_id: id,
         entity_label: created.slug,
-        changes: { after: created },
-      }),
-    ]);
+        changes: {
+          after: created,
+          ...(templateShop
+            ? {
+                template: {
+                  shop_id: Number(templateShop.id),
+                  slug: templateShop.slug,
+                  copy_inventory: copyInventory,
+                  copy_services: copyServices,
+                  copy_stock: copyStock,
+                },
+              }
+            : {}),
+        },
+      })
+    );
 
-    // The invoice sequence needs nothing: allocateInvoice COALESCEs a shop with
-    // no sales to 0 and hands out 1, so this shop's first receipt is its own
-    // prefix + 0001.
-    res.status(201).json(rows[0]);
+    const txResults = await db.transaction(txStatements);
+    const shopRow = txResults[0][0];
+
+    const payload = templateShop
+      ? {
+          ...shopRow,
+          cloned_from: {
+            shop_id: Number(templateShop.id),
+            name: templateShop.name,
+            inventory_count:
+              inventoryIdx !== null ? (txResults[inventoryIdx]?.length ?? 0) : 0,
+            services_count:
+              servicesIdx !== null ? (txResults[servicesIdx]?.length ?? 0) : 0,
+          },
+        }
+      : shopRow;
+
+    res.status(201).json(payload);
   } catch (error) {
     if (pgCode(error) === UNIQUE_VIOLATION) {
       return res.status(409).json({ message: "That shop slug is already taken" });
@@ -166,6 +302,8 @@ export const createShop = async (req, res) => {
     res.status(500).json({ message: "Internal Server Error" });
   }
 };
+
+export const createShop = makeCreateShop(sql, auditQuery);
 
 // PUT /api/admin/shops/:id
 export const updateShop = async (req, res) => {

@@ -30,12 +30,17 @@ const AddShopModal = ({
   open,
   onClose,
   onSubmit,
+  shops = [],
   existingSlugs = [],
   isSubmitting = false,
   errorMessage = null,
 }) => {
   const [form, setForm] = useState(EMPTY);
   const [slugTouched, setSlugTouched] = useState(false);
+  const [templateShopId, setTemplateShopId] = useState("");
+  const [copyInventory, setCopyInventory] = useState(true);
+  const [copyServices, setCopyServices] = useState(true);
+  const [copyStock, setCopyStock] = useState(false);
 
   // The shop has no id to upload against yet, so the picked file is held here
   // and sent by the page immediately after the create returns one.
@@ -45,6 +50,10 @@ const AddShopModal = ({
     if (open) {
       setForm(EMPTY);
       setSlugTouched(false);
+      setTemplateShopId("");
+      setCopyInventory(true);
+      setCopyServices(true);
+      setCopyStock(false);
       setPendingLogo(null);
     }
   }, [open]);
@@ -52,8 +61,18 @@ const AddShopModal = ({
   const name = form.name.trim();
   const slug = slugTouched ? slugifyCode(form.slug) : slugifyCode(name);
   const duplicate = existingSlugs.includes(slug);
+  const templateSelectionValid =
+    !templateShopId || copyInventory || copyServices;
+  const selectedTemplate = templateShopId
+    ? shops.find((s) => Number(s.id) === Number(templateShopId)) ?? null
+    : null;
 
-  const isValid = name !== "" && slug !== "" && slug.length <= 50 && !duplicate;
+  const isValid =
+    name !== "" &&
+    slug !== "" &&
+    slug.length <= 50 &&
+    !duplicate &&
+    templateSelectionValid;
 
   const pickLogo = (file, dataUrl) => {
     setPendingLogo(file);
@@ -62,7 +81,20 @@ const AddShopModal = ({
 
   const submit = () => {
     if (!isValid || isSubmitting) return;
-    onSubmit({ name, slug, ...profileBody(form) }, pendingLogo);
+    const payload = {
+      name,
+      slug,
+      ...profileBody(form),
+      ...(templateShopId
+        ? {
+            template_shop_id: Number(templateShopId),
+            copy_inventory: copyInventory,
+            copy_services: copyServices,
+            copy_stock: copyInventory && copyStock,
+          }
+        : {}),
+    };
+    onSubmit(payload, pendingLogo);
   };
 
   return (
@@ -144,14 +176,97 @@ const AddShopModal = ({
             )}
           </div>
 
+          {shops.length > 0 && (
+            <div className="rounded-lg border border-gray-200 dark:border-gray-700 bg-gray-50/70 dark:bg-gray-900/40 p-3.5 space-y-3">
+              <div>
+                <label className={labelClass} htmlFor="add-shop-template">
+                  Catalog Template (optional)
+                </label>
+                <select
+                  id="add-shop-template"
+                  value={templateShopId}
+                  onChange={(e) => setTemplateShopId(e.target.value)}
+                  disabled={isSubmitting}
+                  className={inputClass}
+                >
+                  <option value="">Start empty (no template)</option>
+                  {shops.map((s) => (
+                    <option key={s.id} value={String(s.id)}>
+                      {s.name}
+                      {s.is_active ? "" : " (Inactive)"}
+                    </option>
+                  ))}
+                </select>
+              </div>
+
+              {templateShopId !== "" && (
+                <div className="space-y-2 pt-1">
+                  <label className="flex items-center gap-2.5 cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={copyInventory}
+                      onChange={(e) => {
+                        const checked = e.target.checked;
+                        setCopyInventory(checked);
+                        if (!checked) setCopyStock(false);
+                      }}
+                      className="h-4 w-4 rounded border-gray-300 text-blue-600 focus:ring-blue-500"
+                    />
+                    <span className="text-sm font-medium text-gray-800 dark:text-gray-100">
+                      Copy inventory items
+                    </span>
+                  </label>
+
+                  {copyInventory && (
+                    <label className="flex items-center gap-2.5 pl-6 cursor-pointer">
+                      <input
+                        type="checkbox"
+                        checked={copyStock}
+                        onChange={(e) => setCopyStock(e.target.checked)}
+                        className="h-4 w-4 rounded border-gray-300 text-blue-600 focus:ring-blue-500"
+                      />
+                      <span className="text-xs text-gray-700 dark:text-gray-300">
+                        Copy current stock counts (otherwise start at 0)
+                      </span>
+                    </label>
+                  )}
+
+                  <label className="flex items-center gap-2.5 cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={copyServices}
+                      onChange={(e) => setCopyServices(e.target.checked)}
+                      className="h-4 w-4 rounded border-gray-300 text-blue-600 focus:ring-blue-500"
+                    />
+                    <span className="text-sm font-medium text-gray-800 dark:text-gray-100">
+                      Copy services &amp; commission links
+                    </span>
+                  </label>
+
+                  {!templateSelectionValid && (
+                    <p role="alert" className={noticeClass}>
+                      Select at least Inventory or Services to copy, or choose
+                      Start empty.
+                    </p>
+                  )}
+                </div>
+              )}
+            </div>
+          )}
+
           {/* Requirement 2.6. The payment-method seed in initDB.js fires once
               ever and its rows belong to Shop 1, so createShop seeds this shop's
-              own pair in the same transaction — worth saying, because an empty
-              pay dialog on a new branch has no obvious cause. */}
+              own pair in the same transaction. */}
           <p className={noticeClass}>
-            A new shop starts with Cash and GCash as its payment methods, and an
-            empty inventory and service list. Nothing is copied from another
-            shop.
+            {selectedTemplate && templateSelectionValid
+              ? `A new shop starts with Cash and GCash as its payment methods, and copies ${
+                  copyInventory && copyServices
+                    ? "inventory and services"
+                    : copyInventory
+                      ? "inventory"
+                      : "services"
+                } from “${selectedTemplate.name}”.`
+              : "A new shop starts with Cash and GCash as its payment methods, and an empty inventory and service list."}
           </p>
 
           <ShopProfileFields

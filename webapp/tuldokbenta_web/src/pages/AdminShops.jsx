@@ -115,7 +115,11 @@ const AdminShops = () => {
 
     if (pendingLogo) await saveShopLogo(created.id, pendingLogo);
     setIsAdding(false);
-    showSuccess(`Shop "${created.name || shop.name}" created.`, "Shop Created");
+    const cloned = created.cloned_from;
+    const message = cloned
+      ? `Shop "${created.name || shop.name}" created (copied ${cloned.inventory_count} items, ${cloned.services_count} services from ${cloned.name}).`
+      : `Shop "${created.name || shop.name}" created.`;
+    showSuccess(message, "Shop Created");
   };
 
   /**
@@ -279,6 +283,7 @@ const AdminShops = () => {
         open={isAdding}
         onClose={() => setIsAdding(false)}
         onSubmit={handleCreate}
+        shops={shops}
         existingSlugs={shops.map((s) => s.slug)}
         isSubmitting={isMutating}
         errorMessage={mutationError}
