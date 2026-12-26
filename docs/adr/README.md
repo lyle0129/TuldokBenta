@@ -11,13 +11,13 @@ This directory is the **normative architectural blueprint** for TuldokBenta's v2
 
 | ADR | Title | Scope | Status |
 |---|---|---|---|
-| [ADR-001](ADR-001-database-branching-and-zero-data-loss-migrations.md) | Database Branching & Zero-Data-Loss Migrations | Neon branch workflow, `initDB.js` idempotency invariants, MultiPOS Ticket 12 pre-flight check | Proposed |
-| [ADR-002](ADR-002-soft-deletes-and-trash-recovery.md) | Soft Deletes & Trash Recovery | `deleted_at`/`deleted_by`, partial unique index swaps, stock restock/re-deduct semantics, `/api/trash` & Recently Deleted UI | Proposed |
-| [ADR-003](ADR-003-granular-manager-permissions.md) | Granular Delegable Manager Permissions | `user_permissions`, frozen `PERMISSIONS` registry, JWT claim, `requirePermission`, shop-scoped delegated endpoints | Proposed |
-| [ADR-004](ADR-004-workforce-scheduling-attendance-and-payroll.md) | Workforce Scheduling, Attendance & Payroll | Manager↔worker link, `services.fold_count`, pay profiles, monthly duty schedule, flexible time in/out, split fold commissions, arbitrary-range payslips, CA deductions & Post-to-Expenses | Proposed |
-| [ADR-005](ADR-005-worker-daily-overview-eod.md) | Worker Daily Overview (End-of-Day View) | Low-cost `/daily-overview` locked to Today + Open Sales for worker EOD cash & ticket verification | Proposed |
-| [ADR-006](ADR-006-per-shop-offline-mode-and-sync.md) | Per-Shop Offline Mode & Auto-Sync | Retire Spincredible seed, auto-sync `localStorage`, DB-backed `shops.offline_config` | Proposed |
-| [ADR-007](ADR-007-universal-expenses-csv-import-pnl-and-xlsx-export.md) | Universal Expenses, CSV Import, P&L & XLSX Export | Per-shop `expense_categories` & `expenses`, 2-step RFC-4180 CSV importer with anomaly fixing, `/financial-report` (Cash/Accrual toggle), `exceljs` XLSX export | Proposed |
+| [ADR-001](ADR-001-database-branching-and-zero-data-loss-migrations.md) | Database Branching & Zero-Data-Loss Migrations | Neon branch workflow, `initDB.js` idempotency invariants, MultiPOS Ticket 12 pre-flight check | Implemented |
+| [ADR-002](ADR-002-soft-deletes-and-trash-recovery.md) | Soft Deletes & Trash Recovery | `deleted_at`/`deleted_by`, partial unique index swaps, stock restock/re-deduct semantics, `/api/trash` & Recently Deleted UI | Implemented (Refined) |
+| [ADR-003](ADR-003-granular-manager-permissions.md) | Granular Delegable Manager Permissions | `user_permissions`, frozen `PERMISSIONS` registry, JWT claim, `requirePermission`, shop-scoped delegated endpoints | Implemented |
+| [ADR-004](ADR-004-workforce-scheduling-attendance-and-payroll.md) | Workforce Scheduling, Attendance & Payroll | Manager↔worker link, generic commissions + item commissions, pay profiles, multi-shop duty schedule, Shop Time Clock allowlist, attendance, arbitrary-range payslips, CA deductions & Post-to-Expenses | Implemented (Refined) |
+| [ADR-005](ADR-005-worker-daily-overview-eod.md) | Worker Daily Overview (End-of-Day View) | Single-date EOD overview under **My Work** aligned with Reporting components & collapsible sections | Implemented (Refined) |
+| [ADR-006](ADR-006-per-shop-offline-mode-and-sync.md) | Per-Shop Offline Mode & Auto-Sync | Retire Spincredible seed, auto-sync `localStorage`, DB-backed `shops.offline_config` | Implemented |
+| [ADR-007](ADR-007-universal-expenses-csv-import-pnl-and-xlsx-export.md) | Universal Expenses, CSV Import, P&L & XLSX Export | Per-shop `expense_categories` & `expenses`, server-side ledger pagination, 2-step RFC-4180 CSV importer, `/financial-report` (Cash/Accrual toggle), `exceljs` XLSX export | Implemented (Refined) |
 
 Supporting operational guide:
 - [Runbook: Neon Database Branching, Localhost Isolation & Production Cutover](../runbooks/neon-branching-and-prod-cutover.md)
@@ -27,7 +27,7 @@ Supporting operational guide:
 ## Unified v2 Data Model Overview
 
 Existing production tables (9): `shops`, `open_sales`, `closed_sales`, `inventory`, `services`, `payment_methods`, `users`, `user_shops`, `audit_log`.
-New v2 tables (8): `user_permissions`, `expense_categories`, `expenses`, `worker_pay_profiles`, `duty_schedules`, `attendance_logs`, `payslips`, `payroll_adjustments`.
+New v2 tables (12): `user_permissions`, `expense_categories`, `expenses`, `worker_pay_profiles`, `duty_schedules`, `attendance_logs`, `payslips`, `payroll_adjustments`, `commission_types`, `service_commissions`, `worker_commission_rates`, `kiosk_clock_in_workers`.
 
 ```mermaid
 erDiagram
@@ -44,6 +44,9 @@ erDiagram
     shops ||--o{ attendance_logs : tracks
     shops ||--o{ payslips : issues
     shops ||--o{ payroll_adjustments : tracks
+    shops ||--o{ commission_types : defines
+    shops ||--o{ service_commissions : configures
+    shops ||--o{ worker_commission_rates : sets
 
     users ||--o{ user_shops : assigned_to
     users ||--o{ user_permissions : granted
@@ -53,6 +56,13 @@ erDiagram
     users ||--o{ attendance_logs : clocks
     users ||--o{ payslips : receives
     users ||--o{ payroll_adjustments : owes_or_earns
+    users ||--o{ worker_commission_rates : earns
+    users ||--o{ kiosk_clock_in_workers : kiosk_allows
+    users ||--o{ kiosk_clock_in_workers : allowed_on_kiosk
+
+    services ||--o{ service_commissions : triggers
+    commission_types ||--o{ service_commissions : mapped_by
+    commission_types ||--o{ worker_commission_rates : rated_by
 
     expense_categories ||--o{ expenses : categorizes
     payslips ||--o{ payroll_adjustments : settles
@@ -73,8 +83,8 @@ This table extends [MultiPOS Permission Matrix](../specs/multipos/00-overview.md
 | Till: read catalog, payment methods, open sales, create/edit/pay/soft-delete open sales | *(base)* | ✓ | ✓ | ✓ |
 | Closed sales: view, reprint, edit details, revert | *(base)* | ✓ | ✓ | ✓ |
 | Closed sales: **soft-delete** (with restock option) | *(role: manager+)* | — | ✓ | ✓ |
-| Worker Daily Overview (`/daily-overview` — Today + Open Sales) | *(base)* | ✓ | ✓ | ✓ |
-| Worker self-service: My Schedule, Clock In/Out, My Payslips | *(base)* | ✓ | ✓ | ✓ |
+| Worker Daily Overview (`/daily-overview` under **My Work** — single-date EOD view) | *(base)* | ✓ | ✓ | ✓ |
+| Worker self-service: My Schedule, My Attendance, My Payslips *(Time Clock requires `kiosk_clock_in_workers` allowlist)* | *(base)* | ✓ | ✓ | ✓ |
 | Manage Inventory, Services (incl. `fold_count`), Payment Methods, Shop & Offline Settings | *(role: manager+)* | — | ✓ | ✓ |
 | Sales Reporting (`/reporting`) & Sales XLSX export | *(role: manager+)* | — | ✓ | ✓ |
 | Manage Shop Workforce: schedules, attendance, pay profiles, payslips | *(role: manager+)* | — | ✓ | ✓ |
@@ -84,7 +94,7 @@ This table extends [MultiPOS Permission Matrix](../specs/multipos/00-overview.md
 | Consolidated Gross–Expense–Net P&L & P&L XLSX Export | `reports.pnl` | — | ✓* | ✓ |
 | View Shop-Scoped Audit Log (`GET /api/audit`) | `audit.view` | — | ⚙ | ✓ |
 | Correct `created_at` / `paid_at` on sales (assigned shops) | `sales.correct_dates` | — | ⚙ | ✓ |
-| Manage Worker accounts in own shops (create/edit/deactivate/reset pw) | `workers.manage` | — | ⚙ | ✓ |
+| Manage Worker accounts & Shop Time Clock allowlists in own shops (create/edit/deactivate/reset pw/kiosk access) | `workers.manage` | — | ⚙ | ✓ |
 | Cross-shop Admin Console: Shops, Managers/Super Admins, Global Audit (`/api/admin/*`) | *(role: super_admin)* | — | — | ✓ |
 
 > **Security Invariant:** No manager-accessible route may ever mount under `/api/admin/*`. Every delegated manager route mounts behind `requireRealAuth, resolveShop, requirePermission(...)` so shop scope is derived exclusively from `X-Shop-Id` verified against `req.user.shops`.
@@ -157,6 +167,21 @@ graph TD
 | **6 · Payroll** | `18` | Pure `backend/utils/payrollCalc.js` (with unit + `fast-check` property tests) + `payslips` & `payroll_adjustments` (CA/shortages) API + one-click Post to Expenses | ADR-004 | `10`, `17` |
 | | `19` | Frontend Manager Payroll/Payslip generator + CA tracker + Worker `/my-payslips` view | ADR-004 | `18` |
 | **7 · Cutover** | `20` | Fresh Neon `staging/v2-rehearsal` 2× boot verification, row-count audit, merge to `main`, deploy backend then frontend | ADR-001 | All |
+
+---
+
+## Post-Chunk-19 Refinements (Shipped on `feat/v2-refactor`)
+
+The following refinements shipped after the initial Chunk `00`–`19` build and are included in the staging rehearsal & production cutover (`Chunk 20`):
+
+- **Generic Per-Shop Commission Engine (`v2Commissions.js`):** Added `commission_types`, `service_commissions`, and `worker_commission_rates`, plus per-item sales commissions (`inventory.commission_enabled` / `commission_amount`) and `calc_mode` (`per_unit_rate` / `fixed_amount`). Boot 1 auto-seeds `fold` and `item_sales` per shop and backfills legacy fold data.
+- **Workforce & Multi-Shop Scheduling:** Multi-shop Duty Schedule grid + monthly Sun–Sat calendar view with shared shop color coding; Attendance calendar/list views with cross-shop assignment and 60-minute default break.
+- **Per-Account Shop Time Clock Allowlist (`kiosk_clock_in_workers`):** Shop accounts only display **Time Clock** and may only clock in/out workers explicitly assigned via **Admin → Users** or **Team Workers → Time Clock Access**.
+- **Soft-Delete & Trash Refinements:** Deleted sales immediately release their invoice number (retaining the original number in Trash metadata) and restore onto the shop's **next free** invoice number; Trash cards include an expandable details dropdown.
+- **Configurable Low-Stock Alert Engine (`v2LowStock.js`):** Per-shop `low_stock_config` (frequency, default threshold, roles, smart early alert) and per-item `low_stock_notify` / `low_stock_threshold`, periodic popup notifier, and `?filter=low` filter.
+- **Inventory & Sales UX:** Pack-based restock presets (`6`, `7`, `12`, `14`), out-of-stock blocking across catalog/edit picker/freebie selector, remaining stock counts in freebie dropdowns, multi-row freebie slot cap enforcement, and global action success/fail feedback modals.
+- **Shop Creation Template Cloning:** `AddShopModal` / `makeCreateShop` can atomically clone `commission_types`, `inventory`, `services`, and `service_commissions` from an existing shop (with optional stock copy).
+- **UI Redesign & Pagination:** Option A ("Clean Linen & Slate") boxy mobile-first redesign with shared UI primitives, server-side pagination + SQL summary on `GET /api/expenses` (20/page), and client-side pagination across `PayslipsPanel` (15), `AdjustmentsPanel` (15), `MyPayslips` (10), `Attendance` list (20), `MyAttendance` (20), and `Inventory` (20).
 
 ---
 

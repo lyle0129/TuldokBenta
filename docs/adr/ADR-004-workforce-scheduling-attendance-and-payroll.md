@@ -1,9 +1,11 @@
 # ADR-004: Workforce Scheduling, Attendance & Payroll / Payslip Tracker
 
-- **Status:** Proposed
+- **Status:** Implemented (with post-ADR refinements)
 - **Date:** 2026-12-12
 - **Chunks:** `15`, `16`, `17`, `18`, `19`
 - **Depends on:** [ADR-001](ADR-001-database-branching-and-zero-data-loss-migrations.md), [ADR-002](ADR-002-soft-deletes-and-trash-recovery.md), [ADR-003](ADR-003-granular-manager-permissions.md), [ADR-007](ADR-007-universal-expenses-csv-import-pnl-and-xlsx-export.md) *(for Chunk 18 Post-to-Expenses link)*
+
+> **Implementation Notes (v2 Shipped):** Extended with a generic per-shop Commission Engine (`commission_types`, `service_commissions`, `worker_commission_rates`) and per-item sales commissions (`item_sales` with `calc_mode = 'fixed_amount'`); multi-shop Duty Schedule & Attendance calendar/list views with shared shop color coding; cross-shop salary/duty assignment; per-account Shop Time Clock allowlist (`kiosk_clock_in_workers`); 60-minute default break; and client-side pagination on Attendance list (20/page), MyAttendance (20/page), PayslipsPanel (15/page), AdjustmentsPanel (15/page), and MyPayslips (10/page).
 
 ---
 

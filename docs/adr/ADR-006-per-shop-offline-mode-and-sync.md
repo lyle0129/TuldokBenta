@@ -1,6 +1,6 @@
 # ADR-006: Per-Shop Offline Mode Configuration & Auto-Sync
 
-- **Status:** Proposed
+- **Status:** Implemented
 - **Date:** 2026-12-12
 - **Chunks:** `09`
 - **Depends on:** [ADR-001](ADR-001-database-branching-and-zero-data-loss-migrations.md)

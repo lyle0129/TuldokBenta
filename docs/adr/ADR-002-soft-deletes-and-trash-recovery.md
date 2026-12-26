@@ -1,9 +1,11 @@
 # ADR-002: Soft Deletes & Trash Recovery
 
-- **Status:** Proposed
+- **Status:** Implemented (with post-ADR refinements)
 - **Date:** 2026-12-12
 - **Chunks:** `01`, `02`, `03`, `04`
 - **Depends on:** [ADR-001](ADR-001-database-branching-and-zero-data-loss-migrations.md)
+
+> **Implementation Notes (v2 Shipped):** Soft-deleted open and closed sales immediately **release** their invoice number for reuse while retaining the original number as memory in Trash metadata; restoring a sale allocates the shop's **next free** invoice number. Recently Deleted cards (`/trash`) also include an expandable dropdown displaying full line items and metadata.
 
 ---
 

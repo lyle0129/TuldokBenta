@@ -1,9 +1,11 @@
 # ADR-001: Database Branching & Zero-Data-Loss Migration Discipline
 
-- **Status:** Proposed
+- **Status:** Implemented
 - **Date:** 2026-12-12
 - **Applies to:** All v2 Chunks (`00`–`20`)
 - **Runbook:** [Neon Database Branching & Prod Cutover](../runbooks/neon-branching-and-prod-cutover.md)
+
+> **Implementation Notes (v2 Shipped):** MultiPOS Ticket 12 (`LEGACY_UNAUTH` removal and `CORS_ORIGIN` allowlist tightening in `backend/config/env.js`) is completed. Total new v2 tables grew from 8 to **12** across 8 additive schema modules loaded by `backend/config/initDB.js`: `v2SoftDeletes`, `v2Permissions`, `v2OfflineConfig`, `v2Expenses`, `v2Workforce`, `v2Payroll`, `v2Commissions`, and `v2LowStock`.
 
 ---
 

@@ -1,9 +1,11 @@
 # ADR-005: Worker Daily Overview (End-of-Day View)
 
-- **Status:** Proposed
+- **Status:** Implemented (with post-ADR refinements)
 - **Date:** 2026-12-12
 - **Chunks:** `08`
 - **Depends on:** [ADR-002](ADR-002-soft-deletes-and-trash-recovery.md) *(soft-delete filtered sales queries)*
+
+> **Implementation Notes (v2 Shipped):** Navigation for `/daily-overview` was moved from `Sales` to **My Work**, and the layout was unified with the Reporting page components locked to a single date with collapsible sections.
 
 ---
 

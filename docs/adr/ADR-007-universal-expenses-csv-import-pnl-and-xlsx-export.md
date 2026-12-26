@@ -1,9 +1,11 @@
 # ADR-007: Universal Expenses, CSV Import, Consolidated P&L & XLSX Export
 
-- **Status:** Proposed
+- **Status:** Implemented (with post-ADR refinements)
 - **Date:** 2026-12-12
 - **Chunks:** `10`, `11`, `12`, `13`, `14`
 - **Depends on:** [ADR-001](ADR-001-database-branching-and-zero-data-loss-migrations.md), [ADR-002](ADR-002-soft-deletes-and-trash-recovery.md), [ADR-003](ADR-003-granular-manager-permissions.md)
+
+> **Implementation Notes (v2 Shipped):** `GET /api/expenses` also supports opt-in server-side pagination (`paginated=true`, default 20/page) returning `{ items, total, limit, offset, summary }` with full-dataset SQL aggregates for `/expenses`, while preserving plain-array responses for legacy callers.
 
 ---
 

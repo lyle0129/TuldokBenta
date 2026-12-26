@@ -1,9 +1,11 @@
 # ADR-003: Granular Delegable Manager Permissions
 
-- **Status:** Proposed
+- **Status:** Implemented
 - **Date:** 2026-12-12
 - **Chunks:** `05`, `06`, `07`
 - **Depends on:** [ADR-001](ADR-001-database-branching-and-zero-data-loss-migrations.md), [ADR-002](ADR-002-soft-deletes-and-trash-recovery.md)
+
+> **Implementation Notes (v2 Shipped):** `workers.manage` also covers configuring per-account Shop Time Clock allowlists via `GET /api/team/workers/clock-in-candidates` and `PUT /api/team/workers/:id/kiosk-workers` (super admins may also configure any account via `PUT /api/admin/users/:id/kiosk-workers`).
 
 ---
 

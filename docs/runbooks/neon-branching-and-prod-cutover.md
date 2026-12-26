@@ -43,15 +43,22 @@ Compare the endpoint hostname in the copied URL (`ep-<branch-id>-pooler...neon.t
    For each implementation chunk (see [ADR README](../adr/README.md#chunked-implementation-roadmap)), optionally branch off `feat/v2-refactor` (e.g. `feat/v2-chunk-01-soft-delete-schema`) and merge back into `feat/v2-refactor` after tests pass.
 
 2. **Point `backend/.env` to `dev/v2-refactor`:**
-   Open `backend/.env` (gitignored) and set:
+   Open `backend/.env` (gitignored) and set the current variables enforced by `backend/config/env.js`:
    ```env
-   PORT=5001
-   NODE_ENV=development
+   # Required
    DATABASE_URL=postgresql://<user>:<pass>@<dev-v2-refactor-endpoint>.neon.tech/<db>?sslmode=require
    JWT_ACCESS_SECRET=<local-dev-secret-at-least-32-chars>
    JWT_REFRESH_SECRET=<different-local-dev-secret-at-least-32-chars>
-   LEGACY_UNAUTH=false
+
+   # Optional
+   PORT=5001
+   NODE_ENV=development
+   CORS_ORIGIN=http://localhost:5173
    ```
+   - `LEGACY_UNAUTH` was permanently removed in Ticket 12 / Chunk `00` and is no longer read.
+   - `JWT_ACCESS_SECRET` and `JWT_REFRESH_SECRET` must each be at least 32 characters and **different** values.
+   - If `CORS_ORIGIN` is unset, `backend/config/env.js` defaults to `http://localhost:5173`, `https://pos-spincredible.vercel.app`, and `https://multipos-orpin.vercel.app`. On production, confirm your live frontend URL is included (or set `CORS_ORIGIN` explicitly as a comma-separated list).
+   - Other optional env vars: `API_URL` (used by the production keep-alive cron), `AUDIT_RETENTION_DAYS` (unset by default = keep forever), and one-time bootstrap vars `SEED_SUPERADMIN_USERNAME` / `SEED_SUPERADMIN_PASSWORD` (only read when `users` is empty).
    - Never leave production `DATABASE_URL` commented inside `backend/.env`; keep production secrets only in your production host's environment panel.
 
 3. **Confirm frontend points to localhost:**
@@ -68,7 +75,7 @@ If test data gets messy mid-refactor, you can reset `dev/v2-refactor` cleanly to
 
 ---
 
-## 3. Pre-Cutover Production Rehearsal (Mandatory Before Merging to `main`)
+## 3. Pre-Cutover Production Rehearsal (Staging — Mandatory Before Merging to `main`)
 
 Because production continues accepting real client sales while `feat/v2-refactor` is developed, **never merge directly from `dev/v2-refactor` testing**. Rehearse against a brand-new snapshot of live production first:
 
@@ -85,40 +92,86 @@ Because production continues accepting real client sales while `feat/v2-refactor
    UNION ALL SELECT 'user_shops', COUNT(*) FROM user_shops
    UNION ALL SELECT 'audit_log', COUNT(*) FROM audit_log;
    ```
-3. **Boot 1 (Migration test):** Point local `backend/.env` to `staging/v2-rehearsal` and run `npm start`.
-   - Confirm clean startup (`✅ Database initialized successfully`) with zero errors.
+3. **Boot 1 (Migration test):** Point local `backend/.env` to `staging/v2-rehearsal` (double-check endpoint ID ≠ production!) and run `cd backend; npm start`.
+   - Confirm all 8 additive schema modules run cleanly (`v2SoftDeletes`, `v2Permissions`, `v2OfflineConfig`, `v2Expenses`, `v2Workforce`, `v2Payroll`, `v2Commissions`, `v2LowStock`) and logs print `✅ Database initialized successfully` with zero errors.
 4. **Boot 2 (Idempotency test):** Stop the server (`Ctrl+C`) and run `npm start` a second time.
    - Confirm clean startup with zero `duplicate_object`, `duplicate_table`, or constraint errors.
-5. **Re-run the row count query above:**
-   - Every existing table's count must match the pre-boot baseline **100%**.
-6. **Verify constraints & indexes:**
-   ```sql
-   SELECT indexname, indexdef
-   FROM pg_indexes
-   WHERE schemaname = 'public'
-     AND (indexname LIKE '%active_unique%' OR indexname LIKE 'idx_%')
-   ORDER BY tablename, indexname;
-   ```
-7. **Smoke-test the frontend** against `staging/v2-rehearsal`:
-   - Sign in as `super_admin`, `manager`, and `worker`.
-   - Verify existing open sales, closed sales, inventory, services, payment methods, and historical reporting totals match production.
-   - Exercise soft delete + restore, granular permissions, worker EOD overview, offline catalog sync, expenses + CSV import, P&L report + XLSX export, and schedule/attendance/payslip flows.
+5. **Post-boot SQL verification (run on `staging/v2-rehearsal`):**
+   - **Baseline row counts (must match Step 2 100%):** re-run the 9-table query above.
+   - **Verify all 12 new v2 tables exist:**
+     ```sql
+     SELECT table_name
+     FROM information_schema.tables
+     WHERE table_schema = 'public'
+       AND table_name IN (
+         'user_permissions',
+         'expense_categories',
+         'expenses',
+         'worker_pay_profiles',
+         'duty_schedules',
+         'attendance_logs',
+         'payslips',
+         'payroll_adjustments',
+         'commission_types',
+         'service_commissions',
+         'worker_commission_rates',
+         'kiosk_clock_in_workers'
+       )
+     ORDER BY table_name;
+     ```
+     Expect **12 rows**.
+   - **Verify auto-seeded commission defaults & shop JSONB configs:**
+     ```sql
+     SELECT shop_id, code, name, calc_mode
+     FROM commission_types
+     ORDER BY shop_id, sort_order;
+
+     SELECT id, name, timezone, offline_config, low_stock_config
+     FROM shops
+     ORDER BY id;
+     ```
+     Expect `fold` (`per_unit_rate`) and `item_sales` (`fixed_amount`) per shop, plus non-null `timezone`, `offline_config`, and `low_stock_config`.
+   - **Verify constraints & indexes:**
+     ```sql
+     SELECT indexname, indexdef
+     FROM pg_indexes
+     WHERE schemaname = 'public'
+       AND (indexname LIKE '%active_unique%' OR indexname LIKE 'idx_%')
+     ORDER BY tablename, indexname;
+     ```
+6. **Run the Staging Smoke-Test Checklist** against `staging/v2-rehearsal`:
+   Start the frontend (`cd webapp\tuldokbenta_web; npm run dev`) pointed at `http://localhost:5001/api`, and verify as `super_admin`, `manager`, and `worker` / shop phone:
+   - **Auth & baseline parity:** Sign in as each role, switch active shops, confirm existing open sales, closed sales, inventory, services, payment methods, and historical Reporting totals match production.
+   - **Till & Sales:** Confirm out-of-stock items are disabled (unpressable) across Catalog, Edit Sale picker, and Freebie selector; freebie dropdowns show remaining stock; multi-row freebie slot caps block over-claiming; global success/fail feedback modals fire on actions.
+   - **Soft Deletes & Trash (`/trash`):** Soft-delete a test open/closed sale — confirm its invoice number is immediately freed for new sales; expand the Trash row dropdown to inspect line items/details; restore it and confirm it lands on the shop's **next free** invoice number.
+   - **Inventory:** Test pack-based restock presets (`6`, `7`, `12`, `14`), per-item commission settings, `Low-Stock Alerts` modal, `Low Stock Only` filter (`?filter=low`), periodic low-stock popup, and pagination (20/page).
+   - **Expenses & P&L:** Verify `/expenses` server-side pagination (20/page) with full-dataset KPI summary totals, CSV import deduplication, `/financial-report` Cash/Accrual P&L toggle, and XLSX export on both `/reporting` and `/financial-report`.
+   - **Workforce & Payroll:** Test multi-shop Duty Schedule grid + monthly calendar view with shop color coding; Attendance calendar/list views (paginated 20/page) + 60-minute default break; generic Commission Engine (`fold`, `item_sales`, custom types) across Payroll, Services, Inventory, Attendance, and Payslips; Payroll & Adjustments (`2 gives` CA selection, paginated 15/page); worker views `/my-schedule`, `/my-attendance` (paginated 20/page), and `/my-payslips` (paginated 10/page).
+   - **Shop Time Clock Allowlist:** Configure allowed workers for a shop worker account via **Admin → Users** or **Team Workers → Time Clock Access**; confirm `Time Clock` appears only when configured and can clock assigned workers in/out.
+   - **Daily Overview, Offline & Shops:** Verify `/daily-overview` (under **My Work**), offline catalog auto-sync & **Shop Settings → Offline Mode**, creating a shop using another shop as template (`AddShopModal`), and mobile Option A boxy UI layout on narrow viewport widths.
 
 ---
 
-## 4. Production Cutover & Rollback Posture
+## 4. Production Cutover, Day-1 Setup & Rollback Posture
 
-1. **Pre-deploy snapshot:** Neon automatically keeps point-in-time recovery (PITR) history, and you may also create a named safety branch `backup/pre-v2-cutover` from `main` right before deploy (takes 2 seconds, zero downtime).
+1. **Pre-deploy snapshot:** Neon automatically keeps point-in-time recovery (PITR) history; also create a named safety branch `backup/pre-v2-cutover` from `main` right before deploy (takes 2 seconds, zero downtime).
 2. **Merge & deploy backend first:**
    - Merge `feat/v2-refactor` → `main`.
-   - Deploy backend; inspect deploy logs to confirm `✅ Database initialized successfully` and `GET /api/health` returns `200 { "status": "ok" }`.
+   - Deploy backend; verify `CORS_ORIGIN` on the host includes your production frontend origin.
+   - Inspect deploy logs to confirm `✅ Database initialized successfully` and `GET /api/health` returns `200 { "status": "ok" }`.
    - Because every v2 schema change is **strictly additive**, the previous frontend bundle continues working cleanly during the brief window before the new frontend finishes building.
 3. **Deploy frontend:**
-   - Trigger/confirm frontend deploy (Vercel).
+   - Trigger/confirm frontend deploy (Vercel). Note that `webapp/tuldokbenta_web/package.json` includes `exceljs` and `papaparse`, which Vercel installs automatically during build.
    - Verify login, active shop switching, till checkout, and new routes on production.
-4. **Post-cutover cleanup:**
+4. **Mandatory Day-1 Post-Cutover Setup Checklist:**
+   - [ ] **Configure Shop Time Clock Access (`kiosk_clock_in_workers`):** Shop worker accounts (e.g. `spincredible-shop`) start with an **empty** allowlist (`can_use_time_clock: false`) and will **not** see Time Clock in the nav until a `super_admin` or manager with `workers.manage` assigns allowed workers via **Admin → Users** or **Team Workers → Time Clock Access**.
+   - [ ] **Review Low-Stock Alert Settings per shop:** `shops.low_stock_config` defaults to **ON** (`default_threshold: 5`, `reminder_interval_hours: 5`, `include_out_of_stock: true`, all roles). Open **Inventory → Low-Stock Alerts** to mute (`No notif`) items that shouldn't pop up (e.g., giveaways/plastics) or adjust thresholds/frequency.
+   - [ ] **Configure Commissions & Pay Profiles:** Set `fold` / `item_sales` / custom commission rates and worker pay profiles in **Payroll → Commissions**, **Services**, **Inventory**, and **Payroll → Pay Profiles**.
+   - [ ] **Review Delegable Manager Permissions:** Open **Admin → Users** if any branch managers should receive `trash.restore`, `audit.view`, `sales.correct_dates`, or `workers.manage`.
+5. **Post-cutover cleanup:**
+   - Remember to point local `backend/.env` back to `dev/v2-refactor` (or delete staging credentials) after rehearsal.
    - After 24–72 hours of healthy production operation, delete the temporary Neon branches (`dev/v2-refactor`, `staging/v2-rehearsal`, `backup/pre-v2-cutover`) so you don't pay for idle storage/compute.
-5. **Rollback posture:**
+6. **Rollback posture:**
    - **Frontend rollback:** Redeploy the previous frontend commit/deployment on Vercel.
    - **Backend rollback:** Redeploy the previous backend commit — because v2 never drops existing columns or tables, the older backend remains schema-compatible (provided partial unique indexes enforce at least the same uniqueness for active rows).
    - **Emergency DB recovery:** Restore from Neon PITR or promote `backup/pre-v2-cutover` only in catastrophic scenarios (note any sales created after cutover would need reconciliation).
