@@ -627,14 +627,145 @@ const readBucket = (source, key) => {
 };
 
 /**
+ * Resolves a worker row's explicit override value for a commission `code`,
+ * falling back to legacy `fold_share_override` when `code === "fold"`.
+ */
+export function resolveRowCommissionOverride(row, code) {
+  const safeOverrides = parseJsonObject(row?.commission_overrides);
+  const raw =
+    safeOverrides[code] !== undefined &&
+    safeOverrides[code] !== null &&
+    safeOverrides[code] !== ""
+      ? Number(safeOverrides[code])
+      : code === "fold" &&
+          row?.fold_share_override !== null &&
+          row?.fold_share_override !== undefined &&
+          row?.fold_share_override !== ""
+        ? Number(row.fold_share_override)
+        : null;
+  return raw !== null && Number.isFinite(raw) ? round2(raw) : null;
+}
+
+const incrementMapCount = (outer, key, code, delta = 1) => {
+  let inner = outer.get(key);
+  if (!inner) {
+    inner = new Map();
+    outer.set(key, inner);
+  }
+  inner.set(code, (inner.get(code) ?? 0) + delta);
+};
+
+const addMapRound2 = (outer, key, code, delta) => {
+  let inner = outer.get(key);
+  if (!inner) {
+    inner = new Map();
+    outer.set(key, inner);
+  }
+  inner.set(code, round2((inner.get(code) ?? 0) + delta));
+};
+
+/**
+ * Single-pass pool builder for remainder-splitting commission overrides across
+ * a day's (or shop+day's) attendance logs.
+ *
+ * Accepts `activeTypes` as either an array of commission types or a resolver
+ * function `(row) => commissionTypes[]` for multi-shop queries.
+ */
+export function buildDailyCommissionPools(
+  logRows = [],
+  activeTypes = [],
+  {
+    getDisabledCodes = () => [],
+    getGroupKey = (row) => String(row?.work_date ?? "").slice(0, 10),
+  } = {}
+) {
+  const onDutyCountByKey = new Map();
+  const overriddenFoldsByKey = new Map();
+  const nonOverriddenFoldsOnDutyByKey = new Map();
+  const eligibleOnDutyByKeyCode = new Map();
+  const eligibleFractionByKeyCode = new Map();
+  const overriddenUnitsByKeyCode = new Map();
+  const nonOverriddenOnDutyByKeyCode = new Map();
+  const nonOverriddenFractionByKeyCode = new Map();
+
+  for (const row of Array.isArray(logRows) ? logRows : []) {
+    if (!row || (row.deleted_at !== null && row.deleted_at !== undefined)) {
+      continue;
+    }
+    const key = getGroupKey(row);
+    const frac = Number(row.day_fraction);
+    const isOnDuty = Number.isFinite(frac) && frac > 0;
+
+    // Legacy fold-only fallback tracking
+    const foldOverride = resolveRowCommissionOverride(row, "fold");
+    if (foldOverride !== null) {
+      overriddenFoldsByKey.set(
+        key,
+        round2((overriddenFoldsByKey.get(key) ?? 0) + foldOverride)
+      );
+    }
+    if (isOnDuty) {
+      onDutyCountByKey.set(key, (onDutyCountByKey.get(key) ?? 0) + 1);
+      if (foldOverride === null) {
+        nonOverriddenFoldsOnDutyByKey.set(
+          key,
+          (nonOverriddenFoldsOnDutyByKey.get(key) ?? 0) + 1
+        );
+      }
+    }
+
+    const rowTypes =
+      typeof activeTypes === "function" ? activeTypes(row) : activeTypes;
+    if (!Array.isArray(rowTypes) || rowTypes.length === 0) continue;
+
+    const disabledCodes = new Set(getDisabledCodes(row));
+    for (const ct of rowTypes) {
+      if (!ct || ct.is_active === false) continue;
+      const code = String(ct.code);
+      const override = resolveRowCommissionOverride(row, code);
+      const hasOverride = override !== null;
+
+      if (hasOverride) {
+        addMapRound2(overriddenUnitsByKeyCode, key, code, override);
+      }
+
+      if (isOnDuty && !disabledCodes.has(code)) {
+        incrementMapCount(eligibleOnDutyByKeyCode, key, code, 1);
+        addMapRound2(eligibleFractionByKeyCode, key, code, frac);
+        if (!hasOverride) {
+          incrementMapCount(nonOverriddenOnDutyByKeyCode, key, code, 1);
+          addMapRound2(nonOverriddenFractionByKeyCode, key, code, frac);
+        }
+      }
+    }
+  }
+
+  return {
+    onDutyCountByKey,
+    overriddenFoldsByKey,
+    nonOverriddenFoldsOnDutyByKey,
+    eligibleOnDutyByKeyCode,
+    eligibleFractionByKeyCode,
+    overriddenUnitsByKeyCode,
+    nonOverriddenOnDutyByKeyCode,
+    nonOverriddenFractionByKeyCode,
+  };
+}
+
+/**
  * Computes itemized daily commission splits, overrides, and earnings for one
- * worker on one date.
+ * worker on one date. When remainder-pool arguments are supplied, explicit
+ * overrides are subtracted from `shopDayUnits` and the remaining pool is split
+ * among non-overridden eligible on-duty workers.
  */
 export function computeDailyCommissionSplits({
   activeTypes = [],
   shopDayUnitsByCode = null,
   eligibleOnDutyByCode = null,
   eligibleDayFractionSumByCode = null,
+  overriddenUnitsByCode = null,
+  nonOverriddenOnDutyByCode = null,
+  nonOverriddenDayFractionSumByCode = null,
   dayFraction = 0,
   workerRatesByCode = new Map(),
   overrides = {},
@@ -675,19 +806,16 @@ export function computeDailyCommissionSplits({
     const shopDayUnits = round2(readBucket(shopDayUnitsByCode, code));
     const eligibleCount = readBucket(eligibleOnDutyByCode, code);
     const eligibleFractionSum = readBucket(eligibleDayFractionSumByCode, code);
-
-    let autoShare = 0;
-    if (isEnabled && fraction > 0 && splitMode !== "manual") {
-      if (splitMode === "proportional_day_fraction") {
-        autoShare =
-          eligibleFractionSum > 0
-            ? round2((shopDayUnits * fraction) / eligibleFractionSum)
-            : 0;
-      } else {
-        autoShare =
-          eligibleCount > 0 ? round2(shopDayUnits / eligibleCount) : 0;
-      }
-    }
+    const overriddenSum = overriddenUnitsByCode
+      ? round2(readBucket(overriddenUnitsByCode, code))
+      : 0;
+    const nonOverriddenCount = nonOverriddenOnDutyByCode
+      ? readBucket(nonOverriddenOnDutyByCode, code)
+      : eligibleCount;
+    const nonOverriddenFractionSum = nonOverriddenDayFractionSumByCode
+      ? readBucket(nonOverriddenDayFractionSumByCode, code)
+      : eligibleFractionSum;
+    const remainingPool = round2(Math.max(0, shopDayUnits - overriddenSum));
 
     const rawOverride =
       safeOverrides[code] !== undefined && safeOverrides[code] !== null && safeOverrides[code] !== ""
@@ -701,6 +829,32 @@ export function computeDailyCommissionSplits({
 
     const hasOverride = rawOverride !== null && Number.isFinite(rawOverride);
     const override = hasOverride ? round2(rawOverride) : null;
+
+    let autoShare = 0;
+    if (isEnabled && fraction > 0 && splitMode !== "manual") {
+      if (hasOverride) {
+        if (splitMode === "proportional_day_fraction") {
+          autoShare =
+            eligibleFractionSum > 0
+              ? round2((shopDayUnits * fraction) / eligibleFractionSum)
+              : 0;
+        } else {
+          autoShare =
+            eligibleCount > 0 ? round2(shopDayUnits / eligibleCount) : 0;
+        }
+      } else if (splitMode === "proportional_day_fraction") {
+        autoShare =
+          nonOverriddenFractionSum > 0
+            ? round2((remainingPool * fraction) / nonOverriddenFractionSum)
+            : 0;
+      } else {
+        autoShare =
+          nonOverriddenCount > 0
+            ? round2(remainingPool / nonOverriddenCount)
+            : 0;
+      }
+    }
+
     const effectiveUnits = hasOverride ? override : autoShare;
     const amount = isFixedAmount
       ? round2(effectiveUnits)

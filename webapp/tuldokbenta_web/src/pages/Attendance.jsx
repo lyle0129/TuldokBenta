@@ -1437,6 +1437,11 @@ const Attendance = () => {
                 <span className={labelClass}>
                   Commission Overrides / Manual Triggers (optional)
                 </span>
+                <p className="text-[11px] text-gray-500 dark:text-gray-400 mt-0.5">
+                  Leave blank for auto split. Overriding one worker subtracts
+                  their share from the day&apos;s pool and splits the remainder
+                  across the other on-duty workers.
+                </p>
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 mt-1">
                   {commissionTypes.map((ct) => {
                     const existingEntry = editingRow?.commissions?.find(

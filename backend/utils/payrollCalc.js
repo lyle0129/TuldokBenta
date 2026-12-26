@@ -118,11 +118,16 @@ export function computePayslipPreview({
   attendanceLogs = [],
   shopDailyFolds,
   onDutyCountByDate,
+  overriddenFoldsByDate,
+  nonOverriddenFoldsOnDutyByDate,
   adjustments = [],
   commissionTypes,
   shopDailyCommissions,
   eligibleOnDutyByDateByCode,
   eligibleDayFractionByDateByCode,
+  overriddenUnitsByDateByCode,
+  nonOverriddenOnDutyByDateByCode,
+  nonOverriddenDayFractionByDateByCode,
   workerCommissionRates = [],
 } = {}) {
   const dailyRate = toSafeRate(
@@ -240,12 +245,27 @@ export function computePayslipPreview({
         eligibleDayFractionByDateByCode instanceof Map
           ? eligibleDayFractionByDateByCode.get(workDate)
           : eligibleDayFractionByDateByCode?.[workDate];
+      const overriddenUnitsByCode =
+        overriddenUnitsByDateByCode instanceof Map
+          ? overriddenUnitsByDateByCode.get(workDate)
+          : overriddenUnitsByDateByCode?.[workDate];
+      const nonOverriddenOnDutyByCode =
+        nonOverriddenOnDutyByDateByCode instanceof Map
+          ? nonOverriddenOnDutyByDateByCode.get(workDate)
+          : nonOverriddenOnDutyByDateByCode?.[workDate];
+      const nonOverriddenDayFractionSumByCode =
+        nonOverriddenDayFractionByDateByCode instanceof Map
+          ? nonOverriddenDayFractionByDateByCode.get(workDate)
+          : nonOverriddenDayFractionByDateByCode?.[workDate];
 
       const computedSplit = computeDailyCommissionSplits({
         activeTypes: effectiveActiveTypes,
         shopDayUnitsByCode,
         eligibleOnDutyByCode,
         eligibleDayFractionSumByCode,
+        overriddenUnitsByCode,
+        nonOverriddenOnDutyByCode,
+        nonOverriddenDayFractionSumByCode,
         dayFraction,
         workerRatesByCode,
         overrides: parseJsonObject(log.commission_overrides),
@@ -272,12 +292,20 @@ export function computePayslipPreview({
     } else {
       const shopDayFolds = readDateBucket(shopDailyFolds, workDate);
       const onDutyCount = readDateBucket(onDutyCountByDate, workDate);
+      const overriddenFoldsSum = readDateBucket(overriddenFoldsByDate, workDate);
+      const nonOverriddenOnDutyCount =
+        nonOverriddenFoldsOnDutyByDate !== undefined &&
+        nonOverriddenFoldsOnDutyByDate !== null
+          ? readDateBucket(nonOverriddenFoldsOnDutyByDate, workDate)
+          : null;
 
       foldSplit = computeDailyFoldSplit({
         shopDayFolds,
         onDutyCount,
         foldShareOverride,
         dayFraction,
+        overriddenFoldsSum,
+        nonOverriddenOnDutyCount,
       });
       dayFoldCommission = round2(foldSplit.effective_fold_share * foldRate);
       dayCommissionTotal = dayFoldCommission;

@@ -22,6 +22,7 @@ import {
   parsePositiveIntId,
 } from "../utils/workforce.js";
 import {
+  buildDailyCommissionPools,
   computeDailyCommissionSplits,
   computeSaleCommissions,
   parseJsonArray,
@@ -870,46 +871,22 @@ export function makeAttendanceHandlers({
         });
 
         const useMultiComm = activeCommissionTypes.length > 0;
-        const onDutyCountByDate = new Map();
-        const eligibleOnDutyByDateByCode = new Map();
-        const eligibleFractionByDateByCode = new Map();
-
-        for (const row of allShopLogRows) {
-          const workDate = String(row.work_date).slice(0, 10);
-          const frac = Number(row.day_fraction);
-          if (frac > 0) {
-            onDutyCountByDate.set(
-              workDate,
-              (onDutyCountByDate.get(workDate) ?? 0) + 1
-            );
-            if (useMultiComm) {
-              const disabledCodes = new Set(
-                parseJsonArray(row.worker_commission_rates)
-                  .filter((r) => r && r.is_enabled === false)
-                  .map((r) => String(r.code))
-              );
-              let countMap = eligibleOnDutyByDateByCode.get(workDate);
-              let fracMap = eligibleFractionByDateByCode.get(workDate);
-              if (!countMap) {
-                countMap = new Map();
-                eligibleOnDutyByDateByCode.set(workDate, countMap);
-              }
-              if (!fracMap) {
-                fracMap = new Map();
-                eligibleFractionByDateByCode.set(workDate, fracMap);
-              }
-              for (const ct of activeCommissionTypes) {
-                if (!disabledCodes.has(ct.code)) {
-                  countMap.set(ct.code, (countMap.get(ct.code) ?? 0) + 1);
-                  fracMap.set(
-                    ct.code,
-                    round2Comm((fracMap.get(ct.code) ?? 0) + frac)
-                  );
-                }
-              }
-            }
-          }
-        }
+        const {
+          onDutyCountByKey: onDutyCountByDate,
+          overriddenFoldsByKey: overriddenFoldsByDate,
+          nonOverriddenFoldsOnDutyByKey: nonOverriddenFoldsOnDutyByDate,
+          eligibleOnDutyByKeyCode: eligibleOnDutyByDateByCode,
+          eligibleFractionByKeyCode: eligibleFractionByDateByCode,
+          overriddenUnitsByKeyCode: overriddenUnitsByDateByCode,
+          nonOverriddenOnDutyByKeyCode: nonOverriddenOnDutyByDateByCode,
+          nonOverriddenFractionByKeyCode: nonOverriddenFractionByDateByCode,
+        } = buildDailyCommissionPools(allShopLogRows, activeCommissionTypes, {
+          getGroupKey: (row) => String(row.work_date).slice(0, 10),
+          getDisabledCodes: (row) =>
+            parseJsonArray(row.worker_commission_rates)
+              .filter((r) => r && r.is_enabled === false)
+              .map((r) => String(r.code)),
+        });
 
         const serviceRows = await sql`
           SELECT
@@ -1009,11 +986,19 @@ export function makeAttendanceHandlers({
         for (const workDate of [...allDates].sort()) {
           const shopDayFolds = foldsByDate.get(workDate) ?? 0;
           const onDutyCount = onDutyCountByDate.get(workDate) ?? 0;
+          const nonOverriddenFoldsCount =
+            nonOverriddenFoldsOnDutyByDate.get(workDate) ?? 0;
           const split = computeDailyFoldSplit({
             shopDayFolds,
             onDutyCount,
             dayFraction: onDutyCount > 0 ? 1 : 0,
             foldShareOverride: null,
+            overriddenFoldsSum:
+              nonOverriddenFoldsCount > 0
+                ? (overriddenFoldsByDate.get(workDate) ?? 0)
+                : 0,
+            nonOverriddenOnDutyCount:
+              nonOverriddenFoldsCount > 0 ? nonOverriddenFoldsCount : onDutyCount,
           });
           daily_folds[workDate] = {
             work_date: workDate,
@@ -1063,6 +1048,9 @@ export function makeAttendanceHandlers({
               shopDayUnitsByCode: commUnitsByDate.get(base.work_date),
               eligibleOnDutyByCode: eligibleOnDutyByDateByCode.get(base.work_date),
               eligibleDayFractionSumByCode: eligibleFractionByDateByCode.get(base.work_date),
+              overriddenUnitsByCode: overriddenUnitsByDateByCode.get(base.work_date),
+              nonOverriddenOnDutyByCode: nonOverriddenOnDutyByDateByCode.get(base.work_date),
+              nonOverriddenDayFractionSumByCode: nonOverriddenFractionByDateByCode.get(base.work_date),
               dayFraction: base.day_fraction,
               workerRatesByCode: ratesByCode,
               overrides: base.commission_overrides,
@@ -1083,6 +1071,9 @@ export function makeAttendanceHandlers({
             onDutyCount: onDutyCountByDate.get(base.work_date) ?? 0,
             dayFraction: base.day_fraction,
             foldShareOverride: base.fold_share_override,
+            overriddenFoldsSum: overriddenFoldsByDate.get(base.work_date) ?? 0,
+            nonOverriddenOnDutyCount:
+              nonOverriddenFoldsOnDutyByDate.get(base.work_date) ?? 0,
           });
           return {
             ...base,
@@ -1291,50 +1282,33 @@ export function makeAttendanceHandlers({
         });
       }
 
-      const onDutyCountByShopDate = new Map();
-      const eligibleOnDutyByShopDateCode = new Map();
-      const eligibleFractionByShopDateCode = new Map();
       const shopDateKeys = new Set();
       for (const row of allShopLogRows) {
         const sid = Number(row.shop_id);
         const workDate = String(row.work_date).slice(0, 10);
-        const key = `${sid}:${workDate}`;
-        shopDateKeys.add(key);
-        const frac = Number(row.day_fraction);
-        if (frac > 0) {
-          onDutyCountByShopDate.set(
-            key,
-            (onDutyCountByShopDate.get(key) ?? 0) + 1
-          );
-          const shopTypes = activeTypesByShop.get(sid) ?? [];
-          if (shopTypes.length > 0) {
-            const disabledCodes = new Set(
-              parseJsonArray(row.worker_commission_rates)
-                .filter((r) => r && r.is_enabled === false)
-                .map((r) => String(r.code))
-            );
-            let countMap = eligibleOnDutyByShopDateCode.get(key);
-            let fracMap = eligibleFractionByShopDateCode.get(key);
-            if (!countMap) {
-              countMap = new Map();
-              eligibleOnDutyByShopDateCode.set(key, countMap);
-            }
-            if (!fracMap) {
-              fracMap = new Map();
-              eligibleFractionByShopDateCode.set(key, fracMap);
-            }
-            for (const ct of shopTypes) {
-              if (!disabledCodes.has(ct.code)) {
-                countMap.set(ct.code, (countMap.get(ct.code) ?? 0) + 1);
-                fracMap.set(
-                  ct.code,
-                  round2Comm((fracMap.get(ct.code) ?? 0) + frac)
-                );
-              }
-            }
-          }
-        }
+        shopDateKeys.add(`${sid}:${workDate}`);
       }
+      const {
+        onDutyCountByKey: onDutyCountByShopDate,
+        overriddenFoldsByKey: overriddenFoldsByShopDate,
+        nonOverriddenFoldsOnDutyByKey: nonOverriddenFoldsOnDutyByShopDate,
+        eligibleOnDutyByKeyCode: eligibleOnDutyByShopDateCode,
+        eligibleFractionByKeyCode: eligibleFractionByShopDateCode,
+        overriddenUnitsByKeyCode: overriddenUnitsByShopDateCode,
+        nonOverriddenOnDutyByKeyCode: nonOverriddenOnDutyByShopDateCode,
+        nonOverriddenFractionByKeyCode: nonOverriddenFractionByShopDateCode,
+      } = buildDailyCommissionPools(
+        allShopLogRows,
+        (row) => activeTypesByShop.get(Number(row.shop_id)) ?? [],
+        {
+          getGroupKey: (row) =>
+            `${Number(row.shop_id)}:${String(row.work_date).slice(0, 10)}`,
+          getDisabledCodes: (row) =>
+            parseJsonArray(row.worker_commission_rates)
+              .filter((r) => r && r.is_enabled === false)
+              .map((r) => String(r.code)),
+        }
+      );
 
       const serviceRows = await sql`
         SELECT
@@ -1470,11 +1444,19 @@ export function makeAttendanceHandlers({
         const sid = Number(sidStr);
         const shopDayFolds = foldsByShopDate.get(key) ?? 0;
         const onDutyCount = onDutyCountByShopDate.get(key) ?? 0;
+        const nonOverriddenFoldsCount =
+          nonOverriddenFoldsOnDutyByShopDate.get(key) ?? 0;
         const split = computeDailyFoldSplit({
           shopDayFolds,
           onDutyCount,
           dayFraction: onDutyCount > 0 ? 1 : 0,
           foldShareOverride: null,
+          overriddenFoldsSum:
+            nonOverriddenFoldsCount > 0
+              ? (overriddenFoldsByShopDate.get(key) ?? 0)
+              : 0,
+          nonOverriddenOnDutyCount:
+            nonOverriddenFoldsCount > 0 ? nonOverriddenFoldsCount : onDutyCount,
         });
         daily_folds_by_shop[key] = {
           shop_id: sid,
@@ -1528,6 +1510,10 @@ export function makeAttendanceHandlers({
             shopDayUnitsByCode: commUnitsByShopDate.get(key),
             eligibleOnDutyByCode: eligibleOnDutyByShopDateCode.get(key),
             eligibleDayFractionSumByCode: eligibleFractionByShopDateCode.get(key),
+            overriddenUnitsByCode: overriddenUnitsByShopDateCode.get(key),
+            nonOverriddenOnDutyByCode: nonOverriddenOnDutyByShopDateCode.get(key),
+            nonOverriddenDayFractionSumByCode:
+              nonOverriddenFractionByShopDateCode.get(key),
             dayFraction: base.day_fraction,
             workerRatesByCode: ratesByCode,
             overrides: base.commission_overrides,
@@ -1548,6 +1534,9 @@ export function makeAttendanceHandlers({
           onDutyCount: onDutyCountByShopDate.get(key) ?? 0,
           dayFraction: base.day_fraction,
           foldShareOverride: base.fold_share_override,
+          overriddenFoldsSum: overriddenFoldsByShopDate.get(key) ?? 0,
+          nonOverriddenOnDutyCount:
+            nonOverriddenFoldsOnDutyByShopDate.get(key) ?? 0,
         });
         return {
           ...base,

@@ -1,9 +1,12 @@
 import test, { describe } from "node:test";
 import assert from "node:assert/strict";
+import fc from "fast-check";
 import {
+  buildDailyCommissionPools,
   computeDailyCommissionSplits,
   computeSaleCommissions,
   resolveEffectiveWorkerRates,
+  round2,
   slugifyCommissionCode,
   validateCommissionOverrides,
   validateCommissionTypeCreate,
@@ -257,5 +260,219 @@ describe("commission calculation engine", () => {
     const overrideEntry = overrideSplit.commissions.find((c) => c.code === "item_sales");
     assert.equal(overrideEntry.effective_units, 12);
     assert.equal(overrideEntry.amount, 12);
+  });
+
+  test("remainder pooling splits remaining units across non-overridden workers", () => {
+    const foldType = [
+      {
+        id: 1,
+        code: "fold",
+        name: "Fold",
+        unit_label: "fold",
+        default_rate: 5,
+        split_mode: "even_on_duty",
+        calc_mode: "per_unit_rate",
+        is_active: true,
+      },
+    ];
+
+    const runScenario = (logs, types, totalUnits, code = "fold") => {
+      const pools = buildDailyCommissionPools(logs, types);
+      const key = "2026-12-01";
+      return logs.map((row) => {
+        const res = computeDailyCommissionSplits({
+          activeTypes: types,
+          shopDayUnitsByCode: new Map([[code, totalUnits]]),
+          eligibleOnDutyByCode: pools.eligibleOnDutyByKeyCode.get(key),
+          eligibleDayFractionSumByCode: pools.eligibleFractionByKeyCode.get(key),
+          overriddenUnitsByCode: pools.overriddenUnitsByKeyCode.get(key),
+          nonOverriddenOnDutyByCode: pools.nonOverriddenOnDutyByKeyCode.get(key),
+          nonOverriddenDayFractionSumByCode:
+            pools.nonOverriddenFractionByKeyCode.get(key),
+          dayFraction: row.day_fraction,
+          overrides: row.commission_overrides,
+          legacyFoldOverride: row.fold_share_override,
+        });
+        return res.commissions.find((c) => c.code === code);
+      });
+    };
+
+    // 2 workers, 20 folds, A override 12 -> A=12, B=8
+    const twoWorkers = runScenario(
+      [
+        { work_date: "2026-12-01", day_fraction: 1, commission_overrides: { fold: 12 } },
+        { work_date: "2026-12-01", day_fraction: 1, commission_overrides: {} },
+      ],
+      foldType,
+      20
+    );
+    assert.equal(twoWorkers[0].effective_units, 12);
+    assert.equal(twoWorkers[0].auto_share, 10);
+    assert.equal(twoWorkers[1].effective_units, 8);
+    assert.equal(twoWorkers[1].auto_share, 8);
+
+    // 3 workers, 20 folds, A override 4 -> A=4, B=8, C=8
+    const threeWorkers = runScenario(
+      [
+        { work_date: "2026-12-01", day_fraction: 1, fold_share_override: 4, commission_overrides: {} },
+        { work_date: "2026-12-01", day_fraction: 1, fold_share_override: null, commission_overrides: {} },
+        { work_date: "2026-12-01", day_fraction: 1, fold_share_override: null, commission_overrides: {} },
+      ],
+      foldType,
+      20
+    );
+    assert.deepEqual(
+      threeWorkers.map((c) => c.effective_units),
+      [4, 8, 8]
+    );
+
+    // 3 workers, 20 folds, A override 0 -> A=0, B=10, C=10
+    const zeroOverride = runScenario(
+      [
+        { work_date: "2026-12-01", day_fraction: 1, commission_overrides: { fold: 0 } },
+        { work_date: "2026-12-01", day_fraction: 1, commission_overrides: {} },
+        { work_date: "2026-12-01", day_fraction: 1, commission_overrides: {} },
+      ],
+      foldType,
+      20
+    );
+    assert.deepEqual(
+      zeroOverride.map((c) => c.effective_units),
+      [0, 10, 10]
+    );
+
+    // Proportional day_fraction: 3 workers (1.0, 1.0, 0.5), 20 folds, A(1.0) override 5 -> A=5, B=10, C=5
+    const propTypes = [
+      { ...foldType[0], split_mode: "proportional_day_fraction" },
+    ];
+    const propWorkers = runScenario(
+      [
+        { work_date: "2026-12-01", day_fraction: 1, commission_overrides: { fold: 5 } },
+        { work_date: "2026-12-01", day_fraction: 1, commission_overrides: {} },
+        { work_date: "2026-12-01", day_fraction: 0.5, commission_overrides: {} },
+      ],
+      propTypes,
+      20
+    );
+    assert.deepEqual(
+      propWorkers.map((c) => c.effective_units),
+      [5, 10, 5]
+    );
+
+    // Over-allocation clamp: 2 workers, 20 folds, A override 25 -> A=25, B=0
+    const clamped = runScenario(
+      [
+        { work_date: "2026-12-01", day_fraction: 1, commission_overrides: { fold: 25 } },
+        { work_date: "2026-12-01", day_fraction: 1, commission_overrides: {} },
+      ],
+      foldType,
+      20
+    );
+    assert.deepEqual(
+      clamped.map((c) => c.effective_units),
+      [25, 0]
+    );
+
+    // Fixed-amount item_sales: P100 across 3 workers, A override 20 -> 20, 40, 40
+    const itemTypes = [
+      {
+        id: 2,
+        code: "item_sales",
+        name: "Item Sales",
+        unit_label: "₱",
+        default_rate: 1,
+        split_mode: "even_on_duty",
+        calc_mode: "fixed_amount",
+        is_active: true,
+      },
+    ];
+    const itemSplit = runScenario(
+      [
+        { work_date: "2026-12-01", day_fraction: 1, commission_overrides: { item_sales: 20 } },
+        { work_date: "2026-12-01", day_fraction: 1, commission_overrides: {} },
+        { work_date: "2026-12-01", day_fraction: 1, commission_overrides: {} },
+      ],
+      itemTypes,
+      100,
+      "item_sales"
+    );
+    assert.deepEqual(
+      itemSplit.map((c) => c.amount),
+      [20, 40, 40]
+    );
+  });
+
+  test("property: remainder pooling conserves shop pool when overrides <= total", () => {
+    const foldType = [
+      {
+        id: 1,
+        code: "fold",
+        name: "Fold",
+        unit_label: "fold",
+        default_rate: 5,
+        split_mode: "even_on_duty",
+        calc_mode: "per_unit_rate",
+        is_active: true,
+      },
+    ];
+
+    fc.assert(
+      fc.property(
+        fc.integer({ min: 0, max: 300 }),
+        fc.integer({ min: 1, max: 5 }),
+        fc.integer({ min: 1, max: 5 }),
+        fc.array(fc.double({ min: 0, max: 1, noNaN: true, noDefaultInfinity: true }), {
+          minLength: 1,
+          maxLength: 5,
+        }),
+        (total, overriddenCount, autoCount, weights) => {
+          const overrideBudget = total;
+          let used = 0;
+          const logs = [];
+          for (let i = 0; i < overriddenCount; i += 1) {
+            const remainingBudget = Math.max(0, overrideBudget - used);
+            const raw = round2(remainingBudget * weights[i % weights.length]);
+            const val = Math.min(remainingBudget, raw);
+            used = round2(used + val);
+            logs.push({
+              work_date: "2026-12-01",
+              day_fraction: 1,
+              commission_overrides: { fold: val },
+            });
+          }
+          for (let i = 0; i < autoCount; i += 1) {
+            logs.push({
+              work_date: "2026-12-01",
+              day_fraction: 1,
+              commission_overrides: {},
+            });
+          }
+
+          const pools = buildDailyCommissionPools(logs, foldType);
+          const key = "2026-12-01";
+          const shares = logs.map((row) =>
+            computeDailyCommissionSplits({
+              activeTypes: foldType,
+              shopDayUnitsByCode: new Map([["fold", total]]),
+              eligibleOnDutyByCode: pools.eligibleOnDutyByKeyCode.get(key),
+              eligibleDayFractionSumByCode: pools.eligibleFractionByKeyCode.get(key),
+              overriddenUnitsByCode: pools.overriddenUnitsByKeyCode.get(key),
+              nonOverriddenOnDutyByCode: pools.nonOverriddenOnDutyByKeyCode.get(key),
+              nonOverriddenDayFractionSumByCode:
+                pools.nonOverriddenFractionByKeyCode.get(key),
+              dayFraction: row.day_fraction,
+              overrides: row.commission_overrides,
+            }).commissions[0].effective_units
+          );
+
+          for (const s of shares) {
+            assert.ok(s >= 0);
+          }
+          const sum = shares.reduce((acc, s) => acc + s, 0);
+          assert.ok(Math.abs(sum - total) <= 0.02 * autoCount + 1e-6);
+        }
+      ),
+      { numRuns: 100 }
+    );
   });
 });

@@ -234,6 +234,42 @@ describe("computeSaleFolds & computeDailyFoldSplit", () => {
         effective_fold_share: 0,
       }
     );
+
+    // Remainder pooling: 20 folds across 3 workers, 1st overridden to 4 -> others get 8 each
+    assert.deepEqual(
+      computeDailyFoldSplit({
+        shopDayFolds: 20,
+        onDutyCount: 3,
+        dayFraction: 1,
+        foldShareOverride: null,
+        overriddenFoldsSum: 4,
+        nonOverriddenOnDutyCount: 2,
+      }),
+      {
+        shop_day_folds: 20,
+        on_duty_count: 3,
+        auto_fold_share: 8,
+        effective_fold_share: 8,
+      }
+    );
+
+    // Overridden worker keeps baseline auto_fold_share reference and exact override
+    assert.deepEqual(
+      computeDailyFoldSplit({
+        shopDayFolds: 20,
+        onDutyCount: 3,
+        dayFraction: 1,
+        foldShareOverride: 4,
+        overriddenFoldsSum: 4,
+        nonOverriddenOnDutyCount: 2,
+      }),
+      {
+        shop_day_folds: 20,
+        on_duty_count: 3,
+        auto_fold_share: 6.67,
+        effective_fold_share: 4,
+      }
+    );
   });
 
   test("property: auto_fold_share * on_duty_count approximates shopDayFolds within rounding tolerance", () => {

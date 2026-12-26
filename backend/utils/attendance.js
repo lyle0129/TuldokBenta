@@ -283,21 +283,38 @@ export function computeSaleFolds(saleRows = [], serviceFoldMap = new Map()) {
 /**
  * Computes a worker's daily `auto_fold_share` and `effective_fold_share`
  * given shop-wide `shopDayFolds` and shop-wide `onDutyCount` (ADR-004 §4).
+ * When `overriddenFoldsSum` / `nonOverriddenOnDutyCount` are provided,
+ * explicit overrides are subtracted from `shopDayFolds` and the remaining
+ * balance is split evenly among non-overridden on-duty workers.
  */
 export function computeDailyFoldSplit({
   shopDayFolds = 0,
   onDutyCount = 0,
   dayFraction = 0,
   foldShareOverride = null,
+  overriddenFoldsSum = 0,
+  nonOverriddenOnDutyCount = null,
 }) {
   const folds = Number(shopDayFolds) || 0;
   const onDuty = Number(onDutyCount) || 0;
   const fraction = Number(dayFraction) || 0;
-
-  const auto_fold_share =
-    fraction > 0 && onDuty > 0 ? round2(folds / onDuty) : 0;
   const hasOverride =
     foldShareOverride !== null && foldShareOverride !== undefined;
+  const remainingFolds = round2(
+    Math.max(0, folds - (Number(overriddenFoldsSum) || 0))
+  );
+  const effectivePoolCount =
+    nonOverriddenOnDutyCount !== null && nonOverriddenOnDutyCount !== undefined
+      ? Number(nonOverriddenOnDutyCount)
+      : onDuty;
+
+  const auto_fold_share = hasOverride
+    ? fraction > 0 && onDuty > 0
+      ? round2(folds / onDuty)
+      : 0
+    : fraction > 0 && effectivePoolCount > 0
+      ? round2(remainingFolds / effectivePoolCount)
+      : 0;
   const effective_fold_share = hasOverride
     ? round2(Number(foldShareOverride))
     : auto_fold_share;

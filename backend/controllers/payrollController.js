@@ -19,6 +19,7 @@ import {
 import { toUtcDate } from "../utils/attendance.js";
 import { canActorManageWorker } from "../utils/workforce.js";
 import {
+  buildDailyCommissionPools,
   computeSaleCommissions,
   parseJsonArray,
 } from "../utils/commissions.js";
@@ -299,44 +300,23 @@ export function makePayrollHandlers({
       ORDER BY a.work_date ASC, a.id ASC
     `;
 
-    const onDutyCountByDate = new Map();
-    const eligibleOnDutyByDateByCode = new Map();
-    const eligibleDayFractionByDateByCode = new Map();
-    const workerLogs = [];
+    const {
+      onDutyCountByKey: onDutyCountByDate,
+      overriddenFoldsByKey: overriddenFoldsByDate,
+      nonOverriddenFoldsOnDutyByKey: nonOverriddenFoldsOnDutyByDate,
+      eligibleOnDutyByKeyCode: eligibleOnDutyByDateByCode,
+      eligibleFractionByKeyCode: eligibleDayFractionByDateByCode,
+      overriddenUnitsByKeyCode: overriddenUnitsByDateByCode,
+      nonOverriddenOnDutyByKeyCode: nonOverriddenOnDutyByDateByCode,
+      nonOverriddenFractionByKeyCode: nonOverriddenDayFractionByDateByCode,
+    } = buildDailyCommissionPools(allShopLogRows, activeCommissionTypes ?? [], {
+      getGroupKey: (row) => formatDateOnly(row.work_date),
+      getDisabledCodes: (row) =>
+        parseJsonArray(row.disabled_commission_codes).map(String),
+    });
 
+    const workerLogs = [];
     for (const row of allShopLogRows) {
-      const workDate = formatDateOnly(row.work_date);
-      const frac = Number(row.day_fraction);
-      if (frac > 0) {
-        onDutyCountByDate.set(
-          workDate,
-          (onDutyCountByDate.get(workDate) ?? 0) + 1
-        );
-        if (activeCommissionTypes) {
-          const disabledSet = new Set(
-            parseJsonArray(row.disabled_commission_codes).map(String)
-          );
-          let countMap = eligibleOnDutyByDateByCode.get(workDate);
-          let fracMap = eligibleDayFractionByDateByCode.get(workDate);
-          if (!countMap) {
-            countMap = new Map();
-            eligibleOnDutyByDateByCode.set(workDate, countMap);
-          }
-          if (!fracMap) {
-            fracMap = new Map();
-            eligibleDayFractionByDateByCode.set(workDate, fracMap);
-          }
-          for (const ct of activeCommissionTypes) {
-            if (!disabledSet.has(String(ct.code))) {
-              countMap.set(ct.code, (countMap.get(ct.code) ?? 0) + 1);
-              fracMap.set(
-                ct.code,
-                round2((fracMap.get(ct.code) ?? 0) + frac)
-              );
-            }
-          }
-        }
-      }
       if (Number(row.user_id) === Number(userId)) {
         workerLogs.push(row);
       }
@@ -460,11 +440,16 @@ export function makePayrollHandlers({
       workerLogs,
       shopDailyFolds,
       onDutyCountByDate,
+      overriddenFoldsByDate,
+      nonOverriddenFoldsOnDutyByDate,
       commissionTypes: activeCommissionTypes,
       workerCommissionRates,
       shopDailyCommissions,
       eligibleOnDutyByDateByCode,
       eligibleDayFractionByDateByCode,
+      overriddenUnitsByDateByCode,
+      nonOverriddenOnDutyByDateByCode,
+      nonOverriddenDayFractionByDateByCode,
       has_fold_services: hasFoldServices,
       has_commission_services:
         hasCommissionServices || hasFoldServices || hasItemCommissions,
@@ -980,6 +965,8 @@ export function makePayrollHandlers({
         attendanceLogs: context.workerLogs,
         shopDailyFolds: context.shopDailyFolds,
         onDutyCountByDate: context.onDutyCountByDate,
+        overriddenFoldsByDate: context.overriddenFoldsByDate,
+        nonOverriddenFoldsOnDutyByDate: context.nonOverriddenFoldsOnDutyByDate,
         adjustments: selectedAdjustments,
         ...(context.commissionTypes
           ? {
@@ -989,6 +976,11 @@ export function makePayrollHandlers({
               eligibleOnDutyByDateByCode: context.eligibleOnDutyByDateByCode,
               eligibleDayFractionByDateByCode:
                 context.eligibleDayFractionByDateByCode,
+              overriddenUnitsByDateByCode: context.overriddenUnitsByDateByCode,
+              nonOverriddenOnDutyByDateByCode:
+                context.nonOverriddenOnDutyByDateByCode,
+              nonOverriddenDayFractionByDateByCode:
+                context.nonOverriddenDayFractionByDateByCode,
             }
           : {}),
       });
@@ -1304,6 +1296,8 @@ export function makePayrollHandlers({
         attendanceLogs: context.workerLogs,
         shopDailyFolds: context.shopDailyFolds,
         onDutyCountByDate: context.onDutyCountByDate,
+        overriddenFoldsByDate: context.overriddenFoldsByDate,
+        nonOverriddenFoldsOnDutyByDate: context.nonOverriddenFoldsOnDutyByDate,
         adjustments: selectedAdjustments,
         ...(context.commissionTypes
           ? {
@@ -1313,6 +1307,11 @@ export function makePayrollHandlers({
               eligibleOnDutyByDateByCode: context.eligibleOnDutyByDateByCode,
               eligibleDayFractionByDateByCode:
                 context.eligibleDayFractionByDateByCode,
+              overriddenUnitsByDateByCode: context.overriddenUnitsByDateByCode,
+              nonOverriddenOnDutyByDateByCode:
+                context.nonOverriddenOnDutyByDateByCode,
+              nonOverriddenDayFractionByDateByCode:
+                context.nonOverriddenDayFractionByDateByCode,
             }
           : {}),
       });

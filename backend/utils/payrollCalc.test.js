@@ -219,6 +219,44 @@ describe("computePayslipPreview", () => {
       { numRuns: 150 }
     );
   });
+
+  test("computePayslipPreview splits remaining fold pool after another worker override", () => {
+    const res = computePayslipPreview({
+      profile: { daily_rate: 500, ot_hourly_rate: 62.5, fold_rate: 5 },
+      attendanceLogs: [
+        {
+          id: 2,
+          work_date: "2026-12-01",
+          day_fraction: 1,
+          ot_hours: 0,
+          fold_share_override: null,
+          commission_overrides: {},
+        },
+      ],
+      commissionTypes: [
+        {
+          id: 1,
+          code: "fold",
+          name: "Fold",
+          unit_label: "fold",
+          default_rate: 5,
+          split_mode: "even_on_duty",
+          calc_mode: "per_unit_rate",
+          is_active: true,
+        },
+      ],
+      shopDailyCommissions: new Map([["2026-12-01", new Map([["fold", 20]])]]),
+      eligibleOnDutyByDateByCode: new Map([["2026-12-01", new Map([["fold", 3]])]]),
+      eligibleDayFractionByDateByCode: new Map([["2026-12-01", new Map([["fold", 3]])]]),
+      overriddenUnitsByDateByCode: new Map([["2026-12-01", new Map([["fold", 4]])]]),
+      nonOverriddenOnDutyByDateByCode: new Map([["2026-12-01", new Map([["fold", 2]])]]),
+      nonOverriddenDayFractionByDateByCode: new Map([["2026-12-01", new Map([["fold", 2]])]]),
+    });
+
+    assert.equal(res.total_folds, 8);
+    assert.equal(res.fold_commission, 40);
+    assert.equal(res.daily_breakdown[0].effective_fold_share, 8);
+  });
 });
 
 describe("payrollCalc validators & formatters", () => {

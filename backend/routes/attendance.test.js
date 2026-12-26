@@ -746,13 +746,14 @@ describe("attendanceController manager operations", () => {
 
     assert.equal(res.statusCode, 200);
     assert.equal(res.body.has_fold_services, true);
-    // Filtered to user_id=10, only Ana's row is returned, BUT shop-wide on_duty_count = 2 (Ana + Ben; Carl has day_fraction=0)
+    // Filtered to user_id=10, only Ana's row is returned, BUT shop-wide on_duty_count = 2 (Ana + Ben; Carl has day_fraction=0).
+    // Ben has fold_share_override = 10, so remainder pooling gives Ana 25 - 10 = 15.
     assert.equal(res.body.logs.length, 1);
     assert.equal(res.body.logs[0].user_id, 10);
     assert.equal(res.body.logs[0].shop_day_folds, 25);
     assert.equal(res.body.logs[0].on_duty_count, 2);
-    assert.equal(res.body.logs[0].auto_fold_share, 12.5);
-    assert.equal(res.body.logs[0].effective_fold_share, 12.5);
+    assert.equal(res.body.logs[0].auto_fold_share, 15);
+    assert.equal(res.body.logs[0].effective_fold_share, 15);
 
     // Ensure no user_shops or shops.timezone queries exist
     for (const call of sql.calls) {
