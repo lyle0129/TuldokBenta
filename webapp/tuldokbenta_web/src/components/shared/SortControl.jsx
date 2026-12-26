@@ -1,6 +1,7 @@
 // components/shared/SortControl.jsx
 import { ChevronUp, ChevronDown } from "lucide-react";
-import { labelClass, inputClass } from "./fieldStyles";
+import { Select } from "../ui";
+import { labelClass } from "./fieldStyles";
 
 /**
  * Field picker plus a direction toggle.
@@ -24,18 +25,17 @@ const SortControl = ({ fields, sortBy, sortOrder, onChange, idPrefix }) => {
         <label className={labelClass} htmlFor={selectId}>
           Sort by
         </label>
-        <select
+        <Select
           id={selectId}
           value={sortBy}
           onChange={(e) => onChange(e.target.value, sortOrder)}
-          className={inputClass}
         >
           {fields.map((field) => (
             <option key={field.value} value={field.value}>
               {field.label}
             </option>
           ))}
-        </select>
+        </Select>
       </div>
 
       <button

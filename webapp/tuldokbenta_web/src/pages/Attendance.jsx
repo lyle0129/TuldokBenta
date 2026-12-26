@@ -16,6 +16,7 @@ import {
 import AttendanceCalendar from "../components/attendance/AttendanceCalendar";
 import Modal from "../components/shared/Modal";
 import Pagination from "../components/shared/Pagination";
+import { Select } from "../components/ui";
 import { pageSlice } from "../utils/sortRows";
 import {
   alertClass,
@@ -629,11 +630,10 @@ const Attendance = () => {
                   >
                     Shop Filter
                   </label>
-                  <select
+                  <Select
                     id="attendance-collective-shop"
                     value={collectiveShopFilter}
                     onChange={(e) => setCollectiveShopFilter(e.target.value)}
-                    className={inputClass}
                   >
                     <option value="">All Accessible Shops</option>
                     {shopOptions.map((s) => (
@@ -641,7 +641,7 @@ const Attendance = () => {
                         {s.name}
                       </option>
                     ))}
-                  </select>
+                  </Select>
                 </div>
 
                 <div>
@@ -651,11 +651,10 @@ const Attendance = () => {
                   >
                     Worker Filter
                   </label>
-                  <select
+                  <Select
                     id="attendance-collective-worker"
                     value={collectiveWorkerFilter}
                     onChange={(e) => setCollectiveWorkerFilter(e.target.value)}
-                    className={inputClass}
                   >
                     <option value="">All Workers</option>
                     {workers.map((w) => (
@@ -663,7 +662,7 @@ const Attendance = () => {
                         {w.full_name || w.username}
                       </option>
                     ))}
-                  </select>
+                  </Select>
                 </div>
               </>
             )}
@@ -673,18 +672,17 @@ const Attendance = () => {
                 <label className={labelClass} htmlFor="attendance-cal-shop">
                   Shop
                 </label>
-                <select
+                <Select
                   id="attendance-cal-shop"
                   value={resolvedCalendarShopId}
                   onChange={(e) => setSelectedCalendarShopId(e.target.value)}
-                  className={inputClass}
                 >
                   {shopOptions.map((s) => (
                     <option key={s.id} value={s.id}>
                       {s.name}
                     </option>
                   ))}
-                </select>
+                </Select>
               </div>
             )}
 
@@ -693,11 +691,10 @@ const Attendance = () => {
                 <label className={labelClass} htmlFor="attendance-cal-worker">
                   Employee
                 </label>
-                <select
+                <Select
                   id="attendance-cal-worker"
                   value={resolvedCalendarWorkerId}
                   onChange={(e) => setSelectedCalendarWorkerId(e.target.value)}
-                  className={inputClass}
                 >
                   {workers.length === 0 ? (
                     <option value="">No workers available</option>
@@ -708,7 +705,7 @@ const Attendance = () => {
                       </option>
                     ))
                   )}
-                </select>
+                </Select>
               </div>
             )}
           </div>
@@ -752,14 +749,13 @@ const Attendance = () => {
             <label className={labelClass} htmlFor="attendance-worker-filter">
               Worker
             </label>
-            <select
+            <Select
               id="attendance-worker-filter"
               value={selectedUserId}
               onChange={(e) => {
                 setSelectedUserId(e.target.value);
                 setListPage(1);
               }}
-              className={inputClass}
             >
               <option value="">All Workers</option>
               {workers.map((w) => (
@@ -767,25 +763,24 @@ const Attendance = () => {
                   {w.full_name || w.username}
                 </option>
               ))}
-            </select>
+            </Select>
           </div>
 
           <div>
             <label className={labelClass} htmlFor="attendance-list-scope">
               Shop Scope
             </label>
-            <select
+            <Select
               id="attendance-list-scope"
               value={listScope}
               onChange={(e) => {
                 setListScope(e.target.value);
                 setListPage(1);
               }}
-              className={inputClass}
             >
               <option value="shop">Active Shop</option>
               <option value="all">All Accessible Shops</option>
-            </select>
+            </Select>
           </div>
         </div>
       )}
@@ -1182,14 +1177,13 @@ const Attendance = () => {
                 <label className={labelClass} htmlFor="att-shop">
                   Shop
                 </label>
-                <select
+                <Select
                   id="att-shop"
                   value={form.shop_id}
                   disabled={editorMode === "edit"}
                   onChange={(e) =>
                     setForm((prev) => ({ ...prev, shop_id: e.target.value }))
                   }
-                  className={inputClass}
                 >
                   {shopOptions.map((s) => (
                     <option key={s.id} value={s.id}>
@@ -1204,28 +1198,27 @@ const Attendance = () => {
                         {editingRow?.shop_name || `Shop #${form.shop_id}`}
                       </option>
                     )}
-                </select>
+                </Select>
               </div>
 
               <div>
                 <label className={labelClass} htmlFor="att-worker">
                   Worker
                 </label>
-                <select
+                <Select
                   id="att-worker"
                   value={form.user_id}
                   disabled={editorMode === "edit"}
                   onChange={(e) =>
                     setForm((prev) => ({ ...prev, user_id: e.target.value }))
                   }
-                  className={inputClass}
                 >
                   {workers.map((w) => (
                     <option key={w.user_id} value={w.user_id}>
                       {w.full_name || w.username}
                     </option>
                   ))}
-                </select>
+                </Select>
               </div>
             </div>
 

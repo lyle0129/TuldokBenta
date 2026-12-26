@@ -1,5 +1,6 @@
 // components/admin/AuditFilters.jsx
 import { labelClass, inputClass } from "../shared/fieldStyles";
+import { Select } from "../ui";
 import { actionLabel } from "../../utils/auditLabels";
 
 /**
@@ -62,11 +63,10 @@ const AuditFilters = ({
           <label className={labelClass} htmlFor="audit-shop">
             Shop
           </label>
-          <select
+          <Select
             id="audit-shop"
             value={filters.shopId}
             onChange={set("shopId")}
-            className={inputClass}
           >
             <option value="">Every shop</option>
             {shops.map((shop) => (
@@ -74,7 +74,7 @@ const AuditFilters = ({
                 {shop.name}
               </option>
             ))}
-          </select>
+          </Select>
         </div>
       )}
 
@@ -83,11 +83,10 @@ const AuditFilters = ({
           <label className={labelClass} htmlFor="audit-actor">
             Actor
           </label>
-          <select
+          <Select
             id="audit-actor"
             value={filters.actorId}
             onChange={set("actorId")}
-            className={inputClass}
           >
             <option value="">Anyone</option>
             {users.map((user) => (
@@ -95,7 +94,7 @@ const AuditFilters = ({
                 {user.full_name || user.username}
               </option>
             ))}
-          </select>
+          </Select>
         </div>
       )}
 
@@ -103,11 +102,10 @@ const AuditFilters = ({
         <label className={labelClass} htmlFor="audit-action">
           Action
         </label>
-        <select
+        <Select
           id="audit-action"
           value={filters.action}
           onChange={set("action")}
-          className={inputClass}
           disabled={actions.length === 0}
         >
           <option value="">Everything</option>
@@ -116,7 +114,7 @@ const AuditFilters = ({
               {actionLabel(action)}
             </option>
           ))}
-        </select>
+        </Select>
         <p className="text-xs text-gray-500 dark:text-gray-400 mt-1">
           Only the actions that occurred in this range.
         </p>

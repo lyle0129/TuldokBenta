@@ -30,6 +30,7 @@ import ReportSalesList from "../components/reporting/ReportSalesList";
 import ChartTooltip from "../components/charts/ChartTooltip";
 import SearchInput from "../components/shared/SearchInput";
 import Pagination from "../components/shared/Pagination";
+import { Select } from "../components/ui";
 import { alertClass, inputClass, labelClass } from "../components/shared/fieldStyles";
 import { shiftRange, todayISODate } from "../utils/dateRange";
 import { formatCurrency, formatDayLabel } from "../utils/format";
@@ -451,12 +452,11 @@ const FinancialReport = () => {
             <label className={labelClass} htmlFor="pnl-category">
               Expense Category
             </label>
-            <select
+            <Select
               id="pnl-category"
               value={filters.categoryId}
               disabled={categoriesLoading}
               onChange={(e) => setFilterPatch({ categoryId: e.target.value })}
-              className={inputClass}
             >
               <option value="">All Categories</option>
               {categories.map((cat) => (
@@ -465,7 +465,7 @@ const FinancialReport = () => {
                   {cat.is_active === false ? " (Inactive)" : ""}
                 </option>
               ))}
-            </select>
+            </Select>
           </div>
 
           <div>

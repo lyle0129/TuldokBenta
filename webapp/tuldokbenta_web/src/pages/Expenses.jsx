@@ -5,6 +5,7 @@ import { useExpenseCategories, useExpenses } from "../hooks/useExpenses";
 import { useFeedback } from "../context/FeedbackContext";
 import SearchInput from "../components/shared/SearchInput";
 import Pagination from "../components/shared/Pagination";
+import { Select } from "../components/ui";
 import ExpenseFormModal from "../components/expenses/ExpenseFormModal";
 import DeleteExpenseModal from "../components/expenses/DeleteExpenseModal";
 import CsvImportModal from "../components/expenses/CsvImportModal";
@@ -370,7 +371,7 @@ const Expenses = () => {
                 >
                   Category
                 </label>
-                <select
+                <Select
                   id="expenses-category-filter"
                   aria-label="Filter by category"
                   value={categoryFilter}
@@ -378,7 +379,6 @@ const Expenses = () => {
                     setCategoryFilter(e.target.value);
                     setPage(1);
                   }}
-                  className={inputClass}
                 >
                   <option value="">All categories</option>
                   {categories.map((cat) => (
@@ -387,7 +387,7 @@ const Expenses = () => {
                       {cat.is_active ? "" : " (Inactive)"}
                     </option>
                   ))}
-                </select>
+                </Select>
               </div>
 
               <div>
@@ -397,7 +397,7 @@ const Expenses = () => {
                 >
                   Source
                 </label>
-                <select
+                <Select
                   id="expenses-source-filter"
                   aria-label="Filter by source"
                   value={sourceFilter}
@@ -405,13 +405,12 @@ const Expenses = () => {
                     setSourceFilter(e.target.value);
                     setPage(1);
                   }}
-                  className={inputClass}
                 >
                   <option value="all">All sources</option>
                   <option value="manual">Manual</option>
                   <option value="csv_import">CSV Import</option>
                   <option value="payroll">Payroll</option>
-                </select>
+                </Select>
               </div>
             </div>
 

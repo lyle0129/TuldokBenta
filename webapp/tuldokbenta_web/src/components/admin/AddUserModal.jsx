@@ -1,6 +1,7 @@
 // components/admin/AddUserModal.jsx
 import { useEffect, useState } from "react";
 import Modal from "../shared/Modal";
+import { Select } from "../ui";
 import ShopCheckboxes from "./ShopCheckboxes";
 import PasswordOnce, { PasswordField } from "./PasswordOnce";
 import { generatePassword } from "../../utils/generatePassword";
@@ -191,18 +192,17 @@ const AddUserModal = ({
               <label className={labelClass} htmlFor="add-user-role">
                 Role
               </label>
-              <select
+              <Select
                 id="add-user-role"
                 value={form.role}
                 onChange={(e) => setForm({ ...form, role: e.target.value })}
-                className={inputClass}
               >
                 {ROLE_OPTIONS.map((option) => (
                   <option key={option.value} value={option.value}>
                     {option.label}
                   </option>
                 ))}
-              </select>
+              </Select>
               <p className="text-xs text-gray-500 dark:text-gray-400 mt-1">
                 {ROLE_OPTIONS.find((o) => o.value === form.role)?.hint}
               </p>

@@ -1,6 +1,7 @@
 // components/admin/AddShopModal.jsx
 import { useEffect, useState } from "react";
 import Modal from "../shared/Modal";
+import { Select } from "../ui";
 import ReceiptPreview from "../shared/ReceiptPreview";
 import ShopProfileFields from "./ShopProfileFields";
 import { emptyProfile, profileBody, profilePreview } from "../../utils/shopProfile";
@@ -182,12 +183,11 @@ const AddShopModal = ({
                 <label className={labelClass} htmlFor="add-shop-template">
                   Catalog Template (optional)
                 </label>
-                <select
+                <Select
                   id="add-shop-template"
                   value={templateShopId}
                   onChange={(e) => setTemplateShopId(e.target.value)}
                   disabled={isSubmitting}
-                  className={inputClass}
                 >
                   <option value="">Start empty (no template)</option>
                   {shops.map((s) => (
@@ -196,7 +196,7 @@ const AddShopModal = ({
                       {s.is_active ? "" : " (Inactive)"}
                     </option>
                   ))}
-                </select>
+                </Select>
               </div>
 
               {templateShopId !== "" && (

@@ -1,6 +1,7 @@
 // components/admin/EditUserModal.jsx
 import { useEffect, useState } from "react";
 import Modal from "../shared/Modal";
+import { Select } from "../ui";
 import { ROLES } from "../shared/navItems";
 import {
   labelClass,
@@ -120,18 +121,17 @@ const EditUserModal = ({
           <label className={labelClass} htmlFor="edit-user-role">
             Role
           </label>
-          <select
+          <Select
             id="edit-user-role"
             value={form.role}
             onChange={(e) => setForm({ ...form, role: e.target.value })}
-            className={inputClass}
           >
             {ROLE_OPTIONS.map((option) => (
               <option key={option.value} value={option.value}>
                 {option.label}
               </option>
             ))}
-          </select>
+          </Select>
         </div>
 
         {roleChanged && (

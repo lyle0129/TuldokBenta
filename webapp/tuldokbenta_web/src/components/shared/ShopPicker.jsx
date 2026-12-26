@@ -1,5 +1,6 @@
 // components/shared/ShopPicker.jsx
 import { Store } from "lucide-react";
+import { Select } from "../ui";
 import { useActiveShop, setShop } from "../../hooks/useActiveShop";
 import { isCartDirty } from "../../utils/cartDirty";
 
@@ -67,12 +68,13 @@ const ShopPicker = ({ variant = "bar" }) => {
       {/* Visually hidden rather than absent: the select is the only control in
           the bar with no visible text of its own explaining what it changes. */}
       <span className="sr-only">Active shop</span>
-      <select
+      <Select
+        tone="subtle"
+        size={variant === "drawer" ? "sm" : "xs"}
+        wrapperClassName={variant === "drawer" ? "w-full" : "w-full max-w-36 sm:max-w-44"}
+        className="font-semibold"
         value={shopId ?? ""}
         onChange={handleChange}
-        className={`min-h-9 rounded-lg border border-gray-200 dark:border-gray-700 bg-gray-100 dark:bg-gray-800 px-2.5 text-xs sm:text-sm font-semibold text-gray-900 dark:text-gray-100 focus:outline-none focus:ring-2 focus:ring-blue-500/30 transition-colors ${
-          variant === "drawer" ? "w-full min-h-10" : "w-full max-w-36 sm:max-w-44 truncate"
-        }`}
       >
         {shopId === null && (
           <option value="" disabled>
@@ -84,7 +86,7 @@ const ShopPicker = ({ variant = "bar" }) => {
             {s.name}
           </option>
         ))}
-      </select>
+      </Select>
     </label>
   );
 };

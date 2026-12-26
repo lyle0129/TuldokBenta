@@ -8,6 +8,7 @@ import {
   Upload,
 } from "lucide-react";
 import Modal from "../shared/Modal";
+import { Select } from "../ui";
 import { formatCurrency } from "../../utils/format";
 import {
   applyExistingHashes,
@@ -467,9 +468,10 @@ const CsvImportModal = ({
                     >
                       {field.label}
                     </label>
-                    <select
+                    <Select
                       id={`csv-map-${field.key}`}
                       aria-label={`Map ${field.label}`}
+                      size="xs"
                       value={
                         mapping[field.key] === null ||
                         mapping[field.key] === undefined
@@ -479,7 +481,6 @@ const CsvImportModal = ({
                       onChange={(e) =>
                         handleMappingChange(field.key, e.target.value)
                       }
-                      className={`${inputClass} min-h-9 py-1.5 text-xs`}
                     >
                       <option value="">(Unmapped)</option>
                       {headers.map((header, idx) => (
@@ -487,7 +488,7 @@ const CsvImportModal = ({
                           {header}
                         </option>
                       ))}
-                    </select>
+                    </Select>
                   </div>
                 ))}
               </div>

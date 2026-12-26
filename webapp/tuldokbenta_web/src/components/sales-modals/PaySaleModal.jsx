@@ -1,5 +1,6 @@
 import React, { useState, useEffect } from "react";
 import Modal from "../shared/Modal";
+import { Select } from "../ui";
 import { usePaymentMethods } from "../../hooks/usePaymentMethods";
 import { alertClass, noticeClass } from "../shared/fieldStyles";
 
@@ -67,11 +68,12 @@ const PaySaleModal = ({ sale, onClose, onConfirm }) => {
       ) : (
         <label className="block text-gray-700 dark:text-gray-300 text-sm font-medium">
           Select Payment Method:
-          <select
+          <Select
+            tone="purple"
+            wrapperClassName="mt-2"
             value={paymentMethod}
             onChange={(e) => setPaymentMethod(e.target.value)}
             disabled={isLoading}
-            className="mt-2 block w-full min-h-11 border border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-800 text-gray-800 dark:text-gray-200 rounded-md px-3 focus:ring-2 focus:ring-purple-400 outline-none transition-colors disabled:opacity-60"
           >
             <option value="">
               {isLoading ? "Loading methods…" : "-- Select Method --"}
@@ -81,7 +83,7 @@ const PaySaleModal = ({ sale, onClose, onConfirm }) => {
                 {method.label}
               </option>
             ))}
-          </select>
+          </Select>
         </label>
       )}
     </Modal>

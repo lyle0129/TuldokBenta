@@ -1,5 +1,6 @@
 import React, { useState, useEffect, useMemo } from "react";
 import Modal from "../shared/Modal";
+import { Select } from "../ui";
 import { usePaymentMethods } from "../../hooks/usePaymentMethods";
 import { buildMethodLookup, resolveMethod } from "../../utils/paymentMethods";
 import {
@@ -152,12 +153,11 @@ const EditClosedSaleModal = ({ sale, onClose, onSave }) => {
         <label htmlFor="closed-payment-method" className={labelClass}>
           Payment method
         </label>
-        <select
+        <Select
           id="closed-payment-method"
           value={method}
           onChange={(e) => setMethod(e.target.value)}
           disabled={isLoading}
-          className={`${inputClass} disabled:opacity-60`}
         >
           {retiredMethod && (
             <option value={retiredMethod}>
@@ -170,7 +170,7 @@ const EditClosedSaleModal = ({ sale, onClose, onSave }) => {
               {m.label}
             </option>
           ))}
-        </select>
+        </Select>
         <p className="mt-2 text-xs text-gray-500 dark:text-gray-400">
           Corrects which tender settled this sale. The amount, the items and the
           time it was paid all stay as they are — to change those, revert the

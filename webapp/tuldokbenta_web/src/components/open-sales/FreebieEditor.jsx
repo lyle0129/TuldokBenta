@@ -1,5 +1,6 @@
 // components/open-sales/FreebieEditor.jsx
 import QuantityStepper from "../shared/QuantityStepper";
+import { Select } from "../ui";
 import { freebieChoiceMaxQty } from "../../utils/freebies";
 
 const isItemOutOfStock = (inv) =>
@@ -76,7 +77,9 @@ const FreebieEditor = ({
                 key={cIdx}
                 className="flex flex-col sm:flex-row sm:items-center gap-2 mb-2"
               >
-                <select
+                <Select
+                  wrapperClassName="flex-1 min-w-0"
+                  tone={choice.item ? "green" : "warning"}
                   value={choice.item || ""}
                   aria-label={`Free ${f.classification} item`}
                   onChange={(e) => {
@@ -85,11 +88,6 @@ const FreebieEditor = ({
                     if (picked && isItemOutOfStock(picked)) return;
                     onChangeItem(f.classification, cIdx, nextVal);
                   }}
-                  className={`flex-1 min-w-0 min-h-11 rounded-md border bg-white dark:bg-gray-800 text-gray-800 dark:text-gray-100 px-2 py-2 text-sm focus:ring-2 focus:ring-green-500 outline-none ${
-                    choice.item
-                      ? "border-gray-300 dark:border-gray-600"
-                      : "border-orange-400 dark:border-orange-600"
-                  }`}
                 >
                   <option value="">-- Select --</option>
                   {options.map((inv) => {
@@ -110,7 +108,7 @@ const FreebieEditor = ({
                       </option>
                     );
                   })}
-                </select>
+                </Select>
 
                 <div className="flex items-center gap-2">
                   {/* Deliberately not worded "increase/decrease quantity":

@@ -2,6 +2,7 @@
 import { useMemo, useState } from "react";
 import { Plus, Store } from "lucide-react";
 import Modal from "../shared/Modal";
+import { Select } from "../ui";
 import { cancelButtonClass, submitButtonClass } from "../shared/fieldStyles";
 import { formatMonthHeading, formatTimeRange } from "../../hooks/useSchedules";
 import { buildShopColorMap } from "../../utils/shopColors";
@@ -165,12 +166,13 @@ const ScheduleCalendar = ({
               >
                 Shop:
               </label>
-              <select
+              <Select
                 id="calendar-shop-filter"
                 aria-label="Filter calendar by shop"
+                size="sm"
+                fullWidth={false}
                 value={selectedShopId}
                 onChange={(e) => onSelectShop?.(e.target.value)}
-                className="min-h-10 px-3 py-1.5 rounded-md border border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-800 text-sm text-gray-800 dark:text-gray-100"
               >
                 <option value="">All Shops</option>
                 {shops.map((s) => (
@@ -178,7 +180,7 @@ const ScheduleCalendar = ({
                     {s.name}
                   </option>
                 ))}
-              </select>
+              </Select>
             </div>
           )}
 
@@ -189,13 +191,14 @@ const ScheduleCalendar = ({
             >
               Show:
             </label>
-            <select
+            <Select
               id="calendar-worker-filter"
               aria-label="Filter calendar by worker"
+              size="sm"
+              fullWidth={false}
               value={selectedWorkerId}
               onChange={(e) => onSelectWorker(e.target.value)}
               disabled={workers.length === 0}
-              className="min-h-10 px-3 py-1.5 rounded-md border border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-800 text-sm text-gray-800 dark:text-gray-100"
             >
               <option value="">All Workers</option>
               {workers.map((w) => (
@@ -203,7 +206,7 @@ const ScheduleCalendar = ({
                   {w.full_name || w.username}
                 </option>
               ))}
-            </select>
+            </Select>
           </div>
         </div>
 

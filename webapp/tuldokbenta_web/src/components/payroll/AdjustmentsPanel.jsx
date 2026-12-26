@@ -9,6 +9,7 @@ import { formatCurrency } from "../../utils/format";
 import { pageSlice } from "../../utils/sortRows";
 import Modal from "../shared/Modal";
 import Pagination from "../shared/Pagination";
+import { Select } from "../ui";
 import {
   alertClass,
   cancelButtonClass,
@@ -167,14 +168,13 @@ const AdjustmentsPanel = () => {
           <label className={labelClass} htmlFor="adj-filter-worker">
             Worker
           </label>
-          <select
+          <Select
             id="adj-filter-worker"
             value={userIdFilter}
             onChange={(e) => {
               setUserIdFilter(e.target.value);
               setPage(1);
             }}
-            className={inputClass}
           >
             <option value="">All Workers</option>
             {workers.map((w) => (
@@ -182,26 +182,25 @@ const AdjustmentsPanel = () => {
                 {w.full_name || w.username}
               </option>
             ))}
-          </select>
+          </Select>
         </div>
 
         <div>
           <label className={labelClass} htmlFor="adj-filter-settled">
             Status
           </label>
-          <select
+          <Select
             id="adj-filter-settled"
             value={settledFilter}
             onChange={(e) => {
               setSettledFilter(e.target.value);
               setPage(1);
             }}
-            className={inputClass}
           >
             <option value="all">All</option>
             <option value="unsettled">Unsettled</option>
             <option value="settled">Settled</option>
-          </select>
+          </Select>
         </div>
 
         <div>
@@ -399,11 +398,10 @@ const AdjustmentsPanel = () => {
               <label className={labelClass} htmlFor="adj-form-worker">
                 Worker
               </label>
-              <select
+              <Select
                 id="adj-form-worker"
                 value={form.user_id}
                 onChange={(e) => setForm({ ...form, user_id: e.target.value })}
-                className={inputClass}
               >
                 <option value="">Select worker…</option>
                 {workers.map((w) => (
@@ -411,7 +409,7 @@ const AdjustmentsPanel = () => {
                     {w.full_name || w.username} (@{w.username})
                   </option>
                 ))}
-              </select>
+              </Select>
             </div>
 
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
@@ -434,7 +432,7 @@ const AdjustmentsPanel = () => {
                 <label className={labelClass} htmlFor="adj-form-type">
                   Type
                 </label>
-                <select
+                <Select
                   id="adj-form-type"
                   value={form.type}
                   onChange={(e) => {
@@ -448,13 +446,12 @@ const AdjustmentsPanel = () => {
                           : false,
                     });
                   }}
-                  className={inputClass}
                 >
                   <option value="cash_advance">Cash Advance (CA)</option>
                   <option value="shortage">Cashier Shortage</option>
                   <option value="bonus">Bonus</option>
                   <option value="other_deduction">Other Deduction</option>
-                </select>
+                </Select>
               </div>
             </div>
 

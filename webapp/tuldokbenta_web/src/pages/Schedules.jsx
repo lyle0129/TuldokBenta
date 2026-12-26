@@ -3,6 +3,7 @@ import { useMemo, useState } from "react";
 import { CalendarDays, ChevronLeft, ChevronRight, Save, Table, Trash2, Wand2 } from "lucide-react";
 import ScheduleCalendar from "../components/schedules/ScheduleCalendar";
 import Modal from "../components/shared/Modal";
+import { Select } from "../components/ui";
 import { useActiveShop } from "../hooks/useActiveShop";
 import { useFeedback } from "../context/FeedbackContext";
 import {
@@ -576,13 +577,13 @@ const Schedules = () => {
           >
             Quick fill:
           </label>
-          <select
+          <Select
             id="quick-fill-worker"
             aria-label="Quick-fill worker"
+            fullWidth={false}
             value={resolvedQuickWorkerId}
             onChange={(e) => setSelectedQuickWorkerId(e.target.value)}
             disabled={workers.length === 0}
-            className="min-h-11 px-3 py-2 rounded-md border border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-800 text-sm text-gray-800 dark:text-gray-100"
           >
             {workers.length === 0 ? (
               <option value="">No active workers</option>
@@ -593,22 +594,22 @@ const Schedules = () => {
                 </option>
               ))
             )}
-          </select>
+          </Select>
 
           {hasMultiShop && (
-            <select
+            <Select
               id="quick-fill-shop"
               aria-label="Quick-fill shop"
+              fullWidth={false}
               value={String(resolvedQuickShopId)}
               onChange={(e) => setSelectedQuickShopId(e.target.value)}
-              className="min-h-11 px-3 py-2 rounded-md border border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-800 text-sm text-gray-800 dark:text-gray-100"
             >
               {availableShops.map((s) => (
                 <option key={s.id} value={String(s.id)}>
                   {s.name}
                 </option>
               ))}
-            </select>
+            </Select>
           )}
 
           <button
@@ -703,19 +704,20 @@ const Schedules = () => {
                   >
                     Shop:
                   </label>
-                  <select
+                  <Select
                     id="grid-shop-select"
                     aria-label="Grid shop"
+                    size="xs"
+                    fullWidth={false}
                     value={String(resolvedGridShopId)}
                     onChange={(e) => setGridShopId(e.target.value)}
-                    className="min-h-9 px-2.5 py-1 rounded-md border border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-800 text-xs text-gray-800 dark:text-gray-100"
                   >
                     {availableShops.map((s) => (
                       <option key={s.id} value={String(s.id)}>
                         {s.name}
                       </option>
                     ))}
-                  </select>
+                  </Select>
                 </div>
               )}
             </div>
@@ -908,20 +910,19 @@ const Schedules = () => {
                 <label className={labelClass} htmlFor="schedule-editor-shop">
                   Shop
                 </label>
-                <select
+                <Select
                   id="schedule-editor-shop"
                   aria-label="Shift shop"
                   value={String(editingCell.shopId)}
                   disabled={!hasMultiShop}
                   onChange={(e) => handleEditorShopChange(e.target.value)}
-                  className={inputClass}
                 >
                   {availableShops.map((s) => (
                     <option key={s.id} value={String(s.id)}>
                       {s.name}
                     </option>
                   ))}
-                </select>
+                </Select>
               </div>
 
               {editingCell?.allowWorkerPick && workers.length > 1 && (
@@ -929,18 +930,17 @@ const Schedules = () => {
                   <label className={labelClass} htmlFor="schedule-editor-worker">
                     Worker
                   </label>
-                  <select
+                  <Select
                     id="schedule-editor-worker"
                     value={String(editingCell.worker.user_id)}
                     onChange={(e) => handleEditorWorkerChange(e.target.value)}
-                    className={inputClass}
                   >
                     {workers.map((w) => (
                       <option key={w.user_id} value={String(w.user_id)}>
                         {w.full_name || w.username}
                       </option>
                     ))}
-                  </select>
+                  </Select>
                 </div>
               )}
             </div>

@@ -33,6 +33,7 @@
 }
 
 :root {
+  color-scheme: light;
   --canvas: #f7f6f3;
   --surface: #ffffff;
   --surface-subtle: #f1f0ec;
@@ -45,6 +46,7 @@
 }
 
 .dark {
+  color-scheme: dark;
   --canvas: #111214;
   --surface: #181a1e;
   --surface-subtle: #202328;
@@ -66,6 +68,12 @@
 
   body {
     background-color: var(--canvas);
+    color: var(--ink);
+  }
+
+  select option,
+  select optgroup {
+    background-color: var(--surface);
     color: var(--ink);
   }
 }

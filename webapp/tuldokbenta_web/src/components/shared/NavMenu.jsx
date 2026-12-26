@@ -86,7 +86,7 @@ const NavMenu = ({ group }) => {
         <div
           role="menu"
           aria-label={group.label}
-          className="absolute left-0 top-full mt-2 min-w-56 rounded-xl border border-gray-200 dark:border-gray-700 bg-white dark:bg-gray-800 shadow-xl p-1.5"
+          className="absolute left-0 top-full mt-2 min-w-56 rounded-lg border border-gray-200 dark:border-gray-700 bg-white dark:bg-gray-800 shadow-lg p-1.5"
         >
           {group.items.map((item) => (
             <NavLink

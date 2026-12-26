@@ -1,6 +1,7 @@
 // components/expenses/ExpenseFormModal.jsx
 import { useEffect, useMemo, useState } from "react";
 import Modal from "../shared/Modal";
+import { Select } from "../ui";
 import {
   alertClass,
   cancelButtonClass,
@@ -227,7 +228,7 @@ const ExpenseFormModal = ({
           <label className={labelClass} htmlFor="expense-category">
             Category
           </label>
-          <select
+          <Select
             id="expense-category"
             required
             value={categoryId}
@@ -235,7 +236,6 @@ const ExpenseFormModal = ({
               setCategoryTouched(true);
               setCategoryId(e.target.value);
             }}
-            className={inputClass}
           >
             <option value="">Select a category…</option>
             {selectableCategories.map((cat) => (
@@ -244,7 +244,7 @@ const ExpenseFormModal = ({
                 {cat.is_active ? "" : " (Inactive)"}
               </option>
             ))}
-          </select>
+          </Select>
         </div>
 
         <div>

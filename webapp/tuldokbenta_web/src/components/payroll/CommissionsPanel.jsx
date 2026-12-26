@@ -6,6 +6,7 @@ import { SPLIT_MODE_META, useCommissions } from "../../hooks/useCommissions";
 import { formatCurrency } from "../../utils/format";
 import ConfirmDialog from "../shared/ConfirmDialog";
 import Modal from "../shared/Modal";
+import { Select } from "../ui";
 import {
   alertClass,
   cancelButtonClass,
@@ -411,18 +412,17 @@ const CommissionsPanel = () => {
             <label className={labelClass} htmlFor="comm-split-mode">
               Split Mode
             </label>
-            <select
+            <Select
               id="comm-split-mode"
               value={form.split_mode}
               onChange={(e) => setForm({ ...form, split_mode: e.target.value })}
-              className={inputClass}
             >
               {Object.entries(SPLIT_MODE_META).map(([value, meta]) => (
                 <option key={value} value={value}>
                   {meta.label}
                 </option>
               ))}
-            </select>
+            </Select>
             <p className="mt-1 text-xs text-gray-500 dark:text-gray-400">
               {SPLIT_MODE_META[form.split_mode]?.description}
             </p>

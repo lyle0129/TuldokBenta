@@ -2,6 +2,7 @@
 import { useMemo } from "react";
 import { X } from "lucide-react";
 import SearchInput from "../shared/SearchInput";
+import { Select } from "../ui";
 import RangeStepper from "./RangeStepper";
 import { usePaymentMethods } from "../../hooks/usePaymentMethods";
 import { buildMethodLookup, resolveMethod } from "../../utils/paymentMethods";
@@ -182,11 +183,10 @@ const ReportToolbar = ({
           <label className={labelClass} htmlFor="report-payment">
             Payment method
           </label>
-          <select
+          <Select
             id="report-payment"
             value={value.paymentMethod}
             onChange={(e) => set({ paymentMethod: e.target.value })}
-            className={inputClass}
           >
             <option value="all">All methods</option>
             {methodOptions.map(({ code, label }) => (
@@ -194,23 +194,22 @@ const ReportToolbar = ({
                 {label}
               </option>
             ))}
-          </select>
+          </Select>
         </div>
 
         <div>
           <label className={labelClass} htmlFor="report-type">
             Contains
           </label>
-          <select
+          <Select
             id="report-type"
             value={value.lineType}
             onChange={(e) => set({ lineType: e.target.value })}
-            className={inputClass}
           >
             <option value="all">Anything</option>
             <option value="service">Services only</option>
             <option value="item">Items only</option>
-          </select>
+          </Select>
         </div>
       </div>
 

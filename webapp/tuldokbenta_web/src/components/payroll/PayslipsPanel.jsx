@@ -12,6 +12,7 @@ import {
 } from "lucide-react";
 import { useFeedback } from "../../context/FeedbackContext";
 import { usePayProfiles } from "../../hooks/usePayProfiles";
+import { Select } from "../ui";
 import {
   ADJUSTMENT_TYPE_META,
   PAYSLIP_STATUS_META,
@@ -318,14 +319,13 @@ const PayslipsPanel = () => {
           <label className={labelClass} htmlFor="payslip-filter-worker">
             Worker
           </label>
-          <select
+          <Select
             id="payslip-filter-worker"
             value={userIdFilter}
             onChange={(e) => {
               setUserIdFilter(e.target.value);
               setPage(1);
             }}
-            className={inputClass}
           >
             <option value="">All Workers</option>
             {workers.map((w) => (
@@ -333,27 +333,26 @@ const PayslipsPanel = () => {
                 {w.full_name || w.username}
               </option>
             ))}
-          </select>
+          </Select>
         </div>
 
         <div>
           <label className={labelClass} htmlFor="payslip-filter-status">
             Status
           </label>
-          <select
+          <Select
             id="payslip-filter-status"
             value={statusFilter}
             onChange={(e) => {
               setStatusFilter(e.target.value);
               setPage(1);
             }}
-            className={inputClass}
           >
             <option value="all">All Statuses</option>
             <option value="draft">Draft</option>
             <option value="finalized">Finalized</option>
             <option value="paid">Paid</option>
-          </select>
+          </Select>
         </div>
 
         <div>
@@ -619,11 +618,10 @@ const PayslipsPanel = () => {
                 <label className={labelClass} htmlFor="new-payslip-worker">
                   Worker
                 </label>
-                <select
+                <Select
                   id="new-payslip-worker"
                   value={form.user_id}
                   onChange={(e) => handleFieldChange({ user_id: e.target.value })}
-                  className={inputClass}
                 >
                   <option value="">Select worker…</option>
                   {workers.map((w) => (
@@ -631,7 +629,7 @@ const PayslipsPanel = () => {
                       {w.full_name || w.username} (@{w.username})
                     </option>
                   ))}
-                </select>
+                </Select>
               </div>
 
               <div>
