@@ -4,6 +4,16 @@ This runbook governs how TuldokBenta v2 refactoring is developed, tested, and me
 
 > **Golden Rule:** Your local machine must **never** hold the production `DATABASE_URL`. All local development and testing runs against a copy-on-write **Neon database branch** paired with an isolated **Git feature branch**.
 
+### Branch & Deployment Mapping
+
+| Layer | Branch | Role |
+|---|---|---|
+| **Git feature branch** | `feat/v2-refactor` (`origin/feat/v2-refactor`) | v2 development branch (57 commits ahead of `MultiPOS-upgrade`) |
+| **Git deployment branch** | `MultiPOS-upgrade` (`origin/MultiPOS-upgrade`) | **Both Render (backend) and Vercel (frontend) auto-deploy from `MultiPOS-upgrade`** — *do NOT merge into Git `main`* |
+| **Neon PROD DB branch** | `main` | Live production database connected to Render backend (active client traffic) |
+| **Neon local dev DB branch** | `dev/v2-refactor` | Isolated copy-on-write dev database used during refactoring |
+| **Neon staging DB branch** | `staging/v2-rehearsal` | Fresh copy-on-write snapshot from Neon `main`, tested via localhost backend + frontend (zero impact on live PROD activity) |
+
 ---
 
 ## 1. Create the Isolated Neon Dev Branch
@@ -36,8 +46,8 @@ Compare the endpoint hostname in the copied URL (`ep-<branch-id>-pooler...neon.t
 
 1. **Create the feature integration branch in Git:**
    ```powershell
-   git checkout main
-   git pull origin main
+   git checkout MultiPOS-upgrade
+   git pull origin MultiPOS-upgrade
    git checkout -b feat/v2-refactor
    ```
    For each implementation chunk (see [ADR README](../adr/README.md#chunked-implementation-roadmap)), optionally branch off `feat/v2-refactor` (e.g. `feat/v2-chunk-01-soft-delete-schema`) and merge back into `feat/v2-refactor` after tests pass.
@@ -75,11 +85,11 @@ If test data gets messy mid-refactor, you can reset `dev/v2-refactor` cleanly to
 
 ---
 
-## 3. Pre-Cutover Production Rehearsal (Staging — Mandatory Before Merging to `main`)
+## 3. Pre-Cutover Production Rehearsal (Staging — Mandatory Before Merging to `MultiPOS-upgrade`)
 
-Because production continues accepting real client sales while `feat/v2-refactor` is developed, **never merge directly from `dev/v2-refactor` testing**. Rehearse against a brand-new snapshot of live production first. You can run this rehearsal locally or by deploying `origin/feat/v2-refactor` to a staging backend/preview frontend pointed at `staging/v2-rehearsal` (never the production `main` database).
+Because production continues accepting real client sales on Neon `main` while `feat/v2-refactor` is developed, **never merge directly from `dev/v2-refactor` testing**. Rehearse against a brand-new copy-on-write snapshot of live production first — creating `staging/v2-rehearsal` has **zero impact** on live client traffic. Rehearsal runs via localhost backend + localhost frontend pointed at `staging/v2-rehearsal` (never the production Neon `main` database).
 
-1. **Create a fresh Neon branch** named `staging/v2-rehearsal` branched from **current `main`** (production).
+1. **Create a fresh Neon branch** named `staging/v2-rehearsal` branched from **current Neon `main`** (production).
 2. **Capture baseline production row counts** in Neon SQL Editor on `staging/v2-rehearsal` *before* booting the new backend:
    ```sql
    SELECT 'shops' AS tbl, COUNT(*) FROM shops
@@ -154,24 +164,28 @@ Because production continues accepting real client sales while `feat/v2-refactor
 
 ## 4. Production Cutover, Day-1 Setup & Rollback Posture
 
-1. **Pre-deploy snapshot:** Neon automatically keeps point-in-time recovery (PITR) history; also create a named safety branch `backup/pre-v2-cutover` from `main` right before deploy (takes 2 seconds, zero downtime).
-2. **Merge & deploy backend first:**
-   - Merge `feat/v2-refactor` → `main`.
-   - Deploy backend; verify `CORS_ORIGIN` on the host includes your production frontend origin.
-   - Inspect deploy logs to confirm `✅ Database initialized successfully` and `GET /api/health` returns `200 { "status": "ok" }`.
-   - Because every v2 schema change is **strictly additive**, the previous frontend bundle continues working cleanly during the brief window before the new frontend finishes building.
-3. **Deploy frontend:**
-   - Trigger/confirm frontend deploy (Vercel). Note that `webapp/tuldokbenta_web/package.json` includes `exceljs` and `papaparse`, which Vercel installs automatically during build.
-   - Verify login, active shop switching, till checkout, and new routes on production.
-4. **Mandatory Day-1 Post-Cutover Setup Checklist:**
+1. **Pre-deploy snapshot:** Neon automatically keeps point-in-time recovery (PITR) history; also create a named safety branch `backup/pre-v2-cutover` from Neon `main` right before deploy (takes 2 seconds, zero downtime).
+2. **Pre-merge Render environment check:**
+   `MultiPOS-upgrade` previously allowed any CORS origin (`aad0eae`), while `feat/v2-refactor` enforces `env.corsOrigins` in `backend/config/env.js` (defaults: `http://localhost:5173`, `https://pos-spincredible.vercel.app`, `https://multipos-orpin.vercel.app`). Before merging, verify Render's environment variables:
+   - `DATABASE_URL` points to Neon PROD (`main`).
+   - `JWT_ACCESS_SECRET` (>= 32 chars) and `JWT_REFRESH_SECRET` (>= 32 chars, **different** values) are set.
+   - `CORS_ORIGIN` includes your live Vercel frontend URL if it differs from the default list above (comma-separated if multiple).
+3. **Merge & auto-deploy via `MultiPOS-upgrade`:**
+   - Merge `feat/v2-refactor` → `MultiPOS-upgrade` (clean fast-forward from `f54be9e`) and push `origin/MultiPOS-upgrade`. **Do NOT merge into Git `main`.**
+   - Pushing `MultiPOS-upgrade` automatically triggers **both Render** (backend connected to Neon PROD DB, running strictly additive `initDB()` migrations on startup) and **Vercel** (frontend build, automatically installing `exceljs` and `papaparse` from `webapp/tuldokbenta_web/package.json`).
+   - Monitor Render deploy logs first to confirm `✅ Database initialized successfully` and `GET /api/health` returns `200 { "status": "ok" }`.
+   - Because every v2 schema change is **strictly additive**, the previous frontend bundle continues working cleanly during the brief window before Vercel finishes building.
+4. **Verify live production:**
+   - Once Vercel's `MultiPOS-upgrade` deploy finishes, verify login, active shop switching, till checkout, and new routes on production.
+5. **Mandatory Day-1 Post-Cutover Setup Checklist:**
    - [ ] **Configure Shop Time Clock Access (`kiosk_clock_in_workers`):** Shop worker accounts (e.g. `spincredible-shop`) start with an **empty** allowlist (`can_use_time_clock: false`) and will **not** see Time Clock in the nav until a `super_admin` or manager with `workers.manage` assigns allowed workers via **Admin → Users** or **Team Workers → Time Clock Access**.
    - [ ] **Review Low-Stock Alert Settings per shop:** `shops.low_stock_config` defaults to **ON** (`default_threshold: 5`, `reminder_interval_hours: 5`, `include_out_of_stock: true`, all roles). Open **Inventory → Low-Stock Alerts** to mute (`No notif`) items that shouldn't pop up (e.g., giveaways/plastics) or adjust thresholds/frequency.
    - [ ] **Configure Commissions & Pay Profiles:** Set `fold` / `item_sales` / custom commission rates and worker pay profiles in **Payroll → Commissions**, **Services**, **Inventory**, and **Payroll → Pay Profiles**.
    - [ ] **Review Delegable Manager Permissions:** Open **Admin → Users** if any branch managers should receive `trash.restore`, `audit.view`, `sales.correct_dates`, or `workers.manage`.
-5. **Post-cutover cleanup:**
+6. **Post-cutover cleanup:**
    - Remember to point local `backend/.env` back to `dev/v2-refactor` (or delete staging credentials) after rehearsal.
    - After 24–72 hours of healthy production operation, delete the temporary Neon branches (`dev/v2-refactor`, `staging/v2-rehearsal`, `backup/pre-v2-cutover`) so you don't pay for idle storage/compute.
-6. **Rollback posture:**
-   - **Frontend rollback:** Redeploy the previous frontend commit/deployment on Vercel.
-   - **Backend rollback:** Redeploy the previous backend commit — because v2 never drops existing columns or tables, the older backend remains schema-compatible (provided partial unique indexes enforce at least the same uniqueness for active rows).
+7. **Rollback posture:**
+   - **Frontend rollback:** Roll back / redeploy the previous `MultiPOS-upgrade` deployment on Vercel.
+   - **Backend rollback:** Roll back / redeploy the previous `MultiPOS-upgrade` deployment on Render — because v2 never drops existing columns or tables, the older backend remains schema-compatible (provided partial unique indexes enforce at least the same uniqueness for active rows).
    - **Emergency DB recovery:** Restore from Neon PITR or promote `backup/pre-v2-cutover` only in catastrophic scenarios (note any sales created after cutover would need reconciliation).

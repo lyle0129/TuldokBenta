@@ -166,7 +166,7 @@ graph TD
 | | `17` | Flexible Time In/Out API + Worker Clock In/Out widget + Manager Attendance editor with live daily fold-split preview | ADR-004 | `15` |
 | **6 · Payroll** | `18` | Pure `backend/utils/payrollCalc.js` (with unit + `fast-check` property tests) + `payslips` & `payroll_adjustments` (CA/shortages) API + one-click Post to Expenses | ADR-004 | `10`, `17` |
 | | `19` | Frontend Manager Payroll/Payslip generator + CA tracker + Worker `/my-payslips` view | ADR-004 | `18` |
-| **7 · Cutover** | `20` | Fresh Neon `staging/v2-rehearsal` 2× boot verification, row-count audit, merge to `main`, deploy backend then frontend | ADR-001 | All |
+| **7 · Cutover** | `20` | Fresh Neon `staging/v2-rehearsal` 2× boot verification, row-count audit, merge to `MultiPOS-upgrade` (auto-deploys Render backend + Vercel frontend) | ADR-001 | All |
 
 ---
 

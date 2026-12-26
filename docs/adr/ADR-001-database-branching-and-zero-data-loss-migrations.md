@@ -22,9 +22,9 @@ Refactoring across 6 new feature domains introduces 8 new tables, columns on 7 e
 ## Decision
 
 ### 1. Mandatory Neon Branch Isolation
-- All local development connects exclusively to a copy-on-write Neon branch (`dev/v2-refactor`) forked from production `main`.
+- All local development connects exclusively to a copy-on-write Neon branch (`dev/v2-refactor`) forked from Neon production `main`.
 - Production `DATABASE_URL` is **never** stored in local `.env` files.
-- Before merging `feat/v2-refactor` into `main`, a **fresh** Neon branch (`staging/v2-rehearsal`) MUST be created from the *latest* production `main` and tested through **two consecutive backend boots** to prove both live-data compatibility and idempotency.
+- Before merging `feat/v2-refactor` into `MultiPOS-upgrade` (the live Render + Vercel deployment branch), a **fresh** Neon branch (`staging/v2-rehearsal`) MUST be created from the *latest* Neon production `main` and tested through **two consecutive backend boots** to prove both live-data compatibility and idempotency.
 
 ### 2. Strict `initDB.js` Zero-Data-Loss Invariants
 Every schema addition in `backend/config/initDB.js` MUST obey these 7 rules:
@@ -70,7 +70,7 @@ Before starting Phase 2 (Granular Permissions):
   3. Confirm `LEGACY_UNAUTH` is disabled in production and clean up Ticket 12 (`LEGACY_UNAUTH` + `CORS_ORIGIN`).
   4. Verify `cd backend; npm test` and `cd webapp/tuldokbenta_web; npm test` pass as baseline.
 - **Chunk `20` — Staging Rehearsal & Production Cutover:**
-  1. Branch `staging/v2-rehearsal` from live `main` and record baseline table counts.
+  1. Branch `staging/v2-rehearsal` from live Neon `main` and record baseline table counts.
   2. Boot new backend twice against `staging/v2-rehearsal`; confirm zero errors and unchanged row counts.
   3. Run full end-to-end smoke test across all 3 roles.
-  4. Create `backup/pre-v2-cutover`, merge to `main`, deploy backend first, then frontend.
+  4. Create `backup/pre-v2-cutover`, merge `feat/v2-refactor` → `MultiPOS-upgrade` (auto-deploys Render backend against PROD DB and Vercel frontend).
