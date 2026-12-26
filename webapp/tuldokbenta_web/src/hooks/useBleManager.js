@@ -136,11 +136,11 @@ export function useBleManager({ chunkSize = 100, chunkDelayMs = 25 } = {}) {
    * context) and while a connection is already in flight. Never rejects: the
    * outcome is reported through `bleState` / `errorMessage`.
    *
-   * @returns {Promise<void>}
+   * @returns {Promise<boolean>}  Resolves `true` if connected, `false` if unsupported, already connecting, cancelled, or failed.
    */
   const connect = useCallback(async () => {
-    if (!isSupported) return; // Req 6.1: never call a Bluetooth API here.
-    if (connectingRef.current) return; // Req 2.8: no second requestDevice.
+    if (!isSupported) return false; // Req 6.1: never call a Bluetooth API here.
+    if (connectingRef.current) return false; // Req 2.8: no second requestDevice.
     connectingRef.current = true;
 
     // Reconnecting (e.g. to a different printer) must not leave the old GATT
@@ -200,6 +200,7 @@ export function useBleManager({ chunkSize = 100, chunkDelayMs = 25 } = {}) {
       activeCharacteristicRef.current = resolvedCharacteristic;
       setDeviceName(device.name || null);
       setBleState("connected");
+      return true;
     } catch (err) {
       // Tear down anything that was partially set up.
       releaseDevice();
@@ -214,6 +215,7 @@ export function useBleManager({ chunkSize = 100, chunkDelayMs = 25 } = {}) {
         setErrorMessage(err?.message || "Failed to connect to printer");
         setBleState("error");
       }
+      return false;
     } finally {
       connectingRef.current = false;
     }

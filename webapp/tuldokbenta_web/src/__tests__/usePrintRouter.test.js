@@ -232,4 +232,71 @@ describe("usePrintRouter — unit examples", () => {
     expect(writeBytes).toHaveBeenCalledWith(fakeBytes);
     expect(printInvoice).not.toHaveBeenCalled();
   });
+
+  it("prompts to connect when disconnected on a BLE-supported browser", async () => {
+    const fakeBytes = new Uint8Array([0x1b, 0x40]);
+    const writeBytes = vi.fn().mockResolvedValue(undefined);
+    const openPrintPrompt = vi.fn();
+    useBle.mockReturnValue({
+      bleState: "disconnected",
+      isSupported: true,
+      writeBytes,
+      openPrintPrompt,
+    });
+    buildEscPos.mockReturnValue(fakeBytes);
+
+    const { result } = renderHook(() => usePrintRouter());
+    await result.current.printReceipt(sampleSale, sampleShop);
+
+    expect(openPrintPrompt).toHaveBeenCalledTimes(1);
+    expect(printInvoice).not.toHaveBeenCalled();
+
+    const job = openPrintPrompt.mock.calls[0][0];
+    expect(job.sale).toBe(sampleSale);
+    expect(job.shop).toBe(sampleShop);
+
+    job.printViaBrowser();
+    expect(printInvoice).toHaveBeenCalledWith(sampleSale, sampleShop);
+
+    await job.printViaBle();
+    expect(buildEscPos).toHaveBeenCalledWith(sampleSale, sampleShop);
+    expect(writeBytes).toHaveBeenCalledWith(fakeBytes);
+  });
+
+  it("skips prompt and opens browser print synchronously when BLE is unsupported", () => {
+    const openPrintPrompt = vi.fn();
+    useBle.mockReturnValue({
+      bleState: "disconnected",
+      isSupported: false,
+      writeBytes: vi.fn(),
+      openPrintPrompt,
+    });
+
+    const { result } = renderHook(() => usePrintRouter());
+    result.current.printReceipt(sampleSale, sampleShop);
+
+    expect(openPrintPrompt).not.toHaveBeenCalled();
+    expect(printInvoice).toHaveBeenCalledTimes(1);
+    expect(printInvoice).toHaveBeenCalledWith(sampleSale, sampleShop);
+  });
+
+  it("prints directly over BLE without prompting when already connected", async () => {
+    const fakeBytes = new Uint8Array([0x1b, 0x40]);
+    const writeBytes = vi.fn().mockResolvedValue(undefined);
+    const openPrintPrompt = vi.fn();
+    useBle.mockReturnValue({
+      bleState: "connected",
+      isSupported: true,
+      writeBytes,
+      openPrintPrompt,
+    });
+    buildEscPos.mockReturnValue(fakeBytes);
+
+    const { result } = renderHook(() => usePrintRouter());
+    await result.current.printReceipt(sampleSale, sampleShop);
+
+    expect(openPrintPrompt).not.toHaveBeenCalled();
+    expect(buildEscPos).toHaveBeenCalledWith(sampleSale, sampleShop);
+    expect(writeBytes).toHaveBeenCalledWith(fakeBytes);
+  });
 });
