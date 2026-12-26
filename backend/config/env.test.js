@@ -114,6 +114,7 @@ describe("config/env.js CORS_ORIGIN", () => {
       "http://localhost:5173",
       "https://pos-spincredible.vercel.app",
       "https://multipos-orpin.vercel.app",
+      "https://multipos.shop",
     ]);
   });
 
@@ -122,11 +123,13 @@ describe("config/env.js CORS_ORIGIN", () => {
       "http://localhost:5173",
       "https://pos-spincredible.vercel.app",
       "https://multipos-orpin.vercel.app",
+      "https://multipos.shop",
     ]);
     assert.deepEqual(load({ CORS_ORIGIN: "  ,  , " }).env.corsOrigins, [
       "http://localhost:5173",
       "https://pos-spincredible.vercel.app",
       "https://multipos-orpin.vercel.app",
+      "https://multipos.shop",
     ]);
   });
 

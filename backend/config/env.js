@@ -55,6 +55,7 @@ const DEFAULT_CORS_ORIGINS = [
   "http://localhost:5173",
   "https://pos-spincredible.vercel.app",
   "https://multipos-orpin.vercel.app",
+  "https://multipos.shop",
 ];
 
 const parseCorsOrigins = (raw) => {
