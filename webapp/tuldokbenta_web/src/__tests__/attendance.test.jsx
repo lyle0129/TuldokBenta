@@ -535,6 +535,98 @@ describe("Attendance (manager+ workspace)", () => {
     await waitFor(() => expect(deleteUrls).toHaveLength(1));
     expect(deleteUrls[0]).toContain("/attendance/202?shop_id=2");
   });
+
+  it("renders compact 7-column mobile calendar grid and opens day detail modal on tap", async () => {
+    const month = manilaMonthString();
+    const range = monthDateRange(month);
+    const day14 = `${month}-14`;
+    const day15 = `${month}-15`;
+
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(() =>
+        Promise.resolve(
+          jsonResponse(200, {
+            from: range.from,
+            to: range.to,
+            scope: "all",
+            shops: [
+              { id: 1, name: "Main Branch" },
+              { id: 2, name: "West Branch" },
+            ],
+            has_fold_services: true,
+            workers: [
+              { user_id: 10, username: "ana", full_name: "Ana Santos", role: "worker", is_active: true },
+            ],
+            daily_folds: {},
+            daily_folds_by_shop: {},
+            logs: [
+              {
+                id: 301,
+                shop_id: 1,
+                shop_name: "Main Branch",
+                user_id: 10,
+                username: "ana",
+                full_name: "Ana Santos",
+                work_date: day14,
+                time_in: `${day14}T00:00:00.000Z`,
+                time_out: `${day14}T09:00:00.000Z`,
+                break_minutes: 60,
+                day_fraction: 1,
+                ot_hours: 0,
+                fold_share_override: null,
+                source: "worker",
+                notes: "Mobile tap log",
+                shop_day_folds: 10,
+                on_duty_count: 1,
+                auto_fold_share: 10,
+                effective_fold_share: 10,
+              },
+            ],
+          })
+        )
+      )
+    );
+
+    renderWithQuery(<Attendance />);
+
+    const mobileGrid = await screen.findByTestId("attendance-calendar-mobile-grid");
+    fireEvent.click(
+      within(mobileGrid).getByRole("button", {
+        name: `View attendance on ${day14}`,
+      })
+    );
+
+    const populatedDialog = screen.getByRole("dialog", {
+      name: `Attendance · ${day14}`,
+    });
+    expect(within(populatedDialog).getByText("Ana Santos")).toBeInTheDocument();
+    expect(within(populatedDialog).getByText("Main Branch")).toBeInTheDocument();
+    expect(within(populatedDialog).getByText("Mobile tap log")).toBeInTheDocument();
+    expect(
+      within(populatedDialog).getByRole("button", {
+        name: `Log Attendance for ${day14}`,
+      })
+    ).toBeInTheDocument();
+    fireEvent.click(within(populatedDialog).getAllByRole("button", { name: "Close" })[0]);
+
+    fireEvent.click(
+      within(mobileGrid).getByRole("button", {
+        name: `View attendance on ${day15}`,
+      })
+    );
+    const emptyDialog = screen.getByRole("dialog", {
+      name: `Attendance · ${day15}`,
+    });
+    expect(
+      within(emptyDialog).getByText("No attendance logs for this date.")
+    ).toBeInTheDocument();
+    expect(
+      within(emptyDialog).getByRole("button", {
+        name: `Log Attendance for ${day15}`,
+      })
+    ).toBeInTheDocument();
+  });
 });
 
 describe("MyAttendance (read-only personal attendance history)", () => {

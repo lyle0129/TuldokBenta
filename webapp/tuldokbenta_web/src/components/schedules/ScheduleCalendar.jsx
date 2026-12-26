@@ -9,6 +9,24 @@ import { buildShopColorMap } from "../../utils/shopColors";
 
 const WEEKDAY_HEADERS = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
 const MAX_VISIBLE_CHIPS = 4;
+const MAX_MOBILE_DOTS = 3;
+
+const shiftDotClass = (label) => {
+  switch ((label || "").toLowerCase()) {
+    case "full day":
+      return "bg-blue-500";
+    case "half day":
+      return "bg-amber-500";
+    case "opening":
+      return "bg-emerald-500";
+    case "closing":
+      return "bg-purple-500";
+    case "off":
+      return "bg-gray-400 dark:bg-gray-500";
+    default:
+      return "bg-indigo-500";
+  }
+};
 
 const LEGEND_ITEMS = [
   "Full Day",
@@ -122,17 +140,6 @@ const ScheduleCalendar = ({
     ? days.find((d) => d.date === detailDate) ?? null
     : null;
   const detailEntries = detailDate ? (entriesByDate.get(detailDate) ?? []) : [];
-
-  const agendaDays = useMemo(
-    () =>
-      days
-        .map((day) => ({
-          day,
-          entries: entriesByDate.get(day.date) ?? [],
-        }))
-        .filter((item) => item.entries.length > 0),
-    [days, entriesByDate]
-  );
 
   const isSingleWorker = Boolean(selectedWorkerId) && visibleWorkers.length === 1;
   const isSingleShop = visibleShops.length === 1;
@@ -435,100 +442,92 @@ const ScheduleCalendar = ({
             </div>
           </div>
 
-          {/* Mobile agenda view */}
-          <div className="md:hidden space-y-3">
-            {agendaDays.length === 0 ? (
-              <div className="bg-white dark:bg-gray-800 border border-gray-200 dark:border-gray-700 rounded-xl shadow-sm p-8 text-center space-y-3">
-                <p className="text-sm text-gray-500 dark:text-gray-400 italic">
-                  No shifts scheduled for {formatMonthHeading(month)}.
-                </p>
-                {days[0] && (
-                  <button
-                    type="button"
-                    onClick={() => onAddForDate(days[0])}
-                    className={`${submitButtonClass("bg-blue-600 hover:bg-blue-700")} inline-flex items-center gap-1.5`}
-                  >
-                    <Plus size={16} aria-hidden="true" />
-                    Assign First Shift
-                  </button>
-                )}
-              </div>
-            ) : (
-              agendaDays.map(({ day, entries }) => (
+          {/* Mobile compact 7-column calendar grid */}
+          <div
+            data-testid="schedule-calendar-mobile-grid"
+            className="md:hidden bg-white dark:bg-gray-800 border border-gray-200 dark:border-gray-700 rounded-xl shadow-sm overflow-hidden"
+          >
+            <div className="grid grid-cols-7 border-b border-gray-200 dark:border-gray-700 bg-gray-50 dark:bg-gray-900/70">
+              {WEEKDAY_HEADERS.map((weekday) => (
                 <div
-                  key={day.date}
-                  className="bg-white dark:bg-gray-800 border border-gray-200 dark:border-gray-700 rounded-xl shadow-sm overflow-hidden"
+                  key={weekday}
+                  className="py-2 text-[11px] font-semibold text-center uppercase tracking-wide text-gray-600 dark:text-gray-300"
                 >
-                  <div className="px-4 py-2.5 bg-gray-50 dark:bg-gray-900/60 border-b border-gray-200 dark:border-gray-700 flex items-center justify-between">
-                    <span className="font-semibold text-sm text-gray-800 dark:text-gray-100">
-                      {day.date} ({day.weekdayShort})
-                    </span>
-                    <button
-                      type="button"
-                      onClick={() => onAddForDate(day)}
-                      aria-label={`Assign shift on ${day.date}`}
-                      className="min-h-9 px-2.5 rounded-md text-xs font-semibold text-blue-700 dark:text-blue-300 bg-blue-50 dark:bg-blue-900/40 flex items-center gap-1"
-                    >
-                      <Plus size={14} aria-hidden="true" />
-                      Add
-                    </button>
-                  </div>
-                  <div className="p-3 space-y-2">
-                    {entries.map((entry) => {
-                      const { shopId, shopName, worker, row, isDirty } = entry;
-                      const displayName = worker.full_name || worker.username;
-                      const timeRange = formatTimeRange(
-                        row.start_time,
-                        row.end_time
-                      );
-                      const shopPalette = colorForShop(shopId);
-                      const chipClass = showShopTags
-                        ? shopPalette.chip
-                        : shiftBadgeClass(row.shift_label);
-                      return (
-                        <button
-                          key={`${shopId}-${worker.user_id}-${day.date}`}
-                          type="button"
-                          onClick={() => onEditCell(worker, day, shopId)}
-                          className={`w-full text-left px-3 py-2.5 rounded-lg border flex items-center justify-between gap-2 ${chipClass} ${
-                            isDirty
-                              ? "ring-2 ring-amber-400 dark:ring-amber-500"
-                              : ""
-                          }`}
-                        >
-                          <div className="min-w-0">
-                            <div className="font-semibold text-sm truncate">
-                              {displayName}
-                            </div>
-                            {hasMultiShop && (
-                              <div className="mt-0.5">
-                                <span
-                                  className={`inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[11px] font-medium ${shopPalette.badge}`}
-                                >
-                                  <span
-                                    className={`w-1.5 h-1.5 rounded-full shrink-0 ${shopPalette.dot}`}
-                                    aria-hidden="true"
-                                  />
-                                  {shopName}
-                                </span>
-                              </div>
-                            )}
-                            {timeRange && (
-                              <div className="text-xs opacity-80">
-                                {timeRange}
-                              </div>
-                            )}
-                          </div>
-                          <span className="text-xs font-bold shrink-0">
-                            {row.shift_label}
-                          </span>
-                        </button>
-                      );
-                    })}
-                  </div>
+                  {weekday}
                 </div>
-              ))
-            )}
+              ))}
+            </div>
+
+            <div className="grid grid-cols-7">
+              {Array.from({ length: leadingBlanks }).map((_, idx) => (
+                <div
+                  key={`mobile-blank-${idx}`}
+                  className="min-h-14 border-b border-r border-gray-200 dark:border-gray-700 bg-gray-50/60 dark:bg-gray-900/30"
+                />
+              ))}
+
+              {days.map((day) => {
+                const entries = entriesByDate.get(day.date) ?? [];
+                const isToday = day.date === today;
+                const hasDirty = entries.some((e) => e.isDirty);
+                const visibleDots = entries.slice(0, MAX_MOBILE_DOTS);
+                const overflowCount = entries.length - visibleDots.length;
+
+                return (
+                  <button
+                    key={day.date}
+                    type="button"
+                    data-date={day.date}
+                    onClick={() => setDetailDate(day.date)}
+                    aria-label={`View shifts on ${day.date}`}
+                    className={`min-h-14 p-1.5 border-b border-r border-gray-200 dark:border-gray-700 flex flex-col items-center justify-between gap-1 transition-colors hover:bg-blue-50/50 dark:hover:bg-blue-950/30 active:bg-blue-100/70 dark:active:bg-blue-900/40 ${
+                      isToday
+                        ? "bg-blue-50/70 dark:bg-blue-950/30"
+                        : day.isWeekend
+                          ? "bg-gray-50/70 dark:bg-gray-900/30"
+                          : "bg-white dark:bg-gray-800"
+                    } ${
+                      hasDirty
+                        ? "ring-2 ring-inset ring-amber-400 dark:ring-amber-500"
+                        : ""
+                    }`}
+                  >
+                    <span
+                      className={`text-xs font-semibold leading-none ${
+                        isToday
+                          ? "px-1.5 py-0.5 rounded bg-blue-600 text-white"
+                          : "text-gray-700 dark:text-gray-200"
+                      }`}
+                    >
+                      {day.day}
+                    </span>
+
+                    <span className="min-h-3.5 flex items-center justify-center gap-0.5">
+                      {visibleDots.map((entry) => (
+                        <span
+                          key={`${entry.shopId}-${entry.worker.user_id}-${day.date}`}
+                          className={`w-1.5 h-1.5 rounded-full shrink-0 ${
+                            showShopTags
+                              ? colorForShop(entry.shopId).dot
+                              : shiftDotClass(entry.row.shift_label)
+                          }`}
+                          aria-hidden="true"
+                        />
+                      ))}
+                      {overflowCount > 0 && (
+                        <span className="text-[9px] font-bold leading-none text-gray-600 dark:text-gray-300">
+                          +{overflowCount}
+                        </span>
+                      )}
+                    </span>
+                  </button>
+                );
+              })}
+            </div>
+
+            <div className="px-3 py-2 border-t border-gray-200 dark:border-gray-700 bg-gray-50/70 dark:bg-gray-900/40 text-[11px] text-center text-gray-500 dark:text-gray-400">
+              Tap any date to view, edit, or assign shifts.
+            </div>
           </div>
         </>
       )}
@@ -570,56 +569,62 @@ const ScheduleCalendar = ({
         }
       >
         <div className="space-y-2">
-          {detailEntries.map((entry) => {
-            const { shopId, shopName, worker, day, row, isDirty } = entry;
-            const displayName = worker.full_name || worker.username;
-            const timeRange = formatTimeRange(row.start_time, row.end_time);
-            const shopPalette = colorForShop(shopId);
-            const chipClass = showShopTags
-              ? shopPalette.chip
-              : shiftBadgeClass(row.shift_label);
-            return (
-              <button
-                key={`${shopId}-${worker.user_id}-${day.date}`}
-                type="button"
-                onClick={() => {
-                  setDetailDate(null);
-                  onEditCell(worker, day, shopId);
-                }}
-                className={`w-full text-left px-3 py-2.5 rounded-lg border flex items-center justify-between gap-3 ${chipClass} ${
-                  isDirty ? "ring-2 ring-amber-400 dark:ring-amber-500" : ""
-                }`}
-              >
-                <div className="min-w-0">
-                  <div className="font-semibold text-sm">{displayName}</div>
-                  {hasMultiShop && (
-                    <div className="mt-0.5">
-                      <span
-                        className={`inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[11px] font-medium ${shopPalette.badge}`}
-                      >
+          {detailEntries.length === 0 ? (
+            <p className="py-6 text-center text-sm text-gray-500 dark:text-gray-400 italic">
+              No shifts scheduled for this date.
+            </p>
+          ) : (
+            detailEntries.map((entry) => {
+              const { shopId, shopName, worker, day, row, isDirty } = entry;
+              const displayName = worker.full_name || worker.username;
+              const timeRange = formatTimeRange(row.start_time, row.end_time);
+              const shopPalette = colorForShop(shopId);
+              const chipClass = showShopTags
+                ? shopPalette.chip
+                : shiftBadgeClass(row.shift_label);
+              return (
+                <button
+                  key={`${shopId}-${worker.user_id}-${day.date}`}
+                  type="button"
+                  onClick={() => {
+                    setDetailDate(null);
+                    onEditCell(worker, day, shopId);
+                  }}
+                  className={`w-full text-left px-3 py-2.5 rounded-lg border flex items-center justify-between gap-3 ${chipClass} ${
+                    isDirty ? "ring-2 ring-amber-400 dark:ring-amber-500" : ""
+                  }`}
+                >
+                  <div className="min-w-0">
+                    <div className="font-semibold text-sm">{displayName}</div>
+                    {hasMultiShop && (
+                      <div className="mt-0.5">
                         <span
-                          className={`w-1.5 h-1.5 rounded-full shrink-0 ${shopPalette.dot}`}
-                          aria-hidden="true"
-                        />
-                        {shopName}
-                      </span>
-                    </div>
-                  )}
-                  {timeRange && (
-                    <div className="text-xs opacity-80">{timeRange}</div>
-                  )}
-                  {row.notes && (
-                    <div className="text-xs opacity-75 truncate">
-                      {row.notes}
-                    </div>
-                  )}
-                </div>
-                <span className="text-xs font-bold shrink-0">
-                  {row.shift_label}
-                </span>
-              </button>
-            );
-          })}
+                          className={`inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[11px] font-medium ${shopPalette.badge}`}
+                        >
+                          <span
+                            className={`w-1.5 h-1.5 rounded-full shrink-0 ${shopPalette.dot}`}
+                            aria-hidden="true"
+                          />
+                          {shopName}
+                        </span>
+                      </div>
+                    )}
+                    {timeRange && (
+                      <div className="text-xs opacity-80">{timeRange}</div>
+                    )}
+                    {row.notes && (
+                      <div className="text-xs opacity-75 truncate">
+                        {row.notes}
+                      </div>
+                    )}
+                  </div>
+                  <span className="text-xs font-bold shrink-0">
+                    {row.shift_label}
+                  </span>
+                </button>
+              );
+            })
+          )}
         </div>
       </Modal>
     </div>

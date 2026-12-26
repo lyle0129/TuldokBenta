@@ -14,6 +14,7 @@ import { buildShopColorMap } from "../../utils/shopColors";
 
 const WEEKDAY_HEADERS = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
 const MAX_VISIBLE_CHIPS = 4;
+const MAX_MOBILE_DOTS = 3;
 
 const round2 = (n) => {
   const r = Math.round(Number(n) * 100) / 100;
@@ -43,6 +44,14 @@ const statusChipClass = (row) => {
     return "bg-amber-100 text-amber-900 border-amber-200 hover:bg-amber-200/80 dark:bg-amber-900/50 dark:text-amber-100 dark:border-amber-700 dark:hover:bg-amber-900/80";
   }
   return "bg-blue-100 text-blue-900 border-blue-200 hover:bg-blue-200/80 dark:bg-blue-900/50 dark:text-blue-100 dark:border-blue-700 dark:hover:bg-blue-900/80";
+};
+
+const statusDotClass = (row) => {
+  if (Boolean(row.time_in && !row.time_out)) return "bg-emerald-500";
+  const fraction = Number(row.day_fraction);
+  if (fraction <= 0) return "bg-gray-400 dark:bg-gray-500";
+  if (fraction < 1) return "bg-amber-500";
+  return "bg-blue-500";
 };
 
 const AttendanceCalendar = ({
@@ -123,17 +132,6 @@ const AttendanceCalendar = ({
   }, [logs]);
 
   const detailEntries = detailDate ? (logsByDate.get(detailDate) ?? []) : [];
-
-  const agendaDays = useMemo(
-    () =>
-      days
-        .map((day) => ({
-          ...day,
-          entries: logsByDate.get(day.date) ?? [],
-        }))
-        .filter((day) => day.entries.length > 0),
-    [days, logsByDate]
-  );
 
   const showShopLegend =
     (calendarMode === "collective" || calendarMode === "employee") &&
@@ -409,105 +407,87 @@ const AttendanceCalendar = ({
             </div>
           </div>
 
-          {/* Mobile Agenda List */}
-          <div className="md:hidden space-y-3">
-            {agendaDays.length === 0 ? (
-              <div className="bg-white dark:bg-gray-800 border border-gray-200 dark:border-gray-700 rounded-xl shadow-sm p-6 text-center text-sm text-gray-500 dark:text-gray-400 italic">
-                No attendance logs found for {formatMonthHeading(month)}.
-              </div>
-            ) : (
-              agendaDays.map((day) => (
+          {/* Mobile Compact 7-Column Calendar Grid */}
+          <div
+            data-testid="attendance-calendar-mobile-grid"
+            className="md:hidden bg-white dark:bg-gray-800 border border-gray-200 dark:border-gray-700 rounded-xl shadow-sm overflow-hidden"
+          >
+            <div className="grid grid-cols-7 border-b border-gray-200 dark:border-gray-700 bg-gray-50 dark:bg-gray-900/70">
+              {WEEKDAY_HEADERS.map((weekday) => (
                 <div
-                  key={day.date}
-                  className="bg-white dark:bg-gray-800 border border-gray-200 dark:border-gray-700 rounded-xl shadow-sm overflow-hidden"
+                  key={weekday}
+                  className="py-2 text-[11px] font-semibold text-center uppercase tracking-wide text-gray-600 dark:text-gray-300"
                 >
-                  <div className="px-4 py-2.5 border-b border-gray-200 dark:border-gray-700 bg-gray-50 dark:bg-gray-900/70 flex items-center justify-between gap-2">
-                    <span className="font-mono text-sm font-semibold text-gray-800 dark:text-gray-100">
-                      {day.date} ({day.weekdayShort})
-                    </span>
-                    <button
-                      type="button"
-                      onClick={() => onAddForDate?.(day.date)}
-                      className="text-xs font-semibold text-blue-600 dark:text-blue-400 hover:underline flex items-center gap-1"
-                    >
-                      <Plus size={14} aria-hidden="true" />
-                      Log
-                    </button>
-                  </div>
-
-                  <div className="divide-y divide-gray-200 dark:divide-gray-700">
-                    {day.entries.map((row) => {
-                      const displayName =
-                        row.full_name || row.username || `#${row.user_id}`;
-                      const shopLabel =
-                        row.shop_name || shopNameById.get(Number(row.shop_id)) || "";
-                      const palette = colorForShop(row.shop_id);
-
-                      return (
-                        <div key={row.id} className="p-3.5 space-y-2">
-                          <div className="flex items-start justify-between gap-2">
-                            <div>
-                              <div className="font-semibold text-gray-900 dark:text-gray-100">
-                                {displayName}
-                              </div>
-                              {shopLabel && (
-                                <span
-                                  className={`inline-block mt-0.5 px-1.5 py-0.5 rounded text-[11px] font-medium ${palette.badge}`}
-                                >
-                                  {shopLabel}
-                                </span>
-                              )}
-                            </div>
-                            <span className="text-xs font-semibold text-gray-700 dark:text-gray-200">
-                              {row.day_fraction}d
-                              {Number(row.ot_hours) > 0 ? ` · +${row.ot_hours}h OT` : ""}
-                            </span>
-                          </div>
-
-                          <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-gray-600 dark:text-gray-300">
-                            <span>
-                              {row.time_in || row.time_out
-                                ? `${formatManilaTime(row.time_in)} – ${
-                                    row.time_out ? formatManilaTime(row.time_out) : "Open"
-                                  }`
-                                : "Manual entry"}
-                            </span>
-                            {showFoldsTotal && (
-                              <span>{row.effective_fold_share ?? 0} folds</span>
-                            )}
-                          </div>
-
-                          {row.notes && (
-                            <p className="text-xs text-gray-500 dark:text-gray-400">
-                              {row.notes}
-                            </p>
-                          )}
-
-                          <div className="grid grid-cols-2 gap-2 pt-1">
-                            <button
-                              type="button"
-                              onClick={() => onEditLog?.(row)}
-                              className={rowActionClass(rowActionAccents.blue)}
-                            >
-                              <Pencil size={14} aria-hidden="true" />
-                              Edit
-                            </button>
-                            <button
-                              type="button"
-                              onClick={() => onDeleteLog?.(row)}
-                              className={rowActionClass(rowActionAccents.red)}
-                            >
-                              <Trash2 size={14} aria-hidden="true" />
-                              Delete
-                            </button>
-                          </div>
-                        </div>
-                      );
-                    })}
-                  </div>
+                  {weekday}
                 </div>
-              ))
-            )}
+              ))}
+            </div>
+
+            <div className="grid grid-cols-7">
+              {Array.from({ length: leadingBlanks }).map((_, idx) => (
+                <div
+                  key={`mobile-blank-${idx}`}
+                  className="min-h-14 border-b border-r border-gray-200 dark:border-gray-700 bg-gray-50/60 dark:bg-gray-900/30"
+                />
+              ))}
+
+              {days.map((day) => {
+                const dayEntries = logsByDate.get(day.date) ?? [];
+                const isToday = day.date === today;
+                const visibleDots = dayEntries.slice(0, MAX_MOBILE_DOTS);
+                const overflowCount = dayEntries.length - visibleDots.length;
+
+                return (
+                  <button
+                    key={day.date}
+                    type="button"
+                    data-date={day.date}
+                    onClick={() => setDetailDate(day.date)}
+                    aria-label={`View attendance on ${day.date}`}
+                    className={`min-h-14 p-1.5 border-b border-r border-gray-200 dark:border-gray-700 flex flex-col items-center justify-between gap-1 transition-colors hover:bg-blue-50/50 dark:hover:bg-blue-950/30 active:bg-blue-100/70 dark:active:bg-blue-900/40 ${
+                      isToday
+                        ? "bg-blue-50/70 dark:bg-blue-950/30"
+                        : day.isWeekend
+                          ? "bg-gray-50/70 dark:bg-gray-900/30"
+                          : "bg-white dark:bg-gray-800"
+                    }`}
+                  >
+                    <span
+                      className={`text-xs font-semibold leading-none ${
+                        isToday
+                          ? "px-1.5 py-0.5 rounded bg-blue-600 text-white"
+                          : "text-gray-700 dark:text-gray-200"
+                      }`}
+                    >
+                      {day.day}
+                    </span>
+
+                    <span className="min-h-3.5 flex items-center justify-center gap-0.5">
+                      {visibleDots.map((row) => (
+                        <span
+                          key={row.id}
+                          className={`w-1.5 h-1.5 rounded-full shrink-0 ${
+                            calendarMode === "shop"
+                              ? statusDotClass(row)
+                              : colorForShop(row.shop_id).dot
+                          }`}
+                          aria-hidden="true"
+                        />
+                      ))}
+                      {overflowCount > 0 && (
+                        <span className="text-[9px] font-bold leading-none text-gray-600 dark:text-gray-300">
+                          +{overflowCount}
+                        </span>
+                      )}
+                    </span>
+                  </button>
+                );
+              })}
+            </div>
+
+            <div className="px-3 py-2 border-t border-gray-200 dark:border-gray-700 bg-gray-50/70 dark:bg-gray-900/40 text-[11px] text-center text-gray-500 dark:text-gray-400">
+              Tap any date to view, edit, or log attendance.
+            </div>
           </div>
         </>
       )}

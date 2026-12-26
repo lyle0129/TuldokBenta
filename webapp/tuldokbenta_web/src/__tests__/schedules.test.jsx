@@ -508,6 +508,80 @@ describe("Schedules (monthly calendar view)", () => {
     await waitFor(() => expect(bulkRequests).toHaveLength(2));
     expect(bulkRequests[1].entries.every((e) => e.shop_id === 2)).toBe(true);
   });
+
+  it("renders compact 7-column mobile calendar grid and opens day detail modal on tap", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(() =>
+        Promise.resolve(
+          jsonResponse(200, {
+            month: "2026-12",
+            start_date: "2026-12-01",
+            end_date: "2026-12-31",
+            days_in_month: 31,
+            scope: "all",
+            shops: [{ id: 1, name: "Main Branch" }],
+            workers: [
+              { user_id: 10, username: "ana", full_name: "Ana Santos", role: "worker", is_active: true },
+            ],
+            schedules: [
+              {
+                id: 1,
+                shop_id: 1,
+                shop_name: "Main Branch",
+                user_id: 10,
+                duty_date: "2026-12-01",
+                shift_label: "Opening",
+                start_time: "07:00:00",
+                end_time: "15:00:00",
+                notes: "Early open",
+              },
+            ],
+          })
+        )
+      )
+    );
+
+    renderWithQuery(<Schedules />);
+    fireEvent.change(screen.getByLabelText("Schedule month"), {
+      target: { value: "2026-12" },
+    });
+
+    const mobileGrid = await screen.findByTestId("schedule-calendar-mobile-grid");
+    fireEvent.click(
+      within(mobileGrid).getByRole("button", {
+        name: "View shifts on 2026-12-01",
+      })
+    );
+
+    const dayDialog = screen.getByRole("dialog", {
+      name: "Shifts on 2026-12-01 (Tue)",
+    });
+    expect(within(dayDialog).getByText("Ana Santos")).toBeInTheDocument();
+    expect(within(dayDialog).getByText("Opening")).toBeInTheDocument();
+    expect(within(dayDialog).getByText("Early open")).toBeInTheDocument();
+
+    // Tapping a shift card inside the day modal opens the edit shift modal
+    fireEvent.click(within(dayDialog).getByRole("button", { name: /Ana Santos/i }));
+    const editDialog = screen.getByRole("dialog", { name: "Ana Santos · 2026-12-01" });
+    fireEvent.click(within(editDialog).getByRole("button", { name: "Cancel" }));
+
+    // Tapping an empty date shows empty state and Assign Shift button
+    fireEvent.click(
+      within(mobileGrid).getByRole("button", {
+        name: "View shifts on 2026-12-02",
+      })
+    );
+    const emptyDialog = screen.getByRole("dialog", {
+      name: "Shifts on 2026-12-02 (Wed)",
+    });
+    expect(
+      within(emptyDialog).getByText("No shifts scheduled for this date.")
+    ).toBeInTheDocument();
+    expect(
+      within(emptyDialog).getByRole("button", { name: "Assign Shift" })
+    ).toBeInTheDocument();
+  });
 });
 
 describe("MySchedule (worker read-only view)", () => {
@@ -568,6 +642,69 @@ describe("MySchedule (worker read-only view)", () => {
     );
     expect(
       await screen.findByText("No shifts scheduled for January 2027.")
+    ).toBeInTheDocument();
+  });
+
+  it("renders compact 7-column mobile calendar grid and opens read-only day detail modal on tap", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(() =>
+        Promise.resolve(
+          jsonResponse(200, {
+            month: "2026-12",
+            start_date: "2026-12-01",
+            end_date: "2026-12-31",
+            days_in_month: 31,
+            schedules: [
+              {
+                id: 5,
+                shop_id: 1,
+                shop_name: "Main Branch",
+                user_id: 1,
+                duty_date: "2026-12-10",
+                shift_label: "Full Day",
+                start_time: "08:00:00",
+                end_time: "17:00:00",
+                notes: "Main counter",
+              },
+            ],
+          })
+        )
+      )
+    );
+
+    renderWithQuery(<MySchedule />);
+    fireEvent.change(screen.getByLabelText("Schedule month"), {
+      target: { value: "2026-12" },
+    });
+
+    const mobileGrid = await screen.findByTestId("my-schedule-mobile-grid");
+    fireEvent.click(
+      within(mobileGrid).getByRole("button", {
+        name: "View schedule on 2026-12-10",
+      })
+    );
+
+    const dialog = screen.getByRole("dialog", {
+      name: "Schedule · 2026-12-10 (Thu)",
+    });
+    expect(within(dialog).getByText("Main Branch")).toBeInTheDocument();
+    expect(within(dialog).getByText("Full Day")).toBeInTheDocument();
+    expect(within(dialog).getByText("08:00–17:00")).toBeInTheDocument();
+    expect(within(dialog).getByText("Main counter")).toBeInTheDocument();
+    expect(within(dialog).queryByRole("button", { name: "Save Schedule" })).toBeNull();
+    fireEvent.click(within(dialog).getAllByRole("button", { name: "Close" })[0]);
+
+    fireEvent.click(
+      within(mobileGrid).getByRole("button", {
+        name: "View schedule on 2026-12-11",
+      })
+    );
+    const emptyDialog = screen.getByRole("dialog", {
+      name: "Schedule · 2026-12-11 (Fri)",
+    });
+    expect(
+      within(emptyDialog).getByText("No shift scheduled for this date.")
     ).toBeInTheDocument();
   });
 });

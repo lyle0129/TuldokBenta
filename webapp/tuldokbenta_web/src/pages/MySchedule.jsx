@@ -1,7 +1,8 @@
 // pages/MySchedule.jsx
 import { useMemo, useState } from "react";
 import { Calendar, ChevronLeft, ChevronRight, Clock } from "lucide-react";
-import { alertClass } from "../components/shared/fieldStyles";
+import Modal from "../components/shared/Modal";
+import { alertClass, cancelButtonClass } from "../components/shared/fieldStyles";
 import {
   buildMonthDays,
   currentMonthString,
@@ -13,6 +14,24 @@ import {
 } from "../hooks/useSchedules";
 
 const WEEKDAY_HEADERS = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
+const MAX_MOBILE_DOTS = 3;
+
+const shiftDotClass = (label) => {
+  switch ((label || "").toLowerCase()) {
+    case "full day":
+      return "bg-blue-500";
+    case "half day":
+      return "bg-yellow-500";
+    case "opening":
+      return "bg-green-500";
+    case "closing":
+      return "bg-purple-500";
+    case "off":
+      return "bg-gray-400 dark:bg-gray-500";
+    default:
+      return "bg-indigo-500";
+  }
+};
 
 const shiftPillClass = (label) => {
   switch ((label || "").toLowerCase()) {
@@ -33,6 +52,7 @@ const shiftPillClass = (label) => {
 
 const MySchedule = () => {
   const [month, setMonth] = useState(() => currentMonthString());
+  const [detailDate, setDetailDate] = useState(null);
   const today = useMemo(() => todayIsoString(), []);
   const days = useMemo(() => buildMonthDays(month), [month]);
   const { schedules, isLoading, error } = useMySchedules(month);
@@ -61,8 +81,14 @@ const MySchedule = () => {
 
   const handleMonthChange = (nextMonth) => {
     if (!nextMonth || !/^\d{4}-\d{2}$/.test(nextMonth)) return;
+    setDetailDate(null);
     setMonth(nextMonth);
   };
+
+  const detailDay = detailDate
+    ? days.find((d) => d.date === detailDate) ?? null
+    : null;
+  const detailEntries = detailDate ? (scheduleByDate.get(detailDate) ?? []) : [];
 
   return (
     <div className="max-w-5xl mx-auto px-2 sm:px-4 py-4 sm:py-6 space-y-5">
@@ -223,6 +249,87 @@ const MySchedule = () => {
             </div>
           </div>
 
+          {/* Mobile compact 7-column calendar grid */}
+          <div
+            data-testid="my-schedule-mobile-grid"
+            className="md:hidden bg-white dark:bg-gray-800 border border-gray-200 dark:border-gray-700 rounded-xl shadow-sm overflow-hidden"
+          >
+            <div className="grid grid-cols-7 border-b border-gray-200 dark:border-gray-700 bg-gray-50 dark:bg-gray-900/70">
+              {WEEKDAY_HEADERS.map((weekday) => (
+                <div
+                  key={weekday}
+                  className="py-2 text-[11px] font-semibold text-center uppercase tracking-wide text-gray-600 dark:text-gray-300"
+                >
+                  {weekday}
+                </div>
+              ))}
+            </div>
+
+            <div className="grid grid-cols-7">
+              {Array.from({ length: leadingBlanks }).map((_, idx) => (
+                <div
+                  key={`mobile-blank-${idx}`}
+                  className="min-h-14 border-b border-r border-gray-200 dark:border-gray-700 bg-gray-50/60 dark:bg-gray-900/30"
+                />
+              ))}
+
+              {days.map((day) => {
+                const dayEntries = scheduleByDate.get(day.date) ?? [];
+                const isToday = day.date === today;
+                const visibleDots = dayEntries.slice(0, MAX_MOBILE_DOTS);
+                const overflowCount = dayEntries.length - visibleDots.length;
+
+                return (
+                  <button
+                    key={day.date}
+                    type="button"
+                    data-date={day.date}
+                    onClick={() => setDetailDate(day.date)}
+                    aria-label={`View schedule on ${day.date}`}
+                    className={`min-h-14 p-1.5 border-b border-r border-gray-200 dark:border-gray-700 flex flex-col items-center justify-between gap-1 transition-colors hover:bg-blue-50/50 dark:hover:bg-blue-950/30 active:bg-blue-100/70 dark:active:bg-blue-900/40 ${
+                      isToday
+                        ? "bg-blue-50/70 dark:bg-blue-950/30"
+                        : day.isWeekend
+                          ? "bg-gray-50/70 dark:bg-gray-900/30"
+                          : "bg-white dark:bg-gray-800"
+                    }`}
+                  >
+                    <span
+                      className={`text-xs font-semibold leading-none ${
+                        isToday
+                          ? "px-1.5 py-0.5 rounded bg-blue-600 text-white"
+                          : "text-gray-700 dark:text-gray-200"
+                      }`}
+                    >
+                      {day.day}
+                    </span>
+
+                    <span className="min-h-3.5 flex items-center justify-center gap-0.5">
+                      {visibleDots.map((entry) => (
+                        <span
+                          key={entry.id ?? `${entry.shop_id}:${entry.duty_date}`}
+                          className={`w-1.5 h-1.5 rounded-full shrink-0 ${shiftDotClass(
+                            entry.shift_label
+                          )}`}
+                          aria-hidden="true"
+                        />
+                      ))}
+                      {overflowCount > 0 && (
+                        <span className="text-[9px] font-bold leading-none text-gray-600 dark:text-gray-300">
+                          +{overflowCount}
+                        </span>
+                      )}
+                    </span>
+                  </button>
+                );
+              })}
+            </div>
+
+            <div className="px-3 py-2 border-t border-gray-200 dark:border-gray-700 bg-gray-50/70 dark:bg-gray-900/40 text-[11px] text-center text-gray-500 dark:text-gray-400">
+              Tap any date to view shift details.
+            </div>
+          </div>
+
           {/* Shift list (always visible on mobile, summary below calendar on desktop) */}
           <div className="bg-white dark:bg-gray-800 border border-gray-200 dark:border-gray-700 rounded-xl shadow-sm p-4 sm:p-5 space-y-3">
             <h2 className="font-semibold text-gray-800 dark:text-gray-100">
@@ -284,6 +391,77 @@ const MySchedule = () => {
           </div>
         </>
       )}
+
+      {/* Read-only Day Detail Modal */}
+      <Modal
+        open={Boolean(detailDay)}
+        onClose={() => setDetailDate(null)}
+        title={
+          detailDay
+            ? `Schedule · ${detailDay.date} (${detailDay.weekdayShort})`
+            : "Schedule"
+        }
+        accent="blue"
+        size="md"
+        footer={
+          <div className="flex justify-end">
+            <button
+              type="button"
+              onClick={() => setDetailDate(null)}
+              className={cancelButtonClass}
+            >
+              Close
+            </button>
+          </div>
+        }
+      >
+        <div className="space-y-2.5">
+          {detailEntries.length === 0 ? (
+            <p className="py-6 text-center text-sm text-gray-500 dark:text-gray-400 italic">
+              No shift scheduled for this date.
+            </p>
+          ) : (
+            detailEntries.map((entry) => {
+              const timeRange = formatTimeRange(
+                entry.start_time,
+                entry.end_time
+              );
+              return (
+                <div
+                  key={entry.id ?? `${entry.shop_id}:${entry.duty_date}`}
+                  className="p-3 rounded-lg border border-gray-200 dark:border-gray-700 bg-gray-50/70 dark:bg-gray-900/40 space-y-1.5"
+                >
+                  <div className="flex flex-wrap items-center gap-2">
+                    {entry.shop_name && (
+                      <span className="px-2 py-0.5 rounded-md text-xs font-medium bg-white dark:bg-gray-800 border border-gray-200 dark:border-gray-700 text-gray-700 dark:text-gray-200">
+                        {entry.shop_name}
+                      </span>
+                    )}
+                    <span
+                      className={`px-2.5 py-0.5 rounded-md text-xs font-semibold ${shiftPillClass(
+                        entry.shift_label
+                      )}`}
+                    >
+                      {entry.shift_label}
+                    </span>
+                  </div>
+                  {timeRange && (
+                    <div className="text-xs text-gray-600 dark:text-gray-300 flex items-center gap-1.5">
+                      <Clock size={13} aria-hidden="true" />
+                      <span>{timeRange}</span>
+                    </div>
+                  )}
+                  {entry.notes && (
+                    <p className="text-xs text-gray-500 dark:text-gray-400">
+                      {entry.notes}
+                    </p>
+                  )}
+                </div>
+              );
+            })
+          )}
+        </div>
+      </Modal>
     </div>
   );
 };
