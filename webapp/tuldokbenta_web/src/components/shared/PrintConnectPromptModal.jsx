@@ -19,6 +19,10 @@ const PrintConnectPromptModal = ({ pendingPrint, onClose }) => {
   const { bleState, errorMessage, connect } = useBle();
   const isConnecting = bleState === "connecting";
   const invoiceNumber = pendingPrint?.sale?.invoice_number;
+  const documentLabel =
+    pendingPrint?.documentLabel ||
+    (invoiceNumber ? `Invoice #${invoiceNumber}` : null);
+  const modalTitle = pendingPrint?.title || "Connect Receipt Printer";
 
   const handleConnectAndPrint = async () => {
     const connected = await connect();
@@ -41,7 +45,7 @@ const PrintConnectPromptModal = ({ pendingPrint, onClose }) => {
     <Modal
       open={Boolean(pendingPrint)}
       onClose={isConnecting ? () => {} : onClose}
-      title="Connect Receipt Printer"
+      title={modalTitle}
       accent="purple"
       size="sm"
       footer={
@@ -80,11 +84,11 @@ const PrintConnectPromptModal = ({ pendingPrint, onClose }) => {
       }
     >
       <p className="text-sm text-gray-600 dark:text-gray-300">
-        {invoiceNumber ? (
+        {documentLabel ? (
           <>
             No Bluetooth printer is connected for{" "}
             <strong className="text-gray-900 dark:text-gray-100">
-              Invoice #{invoiceNumber}
+              {documentLabel}
             </strong>
             . Connect your printer to print now, or open the browser print tab
             instead.

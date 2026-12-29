@@ -2,6 +2,7 @@
 import { useState } from "react";
 import { Eye, FileSpreadsheet, Printer, Store } from "lucide-react";
 import PayslipDocument from "../components/payroll/PayslipDocument";
+import PayslipPrintModal from "../components/payroll/PayslipPrintModal";
 import Modal from "../components/shared/Modal";
 import Pagination from "../components/shared/Pagination";
 import { pageSlice } from "../utils/sortRows";
@@ -15,19 +16,30 @@ import {
   submitButtonClass,
 } from "../components/shared/fieldStyles";
 import { PAYSLIP_STATUS_META, useMyPayslips } from "../hooks/usePayroll";
+import { useShopProfile } from "../hooks/useShopProfile";
 import { formatCurrency, formatRangeLabel } from "../utils/format";
 
 const PAYSLIPS_PER_PAGE = 10;
 
 const MyPayslips = () => {
   const { payslips, isLoading, isFetching, error } = useMyPayslips();
+  const { shopProfile } = useShopProfile();
   const [selectedPayslip, setSelectedPayslip] = useState(null);
+  const [printOpen, setPrintOpen] = useState(false);
   const [page, setPage] = useState(1);
   const {
     rows: visiblePayslips,
     totalPages,
     page: safePage,
   } = pageSlice(payslips, page, PAYSLIPS_PER_PAGE);
+
+  const selectedShop = selectedPayslip
+    ? shopProfile && Number(shopProfile.id) === Number(selectedPayslip.shop_id)
+      ? shopProfile
+      : selectedPayslip.shop_name
+        ? { name: selectedPayslip.shop_name }
+        : null
+    : null;
 
   return (
     <div className="max-w-5xl mx-auto px-2 sm:px-4 py-4 sm:py-6 space-y-5">
@@ -191,7 +203,10 @@ const MyPayslips = () => {
       {/* Printable Detail Breakdown Modal */}
       <Modal
         open={Boolean(selectedPayslip)}
-        onClose={() => setSelectedPayslip(null)}
+        onClose={() => {
+          setPrintOpen(false);
+          setSelectedPayslip(null);
+        }}
         title={
           selectedPayslip
             ? `Payslip #${selectedPayslip.id} · ${
@@ -206,7 +221,7 @@ const MyPayslips = () => {
           <div className="flex flex-col-reverse sm:flex-row sm:justify-between gap-3 print:hidden">
             <button
               type="button"
-              onClick={() => window.print()}
+              onClick={() => setPrintOpen(true)}
               className={`${submitButtonClass("bg-purple-600 hover:bg-purple-700")} flex items-center justify-center gap-2`}
             >
               <Printer size={18} aria-hidden="true" />
@@ -214,7 +229,10 @@ const MyPayslips = () => {
             </button>
             <button
               type="button"
-              onClick={() => setSelectedPayslip(null)}
+              onClick={() => {
+                setPrintOpen(false);
+                setSelectedPayslip(null);
+              }}
               className={cancelButtonClass}
             >
               Close
@@ -227,6 +245,14 @@ const MyPayslips = () => {
           adjustments={selectedPayslip?.adjustments ?? []}
         />
       </Modal>
+
+      <PayslipPrintModal
+        open={printOpen && Boolean(selectedPayslip)}
+        onClose={() => setPrintOpen(false)}
+        payslip={selectedPayslip}
+        adjustments={selectedPayslip?.adjustments ?? []}
+        shop={selectedShop}
+      />
     </div>
   );
 };

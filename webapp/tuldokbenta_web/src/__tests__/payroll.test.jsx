@@ -326,8 +326,9 @@ describe("Payroll workspace (PayslipsPanel & AdjustmentsPanel)", () => {
     });
 
     vi.stubGlobal("fetch", fetchMock);
-    const printSpy = vi.fn();
-    vi.stubGlobal("print", printSpy);
+    const popupDoc = { open: vi.fn(), write: vi.fn(), close: vi.fn() };
+    const openSpy = vi.fn(() => ({ document: popupDoc }));
+    vi.stubGlobal("open", openSpy);
 
     const client = createTestQueryClient();
     const invalidateSpy = vi.spyOn(client, "invalidateQueries");
@@ -437,7 +438,40 @@ describe("Payroll workspace (PayslipsPanel & AdjustmentsPanel)", () => {
     fireEvent.click(
       within(viewDialog).getByRole("button", { name: "Print Payslip" })
     );
-    expect(printSpy).toHaveBeenCalledTimes(1);
+    const printModal = screen.getByRole("dialog", { name: "Print Payslip" });
+    expect(
+      within(printModal).getByRole("button", { name: "Print on Thermal Paper" })
+    ).toBeInTheDocument();
+    expect(
+      within(printModal).getByRole("button", {
+        name: "Print on Half Letter Paper",
+      })
+    ).toBeInTheDocument();
+
+    fireEvent.click(
+      within(printModal).getByRole("button", {
+        name: "Print on Half Letter Paper",
+      })
+    );
+    expect(openSpy).toHaveBeenCalledTimes(1);
+    expect(popupDoc.write).toHaveBeenCalledWith(
+      expect.stringContaining("size: 8.5in 5.5in;")
+    );
+
+    // Re-open Print Payslip options and verify Thermal Paper path works
+    fireEvent.click(
+      within(viewDialog).getByRole("button", { name: "Print Payslip" })
+    );
+    const printModal2 = screen.getByRole("dialog", { name: "Print Payslip" });
+    fireEvent.click(
+      within(printModal2).getByRole("button", {
+        name: "Print on Thermal Paper",
+      })
+    );
+    expect(openSpy).toHaveBeenCalledTimes(2);
+    expect(popupDoc.write).toHaveBeenLastCalledWith(
+      expect.stringContaining("size: 58mm auto;")
+    );
     fireEvent.click(within(viewDialog).getAllByRole("button", { name: "Close" })[1]);
 
     // 5. Net pay <= 0 disables Post Net Pay to Expenses checkbox
@@ -784,8 +818,9 @@ describe("MyPayslips (worker self-service view)", () => {
       return Promise.resolve(jsonResponse(404, { message: "Not found" }));
     });
     vi.stubGlobal("fetch", fetchMock);
-    const printSpy = vi.fn();
-    vi.stubGlobal("print", printSpy);
+    const popupDoc = { open: vi.fn(), write: vi.fn(), close: vi.fn() };
+    const openSpy = vi.fn(() => ({ document: popupDoc }));
+    vi.stubGlobal("open", openSpy);
 
     renderWithQuery(<MyPayslips />, { shop: null });
 
@@ -821,7 +856,19 @@ describe("MyPayslips (worker self-service view)", () => {
     fireEvent.click(
       within(dialog).getByRole("button", { name: "Print Payslip" })
     );
-    expect(printSpy).toHaveBeenCalledTimes(1);
+    const printModal = screen.getByRole("dialog", { name: "Print Payslip" });
+    fireEvent.click(
+      within(printModal).getByRole("button", {
+        name: "Print on Half Letter Paper",
+      })
+    );
+    expect(openSpy).toHaveBeenCalledTimes(1);
+    expect(popupDoc.write).toHaveBeenCalledWith(
+      expect.stringContaining("size: 8.5in 5.5in;")
+    );
+    expect(popupDoc.write).toHaveBeenCalledWith(
+      expect.stringContaining("₱2820.00")
+    );
   });
 
   it("paginates PayslipsPanel and AdjustmentsPanel at 15 entries per page", async () => {

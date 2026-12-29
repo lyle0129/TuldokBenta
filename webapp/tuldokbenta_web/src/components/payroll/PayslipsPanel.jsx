@@ -12,6 +12,7 @@ import {
 } from "lucide-react";
 import { useFeedback } from "../../context/FeedbackContext";
 import { usePayProfiles } from "../../hooks/usePayProfiles";
+import { useShopProfile } from "../../hooks/useShopProfile";
 import { Select } from "../ui";
 import {
   ADJUSTMENT_TYPE_META,
@@ -26,6 +27,7 @@ import { pageSlice } from "../../utils/sortRows";
 import Modal from "../shared/Modal";
 import Pagination from "../shared/Pagination";
 import PayslipDocument from "./PayslipDocument";
+import PayslipPrintModal from "./PayslipPrintModal";
 import {
   alertClass,
   cancelButtonClass,
@@ -59,6 +61,7 @@ const PayslipsPanel = () => {
   const [page, setPage] = useState(1);
 
   const { profiles: workers = [] } = usePayProfiles();
+  const { shopProfile } = useShopProfile();
   const {
     payslips,
     isLoading,
@@ -89,6 +92,7 @@ const PayslipsPanel = () => {
 
   // View / Print modal state
   const [viewTarget, setViewTarget] = useState(null);
+  const [printOpen, setPrintOpen] = useState(false);
   const {
     payslip: detailPayslip,
     adjustments: detailAdjustments,
@@ -1108,7 +1112,10 @@ const PayslipsPanel = () => {
       {/* View / Printable Payslip Modal */}
       <Modal
         open={Boolean(viewTarget)}
-        onClose={() => setViewTarget(null)}
+        onClose={() => {
+          setPrintOpen(false);
+          setViewTarget(null);
+        }}
         title={
           activeDetailPayslip
             ? `Payslip #${activeDetailPayslip.id} · ${
@@ -1123,7 +1130,8 @@ const PayslipsPanel = () => {
           <div className="flex flex-col-reverse sm:flex-row sm:justify-between gap-3 print:hidden">
             <button
               type="button"
-              onClick={() => window.print()}
+              disabled={isDetailLoading && !detailPayslip}
+              onClick={() => setPrintOpen(true)}
               className={`${submitButtonClass("bg-purple-600 hover:bg-purple-700")} flex items-center justify-center gap-2`}
             >
               <Printer size={18} aria-hidden="true" />
@@ -1131,7 +1139,10 @@ const PayslipsPanel = () => {
             </button>
             <button
               type="button"
-              onClick={() => setViewTarget(null)}
+              onClick={() => {
+                setPrintOpen(false);
+                setViewTarget(null);
+              }}
               className={cancelButtonClass}
             >
               Close
@@ -1155,6 +1166,14 @@ const PayslipsPanel = () => {
           />
         )}
       </Modal>
+
+      <PayslipPrintModal
+        open={printOpen && Boolean(activeDetailPayslip)}
+        onClose={() => setPrintOpen(false)}
+        payslip={activeDetailPayslip}
+        adjustments={detailAdjustments}
+        shop={shopProfile}
+      />
 
       {/* Finalize / Mark Paid Confirmation Modal */}
       <Modal
